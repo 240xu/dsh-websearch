@@ -10,10 +10,13 @@
 - id: web-search-deepseek
   name: '@deepseek-ai/dsh-web-search-deepseek'
   disabled: true
+# Loader patches replace a row's config wholesale, so restate every base key:
+# dropping `fetchProvider: http` makes web_fetch fail with WEB_PROVIDER_AMBIGUOUS.
 - id: web
   name: '@deepseek-ai/dsh-web'
   config:
     searchProvider: unified
+    fetchProvider: http
 
 # Install:
 #   dsh plugin --profile web add github:240xu/dsh-websearch

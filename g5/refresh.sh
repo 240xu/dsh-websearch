@@ -70,7 +70,10 @@ cp -a "$BASE288/." "$WORK288/"
 (cd "$WORK288" && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm base)
 rm -rf "$WORK288/lib"
 cp -a "$ROOT/lib" "$WORK288/lib"
-(cd "$WORK288" && git add -A && git diff --cached -- lib > "$TMP/p288.patch")
+# The profile also installs this bundle patch, and a row override that forgets
+# `fetchProvider` breaks web_fetch; keep it in the same verified diff.
+cp -a "$ROOT/cordis.patch.yml" "$WORK288/cordis.patch.yml"
+(cd "$WORK288" && git add -A && git diff --cached -- lib cordis.patch.yml > "$TMP/p288.patch")
 verify_patch "$TMP/p288.patch" "$BASE288" "2.8.8 patch"
 mv "$TMP/p288.patch" "$OUT288"
 

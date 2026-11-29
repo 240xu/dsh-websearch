@@ -115,12 +115,20 @@ pnpm install
   name: '@deepseek-ai/dsh-web'
   config:
     searchProvider: unified
+    fetchProvider: http
 - id: web-search-deepseek
   name: '@deepseek-ai/dsh-web-search-deepseek'
   disabled: true
 ```
 
 重启 `dsh web` 即生效。
+
+> **必须同时写 `fetchProvider`。** Loader patch 是**整对象覆盖** `config`
+> （`cordis-plugin-include` 的 `applyPatches` 按顶层键 last-wins）：只写
+> `searchProvider` 会把基础 bundle 的 `fetchProvider: http` 一起抹掉，运行时
+> `http` 与 `deepseek-fetch-api` 两个 fetch provider 同时可用，`web_fetch`
+> 报 `WEB_PROVIDER_AMBIGUOUS`。本插件的 bundle patch 与示例都已 restate 两项；
+> 若你想改用 DeepSeek Fetch API，在**更晚**的 patch 层里改该值即可。
 
 ## Settings | 配置
 
@@ -306,7 +314,7 @@ tests/
 node --test tests/
 ```
 
-当前 305/305 pass（`node --test tests/*.test.js`；`tests/up-health.test.mjs` 单独跑）。
+当前 307/307 pass（`node --test tests/*.test.js`；`tests/up-health.test.mjs` 单独跑）。
 
 ### Test-only dependencies
 

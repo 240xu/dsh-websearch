@@ -1,3 +1,21 @@
+diff --git a/cordis.patch.yml b/cordis.patch.yml
+index 67de35c..89139ee 100644
+--- a/cordis.patch.yml
++++ b/cordis.patch.yml
+@@ -7,7 +7,13 @@
+ - insert:
+     - id: dsh-websearch
+       name: '@240xu/dsh-websearch'
++# Loader patches replace a row's `config` object wholesale (cordis-plugin-include
++# applyPatches: last writer wins per top-level key), so this row must restate
++# every config key the base bundle set. Dropping `fetchProvider: http` leaves
++# two usable fetch providers registered and `web_fetch` fails with
++# WEB_PROVIDER_AMBIGUOUS (audit 24-p0-landing-correction).
+ - id: web
+   name: '@deepseek-ai/dsh-web'
+   config:
+     searchProvider: unified
++    fetchProvider: http
 diff --git a/lib/backends/anthropic-like.js b/lib/backends/anthropic-like.js
 index 1bde4ff..e5e2c61 100644
 --- a/lib/backends/anthropic-like.js

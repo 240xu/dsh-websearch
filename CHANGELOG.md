@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.16.1 - 2026-11-29
+
+- Fix: the bundle patch replaced the whole `web` config, dropping the base
+  bundle's `fetchProvider: http`; with two usable fetch providers `web_fetch`
+  failed with WEB_PROVIDER_AMBIGUOUS. The row now restates both keys, and the
+  README/example say why.
+- Tests: 307 (bundle-patch invariant).
 ## 2.16.0 - 2026-11-29
 
 - Settings: advanced JSON editor for custom MCP backends, staged with the same
