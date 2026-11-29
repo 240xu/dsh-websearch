@@ -3,8 +3,8 @@
 // Loader patches replace an entry's `config` object wholesale
 // (cordis-plugin-include applyPatches: last writer wins per top-level key),
 // so overriding `searchProvider` on the `web` row also drops every key the
-// base bundle set. Dropping `fetchProvider: http` leaves two usable fetch
-// providers registered and `web_fetch` fails with WEB_PROVIDER_AMBIGUOUS.
+// base bundle set. Leaving either provider unset leaves several usable
+// providers registered and the capability fails with WEB_PROVIDER_AMBIGUOUS.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -27,14 +27,14 @@ function configKeys(text, id) {
   return inConfig ? keys : undefined;
 }
 
-test("the web row override keeps fetchProvider alongside searchProvider", () => {
+test("the web row override pins both plugin providers", () => {
   const patch = readFileSync(PATCH, "utf8");
   const keys = configKeys(patch, "web");
   assert.ok(keys !== undefined, "the bundle patch must override the web row");
   assert.deepEqual([...keys].sort(), ["fetchProvider", "searchProvider"]);
   // Base composition values this row must preserve.
   assert.match(patch, /searchProvider: unified/u);
-  assert.match(patch, /fetchProvider: http/u);
+  assert.match(patch, /fetchProvider: unified-fetch/u);
 });
 
 test("the plugin row is inserted without overriding its config", () => {

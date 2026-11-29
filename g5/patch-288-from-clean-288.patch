@@ -1,21 +1,24 @@
 diff --git a/cordis.patch.yml b/cordis.patch.yml
-index 67de35c..89139ee 100644
+index 67de35c..d659a65 100644
 --- a/cordis.patch.yml
 +++ b/cordis.patch.yml
-@@ -7,7 +7,13 @@
+@@ -7,7 +7,16 @@
  - insert:
      - id: dsh-websearch
        name: '@240xu/dsh-websearch'
 +# Loader patches replace a row's `config` object wholesale (cordis-plugin-include
 +# applyPatches: last writer wins per top-level key), so this row must restate
-+# every config key the base bundle set. Dropping `fetchProvider: http` leaves
-+# two usable fetch providers registered and `web_fetch` fails with
++# every config key the base bundle set. Both values take over the official
++# `ctx.web` seams through the Host's own provider selection API: web_search
++# runs through this plugin's aggregated provider, web_fetch through its
++# egress-transport provider. Leaving one unset would leave several usable
++# providers registered and the capability would fail with
 +# WEB_PROVIDER_AMBIGUOUS (audit 24-p0-landing-correction).
  - id: web
    name: '@deepseek-ai/dsh-web'
    config:
      searchProvider: unified
-+    fetchProvider: http
++    fetchProvider: unified-fetch
 diff --git a/lib/backends/anthropic-like.js b/lib/backends/anthropic-like.js
 index 1bde4ff..e5e2c61 100644
 --- a/lib/backends/anthropic-like.js
@@ -3773,7 +3776,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 99230ce..9000e78 100644
+index 99230ce..b7a9fa8 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -18,6 +18,8 @@ import { credentialRef } from "@deepseek-ai/dsh-credentials";
@@ -3785,7 +3788,7 @@ index 99230ce..9000e78 100644
  
  // Import all backends
  import { exaBackend } from "./backends/exa.js";
-@@ -33,6 +35,11 @@ import { tavilyBackend } from "./backends/tavily.js";
+@@ -33,6 +35,12 @@ import { tavilyBackend } from "./backends/tavily.js";
  import { serperBackend } from "./backends/serper.js";
  import { searxngBackend } from "./backends/searxng.js";
  import { mojeekBackend } from "./backends/mojeek.js";
@@ -3794,10 +3797,11 @@ index 99230ce..9000e78 100644
 +import { tinyfishBackend } from "./backends/tinyfish.js";
 +import { perplexityBackend } from "./backends/perplexity.js";
 +import { normalizeCustomBackends, createCustomMcpBackend } from "./custom/mcp.js";
++import { createEgressFetchProvider } from "./web-fetch.js";
  import { createUnifiedSearchProvider, getLatestBackendHealth } from "./provider.js";
  import { registerHealthRoute } from "./health.js";
  import { createSearchCache, CACHE_DEFAULTS } from "./cache.js";
-@@ -63,12 +70,20 @@ const BACKENDS = {
+@@ -63,12 +71,20 @@ const BACKENDS = {
    deepseek: deepseekBackend,
    anthropic: anthropicBackend,
    openai: openaiBackend,
@@ -3818,7 +3822,7 @@ index 99230ce..9000e78 100644
  const DEFAULT_ENABLED = ["exa", "parallel", "ddg", "searxng"];
  
  /** Environment-variable names each key-gated backend reads. */
-@@ -80,8 +95,17 @@ const DEFAULT_KEY_ENV = {
+@@ -80,8 +96,17 @@ const DEFAULT_KEY_ENV = {
    tavily: "TAVILY_API_KEY",
    serper: "SERPER_API_KEY",
    mojeek: "MOJEEK_API_KEY",
@@ -3836,7 +3840,7 @@ index 99230ce..9000e78 100644
  /** Default base URLs. */
  const DEFAULT_BASE_URLS = {
    exa: "https://mcp.exa.ai/mcp",
-@@ -95,6 +119,11 @@ const DEFAULT_BASE_URLS = {
+@@ -95,6 +120,11 @@ const DEFAULT_BASE_URLS = {
    deepseek: "https://api.deepseek.com/anthropic/v1",
    anthropic: "https://api.anthropic.com/v1",
    openai: "https://api.openai.com/v1",
@@ -3848,7 +3852,7 @@ index 99230ce..9000e78 100644
  };
  
  /** Env var that overrides the default backend sweep order / enabled set. */
-@@ -122,6 +151,11 @@ const DEFAULT_LABELS = {
+@@ -122,6 +152,11 @@ const DEFAULT_LABELS = {
    deepseek: "DeepSeek (原生 web_search, 需 Key)",
    anthropic: "Anthropic (Claude 原生 web_search, 需 Key)",
    openai: "OpenAI (Responses API web_search, 需 Key)",
@@ -3860,7 +3864,7 @@ index 99230ce..9000e78 100644
  };
  
  /**
-@@ -132,12 +166,14 @@ const DEFAULT_LABELS = {
+@@ -132,12 +167,14 @@ const DEFAULT_LABELS = {
   */
  export const Config = z.object({
    // Global
@@ -3879,7 +3883,7 @@ index 99230ce..9000e78 100644
  
    // v2.1 result shaping
    recency: z.union(["any", "day", "week", "month", "year"]).default("any")
-@@ -146,12 +182,18 @@ export const Config = z.object({
+@@ -146,12 +183,18 @@ export const Config = z.object({
      .description("搜索语言（如 en、zh-CN；留空用各后端默认）"),
    safeSearch: z.boolean().default(true)
      .description("安全搜索（SearXNG / Brave 支持开关，其余后端忽略）"),
@@ -3900,7 +3904,7 @@ index 99230ce..9000e78 100644
  
    // v2.7.0 disk cache / circuit breaker / search history
    // W1 (fe-ui review): labels speak user language with a group prefix
-@@ -159,22 +201,22 @@ export const Config = z.object({
+@@ -159,22 +202,22 @@ export const Config = z.object({
    // spelled out (秒 / 毫秒) and grouping follows the field order below.
    cacheEnabled: z.boolean().default(true)
      .description("启用搜索结果缓存【缓存】：相同查询+过滤+条数在有效期内直接命中，不再请求后端"),
@@ -3928,7 +3932,7 @@ index 99230ce..9000e78 100644
  
    // Enable toggles (one per backend)
    enableExa: z.boolean().default(true).description(DEFAULT_LABELS.exa),
-@@ -188,24 +230,36 @@ export const Config = z.object({
+@@ -188,24 +231,36 @@ export const Config = z.object({
    enableDeepseek: z.boolean().default(false).description(DEFAULT_LABELS.deepseek),
    enableAnthropic: z.boolean().default(false).description(DEFAULT_LABELS.anthropic),
    enableOpenai: z.boolean().default(false).description(DEFAULT_LABELS.openai),
@@ -3973,7 +3977,7 @@ index 99230ce..9000e78 100644
  
    // Base URLs (defaults from built-in registry)
    braveBaseURL: z.string().default(DEFAULT_BASE_URLS.brave)
-@@ -226,6 +280,14 @@ export const Config = z.object({
+@@ -226,6 +281,14 @@ export const Config = z.object({
      .description("Anthropic API 端点（默认官方；自托管/代理实例改此项）"),
    openaiBaseURL: z.string().default(DEFAULT_BASE_URLS.openai)
      .description("OpenAI API 端点（默认官方；自托管/代理实例改此项）"),
@@ -3988,7 +3992,7 @@ index 99230ce..9000e78 100644
  
    // Models
    deepseekModel: z.string().default(DEFAULT_MODELS.deepseek)
-@@ -237,6 +299,27 @@ export const Config = z.object({
+@@ -237,6 +300,27 @@ export const Config = z.object({
    tavilySearchDepth: z.union(["basic", "advanced"]).default("basic")
      .description("Tavily 搜索深度"),
  
@@ -4016,7 +4020,7 @@ index 99230ce..9000e78 100644
    // Legacy compatibility: explicit enabled-backend list overrides toggles
    enabledBackends: z.array(z.string())
      .description("显式启用后端列表（优先于上方开关；留空则用开关）"),
-@@ -260,8 +343,9 @@ Config.meta = { ...Config.meta, volatile: true };
+@@ -260,8 +344,9 @@ Config.meta = { ...Config.meta, volatile: true };
   * provides the field regardless.
   */
  const FIELD_LABELS = {
@@ -4027,7 +4031,7 @@ index 99230ce..9000e78 100644
    breakerEnabled: "后端熔断器",
    breakerThreshold: "熔断阈值（连续失败次数）",
    breakerCooldownMs: "熔断冷却时长（毫秒）",
-@@ -280,8 +364,35 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
+@@ -280,8 +365,35 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
   * serves its NEXT search with. Key resolution: credentialRef -> credentials
   * service -> env.
   */
@@ -4064,7 +4068,7 @@ index 99230ce..9000e78 100644
    let enabledBackends = [];
  
    if (config?.enabledBackends && config.enabledBackends.length > 0) {
-@@ -289,20 +400,9 @@ export function resolveOptions(ctx, config) {
+@@ -289,20 +401,9 @@ export function resolveOptions(ctx, config) {
    }
  
    if (enabledBackends.length === 0) {
@@ -4088,7 +4092,7 @@ index 99230ce..9000e78 100644
    }
  
    if (enabledBackends.length === 0) {
-@@ -318,8 +418,20 @@ export function resolveOptions(ctx, config) {
+@@ -318,8 +419,20 @@ export function resolveOptions(ctx, config) {
    if (enabledBackends.length === 0) {
      enabledBackends = [...DEFAULT_ENABLED];
    }
@@ -4109,7 +4113,7 @@ index 99230ce..9000e78 100644
    const backends = {};
    for (const id of ALL_BACKENDS) {
      const keyEnvName = config?.[`${id}ApiKeyEnv`] ?? DEFAULT_KEY_ENV[id];
-@@ -336,8 +448,12 @@ export function resolveOptions(ctx, config) {
+@@ -336,8 +449,12 @@ export function resolveOptions(ctx, config) {
            : [],
        } : {}),
        safeSearch: config?.safeSearch !== false,
@@ -4123,7 +4127,7 @@ index 99230ce..9000e78 100644
        resolveApiKey: async () => {
          const credentials = ctx.get("credentials");
          if (credentials !== undefined) return (await credentials.resolve(ref))?.value;
-@@ -347,33 +463,109 @@ export function resolveOptions(ctx, config) {
+@@ -347,33 +464,109 @@ export function resolveOptions(ctx, config) {
      };
    }
  
@@ -4250,7 +4254,7 @@ index 99230ce..9000e78 100644
      backends,
      ctx,
    };
-@@ -414,11 +606,28 @@ export function apply(ctx, config) {
+@@ -414,11 +607,28 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -4284,7 +4288,7 @@ index 99230ce..9000e78 100644
    });
  
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -440,10 +649,9 @@ export function apply(ctx, config) {
+@@ -440,10 +650,9 @@ export function apply(ctx, config) {
      ctx,
      resolveOptions: () => resolveOptions(ctx, current()),
      backends: BACKENDS,
@@ -4298,7 +4302,23 @@ index 99230ce..9000e78 100644
      history: {
        record: (entry) => {
          if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -467,26 +675,48 @@ export function apply(ctx, config) {
+@@ -454,6 +663,15 @@ export function apply(ctx, config) {
+ 
+   ctx.web.registerSearchProvider(provider);
+ 
++  // The same plugin also registers a fetch provider through the official
++  // `ctx.web.registerFetchProvider` seam. Installing the bundle pins
++  // `fetchProvider: unified-fetch` (cordis.patch.yml), so the entry is not
++  // just listed: web_fetch runs through this plugin's egress transport.
++  // Hosts older than the fetch seam simply skip the registration.
++  if (typeof ctx.web.registerFetchProvider === "function") {
++    ctx.web.registerFetchProvider(createEgressFetchProvider());
++  }
++
+   // Read-only health route: webServer is an optional, late-mounted host
+   // service (same pattern as dsh-chat-import's panel routes). Headless / CI
+   // profiles never mount it and the callback simply never runs. The route
+@@ -467,26 +685,48 @@ export function apply(ctx, config) {
          return undefined;
        }
      };
@@ -4425,7 +4445,7 @@ index 105fff8..b1002f2 100644
  
  /**
 diff --git a/lib/provider.js b/lib/provider.js
-index 7242a56..cb7b7ed 100644
+index 7242a56..06876c0 100644
 --- a/lib/provider.js
 +++ b/lib/provider.js
 @@ -12,38 +12,42 @@
@@ -4660,17 +4680,17 @@ index 7242a56..cb7b7ed 100644
  export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cache, history }) {
    return {
      id: PROVIDER_ID,
-+    // Official provider pickers render these; without them a plugin provider
-+    // appears as a bare id with no explanation.
-+    title: "Unified Search",
++    // Official provider pickers render these; the title names the plugin so
++    // a picker entry is attributable when several providers are installed.
++    title: "dsh-websearch",
 +    description: {
-+      en: "Aggregates multiple web-search backends with URL dedupe, optional reranking and a local disk cache.",
-+      zh: "聚合多个网页搜索后端，按 URL 去重，可选重排与本地磁盘缓存。",
++      en: "dsh-websearch plugin: aggregates multiple web-search backends with URL dedupe, optional reranking and a local disk cache.",
++      zh: "dsh-websearch 插件：聚合多个网页搜索后端，按 URL 去重，可选重排与本地磁盘缓存。",
 +    },
  
      available() {
        const opts = resolveOptions();
-@@ -182,7 +296,28 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -182,7 +296,31 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          const be = backends[id];
          if (!be) continue;
          const beOpts = opts.backends?.[id] ?? {};
@@ -4684,9 +4704,12 @@ index 7242a56..cb7b7ed 100644
 +     * Whether a search can actually run now (the host's picker readiness).
 +     * A key-gated backend counts only when its credential resolves; this never
 +     * performs a network request.
++     * @param {string} [llmProvider] - the model route the search serves.
++     *   Accepted for the seam's `ready(llmProvider)` call; this plugin uses
++     *   deployment-wide credentials, so the route does not change the answer.
 +     * @returns {Promise<boolean>}
 +     */
-+    async ready() {
++    async ready(llmProvider) {
 +      const opts = resolveOptions();
 +      for (const id of opts.enabledBackends) {
 +        const be = backends[id];
@@ -4700,7 +4723,7 @@ index 7242a56..cb7b7ed 100644
        }
        return false;
      },
-@@ -198,69 +333,121 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -198,69 +336,121 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
      async search(request, signal) {
        throwIfSearchAborted(signal);
        const opts = resolveOptions();
@@ -4855,7 +4878,7 @@ index 7242a56..cb7b7ed 100644
            return {
              sources: safeSources,
              ...(hitContent !== undefined ? { content: hitContent } : {}),
-@@ -290,22 +477,66 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -290,22 +480,66 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          candidates.push({ id, backend: be, beOpts });
        }
        const cooled = new Map();
@@ -4927,7 +4950,7 @@ index 7242a56..cb7b7ed 100644
            "WEB_PROVIDER_UNAVAILABLE",
          );
        }
-@@ -313,8 +544,12 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -313,8 +547,12 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        // Run ONE query variant through the full fan-out: breaker-aware backend
        // execution under the per-variant limiter, then PHASE 1 collect. The
        // internal abort/timeout semantics are unchanged from v2.7.
@@ -4941,7 +4964,7 @@ index 7242a56..cb7b7ed 100644
          const limit = createLimiter(concurrency);
          const runBackend = ({ id, backend, beOpts, hooks }) => {
            const startedAtMs = Date.now();
-@@ -322,29 +557,84 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -322,29 +560,84 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            // Enforce http(s); plain http only for private hosts (self-hosted SearXNG).
            // Reject embedded credentials. Failure is a per-backend soft error.
            if (beOpts.baseURL !== undefined) {
@@ -5037,7 +5060,7 @@ index 7242a56..cb7b7ed 100644
                  // Timeout classification happens BEFORE telemetry/health are
                  // recorded (route6 P6): backends surface an internal timeout
                  // as their own abort-flavored error ("unified search aborted",
-@@ -353,22 +643,50 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -353,22 +646,50 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
                  // thrown error said "timed out after Nms" — the two disagreed
                  // and "(unified search aborted)" read as if the USER cancelled.
                  const timedOut = controller.signal.aborted && !(signal && signal.aborted);
@@ -5096,7 +5119,7 @@ index 7242a56..cb7b7ed 100644
              const hooks = {
                recordRequest: (req) => recordBackendRequest(ctx, id, req),
                recordOutcome: (out) => recordBackendOutcome(ctx, id, out),
-@@ -377,8 +695,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -377,8 +698,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            }),
          );
          throwIfSearchAborted(signal);
@@ -5107,7 +5130,7 @@ index 7242a56..cb7b7ed 100644
        };
  
        // Fan out per variant (sequential — the limiter already parallelizes
-@@ -386,22 +704,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -386,22 +707,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        const perVariant = [];
        const allTelemetry = [];
        const allFailures = [];
@@ -5207,7 +5230,7 @@ index 7242a56..cb7b7ed 100644
          // PHASE 2 dedupe / PHASE 3 rerank (per variant list, pre-fusion).
          const strategy = opts.dedupStrategy === "url+title" ? "url+title" : "url";
          const deduped = dedupeSources(fold.collected, strategy);
-@@ -409,43 +800,119 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -409,43 +803,119 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          perVariant.push({ query: variantQuery, ordered, mergedContent: fold.mergedContent });
        }
  
@@ -5346,7 +5369,7 @@ index 7242a56..cb7b7ed 100644
            }
            // Multi-query fans every variant through every backend; cap the line
            // so the telemetry note cannot dwarf the results themselves.
-@@ -453,23 +920,15 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -453,23 +923,15 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            // labels (route6 P2); the raw text remains the fallback, and a
            // backend that just crossed the breaker threshold is annotated as
            // cooled on this same line.
@@ -5374,7 +5397,7 @@ index 7242a56..cb7b7ed 100644
          };
        }
  
-@@ -477,20 +936,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -477,20 +939,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        // 过滤后为空）时，原实现无条件落入下面的 throw，模型端拿到
        // `all enabled backends failed (0) - `（detail 空、计数自相矛盾），且丢弃已
        // 拿到的 mergedContent（如 Tavily 直答）。成功即空 → 正常返回空结果。
@@ -5409,7 +5432,7 @@ index 7242a56..cb7b7ed 100644
          return {
            sources: [],
            ...(emptyContent !== undefined ? { content: emptyContent } : {}),
-@@ -500,25 +964,49 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -500,25 +967,49 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
  
        // All attempted backends failed - synthesize one meaningful error that
        // names each backend's own reason so the caller (model or user) can act.
@@ -6942,4 +6965,227 @@ index 0000000..16d232f
 +  err.rateLimited = rateLimited;
 +  err.quota = quota;
 +  return err;
++}
+diff --git a/lib/web-fetch.js b/lib/web-fetch.js
+new file mode 100644
+index 0000000..bc38b60
+--- /dev/null
++++ b/lib/web-fetch.js
+@@ -0,0 +1,217 @@
++// web-fetch.js — an anonymous HTTP(S) `WebFetchProvider` over the plugin's
++// egress transport (`util/egress-fetch.js`), registered with
++// `ctx.web.registerFetchProvider`.
++//
++// The official `http` provider already covers a direct undici fetch. This
++// provider exists for deployments where every outbound request must go through
++// an HTTP(S) proxy or the optional TLS-egress forwarder: it follows the same
++// URL/redirect/size/content-type policy, but its transport is the one the
++// plugin already hardens (proxy CONNECT, streaming caps, abort cleanup).
++
++import { WebError } from "@deepseek-ai/dsh-web";
++import { egressFetch } from "./util/egress-fetch.js";
++
++/** Stable id this provider registers under. */
++export const EGRESS_FETCH_PROVIDER_ID = "unified-fetch";
++
++/** Maximum accepted request URL length (parity with the official policy). */
++const MAX_URL_LENGTH = 2048;
++const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
++
++const DEFAULTS = {
++  maxResponseBytes: 5_000_000,
++  maxBodyChars: 100_000,
++  timeoutMs: 30_000,
++  maxRedirects: 5,
++  userAgent: "deepseek-harness/0.2 (+https://github.com/240xu/dsh-websearch)",
++};
++
++/** Parse and validate a fetch URL; never resolves DNS or opens a socket. */
++export function validateFetchUrl(input) {
++  if (typeof input !== "string" || input.length > MAX_URL_LENGTH) {
++    throw new WebError(`invalid URL: ${String(input).slice(0, 80)}`, "WEB_INVALID_URL");
++  }
++  let url;
++  try {
++    url = new URL(input);
++  } catch (error) {
++    throw new WebError(`invalid URL: ${input.slice(0, 80)}`, "WEB_INVALID_URL", { cause: error });
++  }
++  if (url.protocol !== "http:" && url.protocol !== "https:") {
++    throw new WebError(`unsupported URL scheme "${url.protocol}" (only http and https are allowed)`, "WEB_INVALID_URL");
++  }
++  if (url.username !== "" || url.password !== "") {
++    throw new WebError("credentials in URLs are not allowed", "WEB_BLOCKED_URL");
++  }
++  // Intranet and loopback stay reachable (the picker description promises it),
++  // but link-local/metadata destinations are never a search result.
++  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
++  if (/^(169\.254\.\d{1,3}\.\d{1,3}|fe[89ab][0-9a-f]:|metadata\.google\.internal|instance-data)$/.test(host)) {
++    throw new WebError(`link-local destination ${host} is blocked`, "WEB_BLOCKED_URL");
++  }
++  return url;
++}
++
++/** Two URLs are same-origin when scheme, hostname, and port match. */
++export function isSameOrigin(a, b) {
++  return a.protocol === b.protocol && a.hostname === b.hostname && a.port === b.port;
++}
++
++/** Classify Content-Type into the seam's decodable body kinds, or undefined. */
++export function classifyContentType(contentType) {
++  const mime = String(contentType ?? "").replace(/;.*$/s, "").trim().toLowerCase();
++  if (mime === "text/html" || mime === "application/xhtml+xml") return "html";
++  if (mime.startsWith("text/")) return "text";
++  if (mime === "application/json" || mime === "application/xml" || mime.endsWith("+json") || mime.endsWith("+xml")) return "text";
++  return undefined;
++}
++
++/** Extract the lower-cased charset parameter, or undefined when absent. */
++export function parseCharset(contentType) {
++  const match = /;\s*charset\s*=\s*"?([^";]+)"?/i.exec(String(contentType ?? ""));
++  return match?.[1]?.trim().toLowerCase();
++}
++
++/** Build the provider's body decoder, defaulting to UTF-8. */
++function decoderFor(contentType) {
++  const charset = parseCharset(contentType);
++  try {
++    return new TextDecoder(charset ?? "utf-8");
++  } catch (error) {
++    throw new WebError(`unsupported charset "${charset}"`, "WEB_UNSUPPORTED_CONTENT_TYPE", { cause: error });
++  }
++}
++
++/**
++ * Create the anonymous proxy/forwarder-aware fetch provider.
++ * @param {Partial<typeof DEFAULTS>} [overrides]
++ * @returns {import("@deepseek-ai/dsh-web").WebFetchProvider}
++ */
++export function createEgressFetchProvider(overrides = {}) {
++  const limits = { ...DEFAULTS, ...overrides };
++  return {
++    id: EGRESS_FETCH_PROVIDER_ID,
++    title: "dsh-websearch · fetch",
++    description: {
++      en: "From the dsh-websearch plugin: free, and uses the plugin's egress transport (HTTP(S) proxy or the optional TLS forwarder). Can reach intranet and local addresses; does not support pages that need JavaScript or sign-in, or PDFs.",
++      zh: "来自 dsh-websearch 插件：免费，走本插件的出网通道（HTTP(S) 代理或可选 TLS forwarder）。可访问内网与本机；不支持需要 JavaScript、登录的页面，也不支持 PDF。",
++    },
++
++    available() {
++      return true;
++    },
++
++    async fetch(request, signal) {
++      if (signal?.aborted === true) throw new WebError("web fetch aborted", "WEB_ABORTED");
++      const timeout = AbortSignal.timeout(limits.timeoutMs);
++      const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
++      let current = validateFetchUrl(request?.url);
++      for (let hops = 0; ; hops += 1) {
++        let response;
++        try {
++          response = await egressFetch(current, {
++            method: "GET",
++            headers: {
++              "user-agent": limits.userAgent,
++              accept: "text/html,application/xhtml+xml,text/*;q=0.9,application/json;q=0.8",
++            },
++            redirect: "manual",
++            signal: combined,
++          });
++        } catch (error) {
++          throw translateFetchFailure(error, signal, timeout);
++        }
++
++        if (REDIRECT_STATUS.has(response.status)) {
++          if (hops >= limits.maxRedirects) {
++            await response.body?.cancel?.();
++            throw new WebError(`exceeded the maximum of ${limits.maxRedirects} redirects`, "WEB_REDIRECT_BLOCKED");
++          }
++          const location = response.headers.get("location");
++          if (location === null) {
++            await response.body?.cancel?.();
++            throw new WebError(`redirect response (HTTP ${response.status}) without a Location header`, "WEB_PROVIDER_ERROR");
++          }
++          let target;
++          try {
++            target = validateFetchUrl(new URL(location, current).toString());
++          } catch (error) {
++            await response.body?.cancel?.();
++            throw error;
++          }
++          if (!isSameOrigin(target, current)) {
++            await response.body?.cancel?.();
++            throw new WebError(
++              `cross-origin redirect to ${target.origin} is not followed automatically; retry against that URL directly`,
++              "WEB_REDIRECT_BLOCKED",
++            );
++          }
++          await response.body?.cancel?.();
++          current = target;
++          continue;
++        }
++
++        return readBody(response, current, limits, { caller: signal, timeout });
++      }
++    },
++  };
++}
++
++/** Translate transport failures into stable seam error codes. */
++function translateFetchFailure(error, callerSignal, timeoutSignal) {
++  if (callerSignal?.aborted === true) return new WebError("web fetch aborted", "WEB_ABORTED", { cause: error });
++  if (timeoutSignal.aborted === true) {
++    return new WebError("web fetch timed out", "WEB_FETCH_TIMEOUT", { cause: error });
++  }
++  return new WebError(`web fetch failed: ${error?.message ?? String(error)}`, "WEB_PROVIDER_ERROR", { cause: error });
++}
++
++/** Read, byte-cap, classify, and decode the response body. */
++async function readBody(response, finalUrl, limits, signals) {
++  const kind = classifyContentType(response.headers.get("content-type"));
++  if (kind === undefined) {
++    await response.body?.cancel?.();
++    throw new WebError(
++      `unsupported content type "${response.headers.get("content-type") ?? "unknown"}"`,
++      "WEB_UNSUPPORTED_CONTENT_TYPE",
++    );
++  }
++  const decoder = decoderFor(response.headers.get("content-type"));
++  if (response.body === null) {
++    return { url: finalUrl.toString(), statusCode: response.status, body: { kind, content: "" }, truncated: false };
++  }
++
++  const reader = response.body.getReader();
++  let bytes = 0;
++  let text = "";
++  let truncated = false;
++  try {
++    for (;;) {
++      const { done, value } = await reader.read();
++      if (done) break;
++      if (signals.caller?.aborted === true) throw new WebError("web fetch aborted", "WEB_ABORTED");
++      if (signals.timeout.aborted === true) throw new WebError("web fetch timed out", "WEB_FETCH_TIMEOUT");
++      bytes += value.byteLength;
++      if (bytes > limits.maxResponseBytes) {
++        truncated = true;
++        await reader.cancel().catch(() => {});
++        break;
++      }
++      text += decoder.decode(value, { stream: true });
++    }
++  } catch (error) {
++    await reader.cancel().catch(() => {});
++    if (error instanceof WebError) throw error;
++    if (signals.caller?.aborted === true) throw new WebError("web fetch aborted", "WEB_ABORTED", { cause: error });
++    if (signals.timeout.aborted === true) throw new WebError("web fetch timed out", "WEB_FETCH_TIMEOUT", { cause: error });
++    throw new WebError(`web fetch body read failed: ${error?.message ?? String(error)}`, "WEB_PROVIDER_ERROR", { cause: error });
++  } finally {
++    reader.releaseLock?.();
++  }
++  text += decoder.decode();
++  if (text.length > limits.maxBodyChars) {
++    text = text.slice(0, limits.maxBodyChars);
++    truncated = true;
++  }
++  return { url: finalUrl.toString(), statusCode: response.status, body: { kind, content: text }, truncated };
 +}

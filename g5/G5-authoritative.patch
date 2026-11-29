@@ -3907,7 +3907,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 549b13b..9000e78 100644
+index 549b13b..b7a9fa8 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -18,6 +18,8 @@ import { credentialRef } from "@deepseek-ai/dsh-credentials";
@@ -3919,7 +3919,7 @@ index 549b13b..9000e78 100644
  
  // Import all backends
  import { exaBackend } from "./backends/exa.js";
-@@ -33,6 +35,11 @@ import { tavilyBackend } from "./backends/tavily.js";
+@@ -33,6 +35,12 @@ import { tavilyBackend } from "./backends/tavily.js";
  import { serperBackend } from "./backends/serper.js";
  import { searxngBackend } from "./backends/searxng.js";
  import { mojeekBackend } from "./backends/mojeek.js";
@@ -3928,10 +3928,11 @@ index 549b13b..9000e78 100644
 +import { tinyfishBackend } from "./backends/tinyfish.js";
 +import { perplexityBackend } from "./backends/perplexity.js";
 +import { normalizeCustomBackends, createCustomMcpBackend } from "./custom/mcp.js";
++import { createEgressFetchProvider } from "./web-fetch.js";
  import { createUnifiedSearchProvider, getLatestBackendHealth } from "./provider.js";
  import { registerHealthRoute } from "./health.js";
  import { createSearchCache, CACHE_DEFAULTS } from "./cache.js";
-@@ -63,12 +70,20 @@ const BACKENDS = {
+@@ -63,12 +71,20 @@ const BACKENDS = {
    deepseek: deepseekBackend,
    anthropic: anthropicBackend,
    openai: openaiBackend,
@@ -3952,7 +3953,7 @@ index 549b13b..9000e78 100644
  const DEFAULT_ENABLED = ["exa", "parallel", "ddg", "searxng"];
  
  /** Environment-variable names each key-gated backend reads. */
-@@ -80,8 +95,17 @@ const DEFAULT_KEY_ENV = {
+@@ -80,8 +96,17 @@ const DEFAULT_KEY_ENV = {
    tavily: "TAVILY_API_KEY",
    serper: "SERPER_API_KEY",
    mojeek: "MOJEEK_API_KEY",
@@ -3970,7 +3971,7 @@ index 549b13b..9000e78 100644
  /** Default base URLs. */
  const DEFAULT_BASE_URLS = {
    exa: "https://mcp.exa.ai/mcp",
-@@ -95,6 +119,11 @@ const DEFAULT_BASE_URLS = {
+@@ -95,6 +120,11 @@ const DEFAULT_BASE_URLS = {
    deepseek: "https://api.deepseek.com/anthropic/v1",
    anthropic: "https://api.anthropic.com/v1",
    openai: "https://api.openai.com/v1",
@@ -3982,7 +3983,7 @@ index 549b13b..9000e78 100644
  };
  
  /** Env var that overrides the default backend sweep order / enabled set. */
-@@ -122,6 +151,11 @@ const DEFAULT_LABELS = {
+@@ -122,6 +152,11 @@ const DEFAULT_LABELS = {
    deepseek: "DeepSeek (原生 web_search, 需 Key)",
    anthropic: "Anthropic (Claude 原生 web_search, 需 Key)",
    openai: "OpenAI (Responses API web_search, 需 Key)",
@@ -3994,7 +3995,7 @@ index 549b13b..9000e78 100644
  };
  
  /**
-@@ -132,12 +166,14 @@ const DEFAULT_LABELS = {
+@@ -132,12 +167,14 @@ const DEFAULT_LABELS = {
   */
  export const Config = z.object({
    // Global
@@ -4013,7 +4014,7 @@ index 549b13b..9000e78 100644
  
    // v2.1 result shaping
    recency: z.union(["any", "day", "week", "month", "year"]).default("any")
-@@ -146,12 +182,18 @@ export const Config = z.object({
+@@ -146,12 +183,18 @@ export const Config = z.object({
      .description("搜索语言（如 en、zh-CN；留空用各后端默认）"),
    safeSearch: z.boolean().default(true)
      .description("安全搜索（SearXNG / Brave 支持开关，其余后端忽略）"),
@@ -4034,7 +4035,7 @@ index 549b13b..9000e78 100644
  
    // v2.7.0 disk cache / circuit breaker / search history
    // W1 (fe-ui review): labels speak user language with a group prefix
-@@ -159,22 +201,22 @@ export const Config = z.object({
+@@ -159,22 +202,22 @@ export const Config = z.object({
    // spelled out (秒 / 毫秒) and grouping follows the field order below.
    cacheEnabled: z.boolean().default(true)
      .description("启用搜索结果缓存【缓存】：相同查询+过滤+条数在有效期内直接命中，不再请求后端"),
@@ -4062,7 +4063,7 @@ index 549b13b..9000e78 100644
  
    // Enable toggles (one per backend)
    enableExa: z.boolean().default(true).description(DEFAULT_LABELS.exa),
-@@ -188,24 +230,36 @@ export const Config = z.object({
+@@ -188,24 +231,36 @@ export const Config = z.object({
    enableDeepseek: z.boolean().default(false).description(DEFAULT_LABELS.deepseek),
    enableAnthropic: z.boolean().default(false).description(DEFAULT_LABELS.anthropic),
    enableOpenai: z.boolean().default(false).description(DEFAULT_LABELS.openai),
@@ -4107,7 +4108,7 @@ index 549b13b..9000e78 100644
  
    // Base URLs (defaults from built-in registry)
    braveBaseURL: z.string().default(DEFAULT_BASE_URLS.brave)
-@@ -218,12 +272,22 @@ export const Config = z.object({
+@@ -218,12 +273,22 @@ export const Config = z.object({
      .description("Mojeek API 端点（默认官方；自托管/代理实例改此项）"),
    searxngBaseURL: z.string().default(DEFAULT_BASE_URLS.searxng)
      .description("SearXNG API 端点（默认官方；自托管/代理实例改此项）"),
@@ -4130,7 +4131,7 @@ index 549b13b..9000e78 100644
  
    // Models
    deepseekModel: z.string().default(DEFAULT_MODELS.deepseek)
-@@ -235,6 +299,27 @@ export const Config = z.object({
+@@ -235,6 +300,27 @@ export const Config = z.object({
    tavilySearchDepth: z.union(["basic", "advanced"]).default("basic")
      .description("Tavily 搜索深度"),
  
@@ -4158,7 +4159,7 @@ index 549b13b..9000e78 100644
    // Legacy compatibility: explicit enabled-backend list overrides toggles
    enabledBackends: z.array(z.string())
      .description("显式启用后端列表（优先于上方开关；留空则用开关）"),
-@@ -258,8 +343,9 @@ Config.meta = { ...Config.meta, volatile: true };
+@@ -258,8 +344,9 @@ Config.meta = { ...Config.meta, volatile: true };
   * provides the field regardless.
   */
  const FIELD_LABELS = {
@@ -4169,7 +4170,7 @@ index 549b13b..9000e78 100644
    breakerEnabled: "后端熔断器",
    breakerThreshold: "熔断阈值（连续失败次数）",
    breakerCooldownMs: "熔断冷却时长（毫秒）",
-@@ -278,8 +364,35 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
+@@ -278,8 +365,35 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
   * serves its NEXT search with. Key resolution: credentialRef -> credentials
   * service -> env.
   */
@@ -4206,7 +4207,7 @@ index 549b13b..9000e78 100644
    let enabledBackends = [];
  
    if (config?.enabledBackends && config.enabledBackends.length > 0) {
-@@ -287,20 +400,9 @@ export function resolveOptions(ctx, config) {
+@@ -287,20 +401,9 @@ export function resolveOptions(ctx, config) {
    }
  
    if (enabledBackends.length === 0) {
@@ -4230,7 +4231,7 @@ index 549b13b..9000e78 100644
    }
  
    if (enabledBackends.length === 0) {
-@@ -316,8 +418,20 @@ export function resolveOptions(ctx, config) {
+@@ -316,8 +419,20 @@ export function resolveOptions(ctx, config) {
    if (enabledBackends.length === 0) {
      enabledBackends = [...DEFAULT_ENABLED];
    }
@@ -4251,7 +4252,7 @@ index 549b13b..9000e78 100644
    const backends = {};
    for (const id of ALL_BACKENDS) {
      const keyEnvName = config?.[`${id}ApiKeyEnv`] ?? DEFAULT_KEY_ENV[id];
-@@ -328,9 +442,18 @@ export function resolveOptions(ctx, config) {
+@@ -328,9 +443,18 @@ export function resolveOptions(ctx, config) {
        baseURL: config?.[`${id}BaseURL`] ?? DEFAULT_BASE_URLS[id],
        model: config?.[`${id}Model`] ?? DEFAULT_MODELS[id],
        ...(id === "tavily" ? { searchDepth: config?.tavilySearchDepth ?? "basic" } : {}),
@@ -4271,7 +4272,7 @@ index 549b13b..9000e78 100644
        resolveApiKey: async () => {
          const credentials = ctx.get("credentials");
          if (credentials !== undefined) return (await credentials.resolve(ref))?.value;
-@@ -340,33 +463,109 @@ export function resolveOptions(ctx, config) {
+@@ -340,33 +464,109 @@ export function resolveOptions(ctx, config) {
      };
    }
  
@@ -4398,7 +4399,7 @@ index 549b13b..9000e78 100644
      backends,
      ctx,
    };
-@@ -407,11 +606,28 @@ export function apply(ctx, config) {
+@@ -407,11 +607,28 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -4432,7 +4433,7 @@ index 549b13b..9000e78 100644
    });
  
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -433,10 +649,9 @@ export function apply(ctx, config) {
+@@ -433,10 +650,9 @@ export function apply(ctx, config) {
      ctx,
      resolveOptions: () => resolveOptions(ctx, current()),
      backends: BACKENDS,
@@ -4446,7 +4447,23 @@ index 549b13b..9000e78 100644
      history: {
        record: (entry) => {
          if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -460,26 +675,48 @@ export function apply(ctx, config) {
+@@ -447,6 +663,15 @@ export function apply(ctx, config) {
+ 
+   ctx.web.registerSearchProvider(provider);
+ 
++  // The same plugin also registers a fetch provider through the official
++  // `ctx.web.registerFetchProvider` seam. Installing the bundle pins
++  // `fetchProvider: unified-fetch` (cordis.patch.yml), so the entry is not
++  // just listed: web_fetch runs through this plugin's egress transport.
++  // Hosts older than the fetch seam simply skip the registration.
++  if (typeof ctx.web.registerFetchProvider === "function") {
++    ctx.web.registerFetchProvider(createEgressFetchProvider());
++  }
++
+   // Read-only health route: webServer is an optional, late-mounted host
+   // service (same pattern as dsh-chat-import's panel routes). Headless / CI
+   // profiles never mount it and the callback simply never runs. The route
+@@ -460,26 +685,48 @@ export function apply(ctx, config) {
          return undefined;
        }
      };
@@ -4573,7 +4590,7 @@ index 105fff8..b1002f2 100644
  
  /**
 diff --git a/lib/provider.js b/lib/provider.js
-index 744917e..cb7b7ed 100644
+index 744917e..06876c0 100644
 --- a/lib/provider.js
 +++ b/lib/provider.js
 @@ -12,32 +12,42 @@
@@ -4816,17 +4833,17 @@ index 744917e..cb7b7ed 100644
  export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cache, history }) {
    return {
      id: PROVIDER_ID,
-+    // Official provider pickers render these; without them a plugin provider
-+    // appears as a bare id with no explanation.
-+    title: "Unified Search",
++    // Official provider pickers render these; the title names the plugin so
++    // a picker entry is attributable when several providers are installed.
++    title: "dsh-websearch",
 +    description: {
-+      en: "Aggregates multiple web-search backends with URL dedupe, optional reranking and a local disk cache.",
-+      zh: "聚合多个网页搜索后端，按 URL 去重，可选重排与本地磁盘缓存。",
++      en: "dsh-websearch plugin: aggregates multiple web-search backends with URL dedupe, optional reranking and a local disk cache.",
++      zh: "dsh-websearch 插件：聚合多个网页搜索后端，按 URL 去重，可选重排与本地磁盘缓存。",
 +    },
  
      available() {
        const opts = resolveOptions();
-@@ -171,7 +296,28 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -171,7 +296,31 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          const be = backends[id];
          if (!be) continue;
          const beOpts = opts.backends?.[id] ?? {};
@@ -4840,9 +4857,12 @@ index 744917e..cb7b7ed 100644
 +     * Whether a search can actually run now (the host's picker readiness).
 +     * A key-gated backend counts only when its credential resolves; this never
 +     * performs a network request.
++     * @param {string} [llmProvider] - the model route the search serves.
++     *   Accepted for the seam's `ready(llmProvider)` call; this plugin uses
++     *   deployment-wide credentials, so the route does not change the answer.
 +     * @returns {Promise<boolean>}
 +     */
-+    async ready() {
++    async ready(llmProvider) {
 +      const opts = resolveOptions();
 +      for (const id of opts.enabledBackends) {
 +        const be = backends[id];
@@ -4856,7 +4876,7 @@ index 744917e..cb7b7ed 100644
        }
        return false;
      },
-@@ -187,69 +333,121 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -187,69 +336,121 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
      async search(request, signal) {
        throwIfSearchAborted(signal);
        const opts = resolveOptions();
@@ -5011,7 +5031,7 @@ index 744917e..cb7b7ed 100644
            return {
              sources: safeSources,
              ...(hitContent !== undefined ? { content: hitContent } : {}),
-@@ -279,22 +477,66 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -279,22 +480,66 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          candidates.push({ id, backend: be, beOpts });
        }
        const cooled = new Map();
@@ -5083,7 +5103,7 @@ index 744917e..cb7b7ed 100644
            "WEB_PROVIDER_UNAVAILABLE",
          );
        }
-@@ -302,8 +544,12 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -302,8 +547,12 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        // Run ONE query variant through the full fan-out: breaker-aware backend
        // execution under the per-variant limiter, then PHASE 1 collect. The
        // internal abort/timeout semantics are unchanged from v2.7.
@@ -5097,7 +5117,7 @@ index 744917e..cb7b7ed 100644
          const limit = createLimiter(concurrency);
          const runBackend = ({ id, backend, beOpts, hooks }) => {
            const startedAtMs = Date.now();
-@@ -311,50 +557,136 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -311,50 +560,136 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            // Enforce http(s); plain http only for private hosts (self-hosted SearXNG).
            // Reject embedded credentials. Failure is a per-backend soft error.
            if (beOpts.baseURL !== undefined) {
@@ -5259,7 +5279,7 @@ index 744917e..cb7b7ed 100644
              const hooks = {
                recordRequest: (req) => recordBackendRequest(ctx, id, req),
                recordOutcome: (out) => recordBackendOutcome(ctx, id, out),
-@@ -363,8 +695,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -363,8 +698,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            }),
          );
          throwIfSearchAborted(signal);
@@ -5270,7 +5290,7 @@ index 744917e..cb7b7ed 100644
        };
  
        // Fan out per variant (sequential — the limiter already parallelizes
-@@ -372,22 +704,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -372,22 +707,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        const perVariant = [];
        const allTelemetry = [];
        const allFailures = [];
@@ -5370,7 +5390,7 @@ index 744917e..cb7b7ed 100644
          // PHASE 2 dedupe / PHASE 3 rerank (per variant list, pre-fusion).
          const strategy = opts.dedupStrategy === "url+title" ? "url+title" : "url";
          const deduped = dedupeSources(fold.collected, strategy);
-@@ -395,58 +800,135 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -395,58 +803,135 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          perVariant.push({ query: variantQuery, ordered, mergedContent: fold.mergedContent });
        }
  
@@ -5532,7 +5552,7 @@ index 744917e..cb7b7ed 100644
          };
        }
  
-@@ -454,20 +936,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -454,20 +939,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        // 过滤后为空）时，原实现无条件落入下面的 throw，模型端拿到
        // `all enabled backends failed (0) - `（detail 空、计数自相矛盾），且丢弃已
        // 拿到的 mergedContent（如 Tavily 直答）。成功即空 → 正常返回空结果。
@@ -5567,7 +5587,7 @@ index 744917e..cb7b7ed 100644
          return {
            sources: [],
            ...(emptyContent !== undefined ? { content: emptyContent } : {}),
-@@ -475,21 +962,51 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -475,21 +965,51 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          };
        }
  

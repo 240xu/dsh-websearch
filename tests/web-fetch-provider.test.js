@@ -1,0 +1,157 @@
+// tests/web-fetch-provider.test.js — the plugin's ctx.web fetch provider.
+//
+// The provider follows the official WebFetchProvider contract: cheap local
+// `available()`, same-origin redirects only, html/text decoding, size and
+// char caps, and a non-2xx response as a result rather than a throw.
+import { test, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import {
+  EGRESS_FETCH_PROVIDER_ID, createEgressFetchProvider, validateFetchUrl, isSameOrigin, classifyContentType,
+} from "../lib/web-fetch.js";
+
+const ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "DSH_EGRESS_FORWARDER"];
+const saved = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
+let server;
+
+function restoreEnv() {
+  for (const key of ENV_KEYS) delete process.env[key];
+  for (const [key, value] of Object.entries(saved)) if (value !== undefined) process.env[key] = value;
+}
+
+async function start(handler) {
+  server = http.createServer(handler);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  // The egress transport honours proxy env; a local server must bypass it.
+  for (const key of ENV_KEYS) delete process.env[key];
+  process.env.NO_PROXY = "127.0.0.1,localhost,::1";
+  process.env.no_proxy = process.env.NO_PROXY;
+  return port;
+}
+
+afterEach(async () => {
+  if (server !== undefined) {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+    server = undefined;
+  }
+  restoreEnv();
+});
+
+const provider = () => createEgressFetchProvider({ timeoutMs: 2000 });
+
+test("the provider conforms to the WebFetchProvider picker contract", () => {
+  const p = provider();
+  assert.equal(p.id, EGRESS_FETCH_PROVIDER_ID);
+  assert.equal(typeof p.title, "string");
+  assert.ok(p.title.includes("dsh-websearch"), "the title must name the plugin");
+  assert.equal(typeof p.description.en, "string");
+  assert.equal(typeof p.description.zh, "string");
+  assert.equal(p.available(), true, "anonymous fetch is always locally usable");
+  assert.equal(typeof p.fetch, "function");
+});
+
+test("URL validation and content classification match the official policy", () => {
+  assert.equal(validateFetchUrl("https://example.com/a").hostname, "example.com");
+  assert.throws(() => validateFetchUrl("ftp://example.com"), /unsupported URL scheme/);
+  assert.throws(() => validateFetchUrl("https://user:pass@example.com"), /credentials in URLs/);
+  assert.throws(() => validateFetchUrl("https://example.com/" + "a".repeat(2100)), /invalid URL/);
+  assert.throws(() => validateFetchUrl("http://169.254.169.254/latest/meta-data"), /link-local destination/);
+  assert.equal(classifyContentType("text/html; charset=utf-8"), "html");
+  assert.equal(classifyContentType("application/json"), "text");
+  assert.equal(classifyContentType("application/pdf"), undefined);
+  const a = new URL("https://example.com/a");
+  assert.equal(isSameOrigin(a, new URL("https://example.com/b")), true);
+  assert.equal(isSameOrigin(a, new URL("https://other.example/b")), false);
+});
+
+test("a 200 html response is decoded and reported", async () => {
+  const port = await start((req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end("<p>hello</p>");
+  });
+  const out = await provider().fetch({ url: `http://127.0.0.1:${port}/ok` }, new AbortController().signal);
+  assert.equal(out.statusCode, 200);
+  assert.equal(out.url, `http://127.0.0.1:${port}/ok`);
+  assert.deepEqual(out.body, { kind: "html", content: "<p>hello</p>" });
+  assert.equal(out.truncated, false);
+});
+
+test("a non-2xx response is a result, not a throw", async () => {
+  const port = await start((req, res) => {
+    res.writeHead(404, { "content-type": "text/plain" });
+    res.end("missing");
+  });
+  const out = await provider().fetch({ url: `http://127.0.0.1:${port}/missing` }, new AbortController().signal);
+  assert.equal(out.statusCode, 404);
+  assert.equal(out.body.content, "missing");
+});
+
+test("a same-origin redirect is followed and the final URL reported", async () => {
+  const port = await start((req, res) => {
+    if (req.url === "/go") {
+      res.writeHead(302, { location: "/ok" });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end("final");
+  });
+  const out = await provider().fetch({ url: `http://127.0.0.1:${port}/go` }, new AbortController().signal);
+  assert.equal(out.statusCode, 200);
+  assert.equal(out.body.content, "final");
+  assert.equal(out.url, `http://127.0.0.1:${port}/ok`);
+});
+
+test("a cross-origin redirect is refused", async () => {
+  const port = await start((req, res) => {
+    res.writeHead(302, { location: "http://127.0.0.1:9/other" });
+    res.end();
+  });
+  await assert.rejects(
+    provider().fetch({ url: `http://127.0.0.1:${port}/go` }, new AbortController().signal),
+    /cross-origin redirect/,
+  );
+});
+
+test("an unsupported content type is refused before reading", async () => {
+  const port = await start((req, res) => {
+    res.writeHead(200, { "content-type": "application/pdf" });
+    res.end("%PDF-1.4");
+  });
+  await assert.rejects(
+    provider().fetch({ url: `http://127.0.0.1:${port}/doc.pdf` }, new AbortController().signal),
+    /unsupported content type/,
+  );
+});
+
+test("the character cap truncates the decoded body", async () => {
+  const port = await start((req, res) => {
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end("x".repeat(200));
+  });
+  const out = createEgressFetchProvider({ maxBodyChars: 20 }).fetch(
+    { url: `http://127.0.0.1:${port}/long` }, new AbortController().signal,
+  );
+  const result = await out;
+  assert.equal(result.body.content.length, 20);
+  assert.equal(result.truncated, true);
+});
+
+test("a caller abort and a provider timeout use the seam's codes", async () => {
+  const port = await start(() => { /* never answer */ });
+  const controller = new AbortController();
+  const pending = createEgressFetchProvider({ timeoutMs: 5000 }).fetch(
+    { url: `http://127.0.0.1:${port}/slow` }, controller.signal,
+  );
+  setTimeout(() => controller.abort(), 50);
+  await assert.rejects(pending, /web fetch aborted/);
+
+  await assert.rejects(
+    createEgressFetchProvider({ timeoutMs: 60 }).fetch(
+      { url: `http://127.0.0.1:${port}/slow` }, new AbortController().signal,
+    ),
+    /web fetch timed out/,
+  );
+});

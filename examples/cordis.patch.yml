@@ -16,7 +16,7 @@
   name: '@deepseek-ai/dsh-web'
   config:
     searchProvider: unified
-    fetchProvider: http
+    fetchProvider: unified-fetch
 
 # Install:
 #   dsh plugin --profile web add github:240xu/dsh-websearch

@@ -728,7 +728,7 @@ test("the registered provider carries picker metadata", () => {
     resolveOptions: () => resolveOptions(CTX, {}),
   });
   assert.equal(provider.id, "unified");
-  assert.equal(provider.title, "Unified Search");
+  assert.equal(provider.title, "dsh-websearch", "the picker title names the plugin, not a generic feature");
   assert.equal(typeof provider.description?.en, "string");
   assert.equal(typeof provider.description?.zh, "string");
 });

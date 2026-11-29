@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.17.0 - 2026-11-29
+
+- Provider identity: picker titles now name the plugin (`dsh-websearch`,
+  `dsh-websearch · fetch`) instead of a generic feature name.
+- Official-seam takeover: the bundle pins `searchProvider: unified` and
+  `fetchProvider: unified-fetch`, so `web_search` and `web_fetch` both run
+  through this plugin after install (official `web` config API, not a hack).
+- New `ctx.web.registerFetchProvider` provider over the plugin's egress
+  transport: URL/redirect/content-type/size policy, non-2xx as result, abort
+  and timeout codes; link-local/metadata blocked.
+- Search `ready(llmProvider)` accepts the seam's route argument.
+- Tests: 316 (9 fetch-provider cases).
 ## 2.16.1 - 2026-11-29
 
 - Fix: the bundle patch replaced the whole `web` config, dropping the base

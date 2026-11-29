@@ -108,14 +108,24 @@ pnpm install
 
 插件自带 `dsh.bundle` 元数据（package.json 声明 `"dsh": {"bundle": {"patch": "./cordis.patch.yml"}}`），把它加入 profile package.json 的 `dsh.profile.bundles` 列表后即自动注册，**无需**在 cordis.patch.yml 手写条目。
 
-只需在 `~/.dsh/profiles/web/cordis.patch.yml` 里把内置 web_search 工具指到 unified provider：
+插件安装后**自动接管官方 `ctx.web` 的两条 seam**（通过官方 provider 选择配置，不是隐藏 hack）：
+
+| seam | 选择值 | 效果 |
+|---|---|---|
+| 搜索 `searchProvider` | `unified` | 内置 `web_search` 工具走本插件的聚合 provider |
+| 抓取 `fetchProvider` | `unified-fetch` | 内置 `web_fetch` 工具走本插件的出网通道 |
+
+两者都出现在「设置 → 插件 → 网页搜索与获取」的提供方下拉里，标题分别是
+`dsh-websearch` / `dsh-websearch · fetch`，一眼能看出属于哪个插件。
+
+手工配置时需要在 `~/.dsh/profiles/web/cordis.patch.yml` 里同时写两项：
 
 ```yaml
 - id: web
   name: '@deepseek-ai/dsh-web'
   config:
     searchProvider: unified
-    fetchProvider: http
+    fetchProvider: unified-fetch
 - id: web-search-deepseek
   name: '@deepseek-ai/dsh-web-search-deepseek'
   disabled: true
@@ -125,10 +135,13 @@ pnpm install
 
 > **必须同时写 `fetchProvider`。** Loader patch 是**整对象覆盖** `config`
 > （`cordis-plugin-include` 的 `applyPatches` 按顶层键 last-wins）：只写
-> `searchProvider` 会把基础 bundle 的 `fetchProvider: http` 一起抹掉，运行时
-> `http` 与 `deepseek-fetch-api` 两个 fetch provider 同时可用，`web_fetch`
-> 报 `WEB_PROVIDER_AMBIGUOUS`。本插件的 bundle patch 与示例都已 restate 两项；
-> 若你想改用 DeepSeek Fetch API，在**更晚**的 patch 层里改该值即可。
+> `searchProvider` 会把基础 bundle 的 `fetchProvider` 一起抹掉，运行时多个
+> fetch provider 同时可用，`web_fetch` 报 `WEB_PROVIDER_AMBIGUOUS`。本插件的
+> bundle patch 与示例都已 restate 两项。
+> **想用回官方抓取**：在更晚的 patch 层写 `fetchProvider: http`（或在下拉里选
+> 「本机直接获取」）；**想用 DeepSeek Fetch API** 同理改成 `deepseek-fetch-api`。
+> **Host 没有 fetch seam 时**（更老的 DSH 行），请在 bundle patch 里删掉
+> `fetchProvider` 一行——未知 config 键会直接加载失败，而不是静默跳过。
 
 ## Settings | 配置
 
@@ -314,7 +327,7 @@ tests/
 node --test tests/
 ```
 
-当前 307/307 pass（`node --test tests/*.test.js`；`tests/up-health.test.mjs` 单独跑）。
+当前 316/316 pass（`node --test tests/*.test.js`；`tests/up-health.test.mjs` 单独跑）。
 
 ### Test-only dependencies
 
