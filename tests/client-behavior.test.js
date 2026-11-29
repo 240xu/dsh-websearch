@@ -611,7 +611,7 @@ test("R3-1 the language field stays free text, not a select", async () => {
   assert.ok(langInput, "language must render as an input with the langPlaceholder hint");
   assert.equal(String(langInput.props.value), "zh-CN", "the input shows the stored language");
   const selects = nodes.filter((n) => n.type === "select");
-  assert.equal(selects.length, 7, "seven enum selects (intervention is now a discrete slider)");
+  assert.equal(selects.length, 8, "eight enum selects (intervention is a slider; research guidance is the eighth)");
 });
 
 test("R3-2 the save button is disabled while the scope is read-only", async () => {
@@ -1502,4 +1502,22 @@ test("the custom-backends editor rejects invalid JSON without a write", async ()
   assert.equal(requests.length, before, "invalid JSON must not be posted");
   assert.deepEqual(store.getSnapshot().failedFields, ["customBackends"]);
   assert.equal(store.getSnapshot().failed, true);
+});
+
+test("research guidance toggle stages and saves as a boolean", async () => {
+  const { props, lastWrite } = bootCard();
+  props.edit("researchGuidance", "true");
+  await props.save();
+  assert.deepEqual(lastWrite().ops, [{ op: "set", path: ["researchGuidance"], value: true }],
+    "the model-facing playbook toggle must persist as a boolean, not a string");
+});
+
+test("research guidance rejects a non-boolean draft instead of saving it", async () => {
+  const { props, store, requests } = bootCard();
+  props.edit("researchGuidance", "yes");
+  await props.save();
+  const snap = store.getSnapshot();
+  assert.deepEqual(snap.failedFields, ["researchGuidance"]);
+  assert.equal(snap.stagedCount, 1, "an invalid draft must stay staged");
+  assert.equal(requests.filter((r) => r.method === "POST").length, 0, "nothing may be written");
 });

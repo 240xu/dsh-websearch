@@ -155,7 +155,8 @@ pnpm install
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `intervention` | balanced | 搜索介入程度：`official` / `balanced` / `thorough`（见下表） |
+| `intervention` | balanced | **结果加工强度**：`official` / `balanced` / `thorough`（见下表）。只影响结果加工，不影响模型是否或如何搜索 |
+| `researchGuidance` | false | **调研策略提示**：开启后向系统提示注入一段模型可读的调研指引（拆分查询、多轮搜索、独立子话题并行派给子代理）。这是本插件唯一能改变模型搜索行为的开关 |
 | `numResults` | 10 | 每次搜索返回结果数（1-100；Exa 上限 100，Brave/Tavily/Serper/Mojeek 各上限 20，official 档沿用宿主工具的条数上限） |
 | `includeDomains` | 空 | 仅约束 OpenAI/Anthropic 原生后端（最多 20；其余后端不支持，合并结果仍可能来自其他域名） |
 | `excludeDomains` | 空 | 排除这些域名（最多 20；OpenAI/Anthropic 均只发一个列表，include 优先） |
@@ -169,7 +170,7 @@ pnpm install
 
 **v2.1 结果策略**：设置面板新增「结果策略」分区。时间/语言过滤按各后端能力自动映射——Brave `freshness/country/search_lang`、Tavily `time_range`、Serper `tbs/hl/gl`（Google 日期语法）、SearXNG `time_range/language`、DDG `df`；不支持的后端自动忽略对应维度。内部超时以真实原因失败（backend "<id>" timed out after Nms），不再被静默降级为取消；Mojeek 的 API Key 改走 Authorization 头，不再出现在 URL 中。
 
-**搜索介入程度（`intervention`，默认 `balanced`）**：控制插件在官方 `web_search` 契约之外做多少事。
+**结果加工强度（`intervention`，默认 `balanced`）**：控制插件在官方 `web_search` 契约之外对**结果**做多少加工。它不改变模型是否搜索、如何写查询或多搜几轮——provider 只拿到模型已经写好的 query；想影响模型行为请用 `researchGuidance`。
 
 | 档位 | 查询 | 多查询 | 深覆盖 | 重排 | 结果头/遥测 | 条数 |
 |---|---|---|---|---|---|---|
@@ -177,7 +178,9 @@ pnpm install
 | `balanced` | 只剥明确的口语前缀 | 独立开关，默认关 | 独立开关，默认关 | 独立开关，默认关 | 独立开关，默认开 | `min(宿主, numResults)` |
 | `thorough` | 同 balanced | 独立开关，默认关 | **开** | **开** | 独立开关，默认开 | `min(宿主, numResults)` |
 
-依据：DSH 0.2.2-rc.5 的 `web_search` 由**模型**写 1–10 条 query，`dsh-tool-web` 负责并发/轮转合并/结果格式，`content` 是 provider 答案而非指令（`dsh-tool-web/src/search.ts:265-329`、`dsh-web/src/types.ts:26-63`）。官方 DeepSeek provider 原样转发 query、不写 `content`（`dsh-web-search-deepseek/src/provider.ts:243-252`）。因此 `official` 档只做 provider 该做的扇出/去重；内部多查询保持独立开关，避免在模型不知情时把一次调用放大成 3×N。
+依据：DSH 的 `web_search` 由**模型**写 1–10 条 query，`dsh-tool-web` 负责并发/轮转合并/结果格式，`content` 是 provider 答案而非指令（`dsh-tool-web/src/search.ts:265-329`、`dsh-web/src/types.ts:26-63`）。官方 DeepSeek provider 原样转发 query、不写 `content`（`dsh-web-search-deepseek/src/provider.ts:243-252`）。因此 `official` 档只做 provider 该做的扇出/去重；内部多查询保持独立开关，避免在模型不知情时把一次调用放大成 3×N。
+
+**调研策略提示（`researchGuidance`，默认关）**：provider 改不了模型的搜索行为，模型可读的提示才可以。开启后本插件通过官方 `ctx.systemPrompt.section` API 注入一段短策略（排在 `web_search` 工具指导之后）：把宽泛问题拆成 2–4 条具体子查询并在**同一次**调用里发出、最多两轮补充搜索、独立子话题用 `subagent` / `subagent_fork` 并行派发并收齐结果再回答。关闭时该 section 文本为空，不占上下文；切换即时生效，不进结果缓存键。
 
 **结果健康遥测（默认开）**：每次搜索的 `content` 尾部附一行 `[websearch backends] exa ✓5ms/3 · ddg ✗30000ms`，
 模型可据此自诊断并建议用户调整设置；设置面板「结果策略」可关闭（`resultTelemetry`），`official` 档始终关闭。
@@ -327,7 +330,7 @@ tests/
 node --test tests/
 ```
 
-当前 316/316 pass（`node --test tests/*.test.js`；`tests/up-health.test.mjs` 单独跑）。
+当前 322/322 pass（`node --test tests/*.test.js`；`tests/up-health.test.mjs` 单独跑）。
 
 ### Test-only dependencies
 

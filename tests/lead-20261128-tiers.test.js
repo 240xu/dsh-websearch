@@ -740,6 +740,8 @@ test("resolveOptions classifies every option as result-affecting or explicitly n
     "breakerThreshold", "breakerCooldownMs", "historyEnabled", "domainFilterError",
     "filters", "cacheKeyFields", "backendCacheKeyFields", "backends", "ctx",
     "customBackends", "customBackendErrors",
+    // Model-facing prompt text: not part of the search result.
+    "researchGuidance",
   ]);
   for (const key of Object.keys(opts)) {
     assert.ok(Object.hasOwn(opts.cacheKeyFields, key) || nonResult.has(key), `${key} is unclassified`);

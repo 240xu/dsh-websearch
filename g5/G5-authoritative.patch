@@ -1680,7 +1680,7 @@ index 88dc8c3..9f58ec5 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..d272072 100644
+index 783cbe6..a13fc92 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -23,16 +23,37 @@ window.__ModuleLoader__.load({
@@ -1707,7 +1707,7 @@ index 783cbe6..d272072 100644
  		/** Boolean settings staged as "true"/"false" strings by the selects. */
 -		const BOOLEAN_FIELDS = ["rerank", "safeSearch", "resultTelemetry"];
 -		const KEYLESS = BACKENDS.filter((b) => !b.keyEnv || b.optionalKey);
-+		const BOOLEAN_FIELDS = ["rerank", "safeSearch", "resultTelemetry", "resultHeader", "cacheEnabled"];
++		const BOOLEAN_FIELDS = ["rerank", "safeSearch", "resultTelemetry", "resultHeader", "cacheEnabled", "researchGuidance"];
 +		// resolveOptions forces these under official; a draft left behind would
 +		// be saved while having no runtime effect, and could block Save with an
 +		// invalid value the disabled control cannot correct.
@@ -1790,7 +1790,7 @@ index 783cbe6..d272072 100644
  			shapingTitle: "结果策略",
  			recencyLabel: "时间范围",
  			langLabel: "搜索语言",
-@@ -90,22 +142,73 @@ window.__ModuleLoader__.load({
+@@ -90,22 +142,76 @@ window.__ModuleLoader__.load({
  			dedupTitle: "链接 + 标题（合并转载）",
  			langPlaceholder: "如 en、zh-CN，留空为默认",
  						envProvided: "环境变量提供",			readOnly: "只读，无需填写",			conflict: "设置已在其他端被修改，请重试",			keyFailed: "该 Key 保存失败",
@@ -1818,10 +1818,13 @@ index 783cbe6..d272072 100644
  			invalidFields: "以下字段未通过校验：",
  			readOnlyScope: "当前配置只读（可能由宿主锁定）",
 -			optionalTitle: "私有实例可选 Key",
-+			interventionLabel: "搜索介入程度",
-+			interventionOfficial: "官方（原样查询，不加结果头/遥测）",
-+			interventionBalanced: "平衡（确定性去噪 + 去重/遥测，默认）",
-+			interventionThorough: "彻底（相关性重排 + 深度覆盖；延迟与额度消耗更高）",
++			interventionLabel: "结果加工强度",
++			interventionOfficial: "官方原样（原样查询，不加结果头/遥测，条数交给宿主上限）",
++			interventionBalanced: "平衡（确定性去噪 + 引用提示，默认）",
++			interventionThorough: "深度（相关性重排 + 更广抓取；更慢、更耗额度）",
++			interventionScopeHint: "只影响结果加工，不改变模型是否或如何搜索。",
++			researchGuidanceLabel: "调研策略提示",
++			researchGuidanceHint: "开启后向系统提示注入一段模型可读的调研策略：拆分查询、同一调用多查询、独立子话题并行派给子代理。默认关。",
 +			interventionOfficialShort: "官方",
 +			interventionBalancedShort: "平衡",
 +			interventionThoroughShort: "彻底",
@@ -1867,7 +1870,7 @@ index 783cbe6..d272072 100644
  			save: "Save",
  			discard: "Discard",
  			dirty: "Unsaved changes",
-@@ -116,12 +219,22 @@ window.__ModuleLoader__.load({
+@@ -116,12 +222,22 @@ window.__ModuleLoader__.load({
  			overridden: "customized",
  			keyLabel: "{id} API Key",
  			getKey: "Get key ↗",
@@ -1892,7 +1895,7 @@ index 783cbe6..d272072 100644
  			shapingTitle: "Result shaping",
  			recencyLabel: "Recency",
  			langLabel: "Language",
-@@ -142,15 +255,47 @@ window.__ModuleLoader__.load({
+@@ -142,15 +258,50 @@ window.__ModuleLoader__.load({
  			readOnly: "read-only, nothing to fill",
  			conflict: "Changed elsewhere - please retry",
  			keyFailed: "failed to save this key",
@@ -1920,10 +1923,13 @@ index 783cbe6..d272072 100644
  			invalidFields: "Fields failed validation:",
  			readOnlyScope: "Configuration is read-only (locked by host?)",
 -			optionalTitle: "Private instance optional keys",
-+			interventionLabel: "Search intervention",
-+			interventionOfficial: "Official (raw query, no header/telemetry)",
-+			interventionBalanced: "Balanced (deterministic cleanup + dedupe/telemetry, default)",
-+			interventionThorough: "Thorough (relevance rerank + deep coverage; higher latency and quota use)",
++			interventionLabel: "Result processing strength",
++			interventionOfficial: "Official (raw query; no header or telemetry; host result bound)",
++			interventionBalanced: "Balanced (deterministic cleanup + citation hints, default)",
++			interventionThorough: "Thorough (relevance rerank + wider fetch; slower, more quota)",
++			interventionScopeHint: "Changes only how results are processed, never how the model searches.",
++			researchGuidanceLabel: "Research strategy guidance",
++			researchGuidanceHint: "Adds a model-facing research playbook to the system prompt: decompose queries, batch several in one call, delegate independent sub-topics to subagents in parallel. Off by default.",
 +			interventionOfficialShort: "Official",
 +			interventionBalancedShort: "Balanced",
 +			interventionThoroughShort: "Thorough",
@@ -1943,7 +1949,7 @@ index 783cbe6..d272072 100644
  		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=\"dsh-websearch/card\"]") === null) {
  			const tag = document.createElement("style");
  			tag.dataset.plugin = "@240xu/dsh-websearch";
-@@ -188,17 +333,70 @@ window.__ModuleLoader__.load({
+@@ -188,17 +339,70 @@ window.__ModuleLoader__.load({
  					user: undefined,
  					revision: undefined,
  					mode: "routes",
@@ -2018,7 +2024,7 @@ index 783cbe6..d272072 100644
  					return;
  				}
  				this.store.set({
-@@ -209,20 +407,32 @@ window.__ModuleLoader__.load({
+@@ -209,20 +413,32 @@ window.__ModuleLoader__.load({
  					user: payload.user,
  					revision: payload.revision,
  					mode: "routes",
@@ -2056,7 +2062,7 @@ index 783cbe6..d272072 100644
  				const expectedRevision = this.store.getSnapshot().revision;
  				const response = await fetch("/api/unified-search/settings", {
  					method: "POST",
-@@ -236,17 +446,27 @@ window.__ModuleLoader__.load({
+@@ -236,17 +452,27 @@ window.__ModuleLoader__.load({
  				if (!response.ok || payload === undefined || payload.ok !== true) {
  					throw new Error(payload !== undefined && payload.error !== undefined ? String(payload.error) : "settings request failed (" + response.status + ")");
  				}
@@ -2084,7 +2090,7 @@ index 783cbe6..d272072 100644
  		class UnifiedSearchCardController {
  			constructor(scope, connection, remote) {
  				this.scope = scope;
-@@ -258,11 +478,32 @@ window.__ModuleLoader__.load({
+@@ -258,11 +484,32 @@ window.__ModuleLoader__.load({
  				this.saving = false;
  				this.failed = false;
  				this.conflict = false;
@@ -2118,7 +2124,7 @@ index 783cbe6..d272072 100644
  			}
  
  			sectionValue(field) {
-@@ -276,15 +517,34 @@ window.__ModuleLoader__.load({
+@@ -276,15 +523,34 @@ window.__ModuleLoader__.load({
  				return { text: staged.clear ? "" : staged.text, overridden: !staged.clear };
  			}
  
@@ -2153,7 +2159,7 @@ index 783cbe6..d272072 100644
  					savedAt: this.savedAt,
  					stagedText: (field) => {
  						const s = this.staged.get(field);
-@@ -292,59 +552,242 @@ window.__ModuleLoader__.load({
+@@ -292,59 +558,242 @@ window.__ModuleLoader__.load({
  					},
  					conflict: this.conflict,
  					failedKeys: [...this.failedKeys].map(([ref, reason]) => ({ ref, reason })),
@@ -2418,7 +2424,7 @@ index 783cbe6..d272072 100644
  					return;
  				}
  				throw new Error("credentials service unavailable");
-@@ -354,73 +797,185 @@ window.__ModuleLoader__.load({
+@@ -354,73 +803,185 @@ window.__ModuleLoader__.load({
  				for (const b of BACKENDS) if (b.keyEnv) this.readCredential(b.keyEnv);
  			}
  
@@ -2621,7 +2627,7 @@ index 783cbe6..d272072 100644
  			inject() {
  				// Slot contract: hooks.{name} must be an observable store; the renderer
  				// converts it into props.use{Name} (observableHook). Actions go top-level.
-@@ -431,12 +986,15 @@ window.__ModuleLoader__.load({
+@@ -431,12 +992,15 @@ window.__ModuleLoader__.load({
  					reset: (f) => this.reset(f),
  					editKey: (r, t) => this.editKey(r, t),
  					save: () => this.save(),
@@ -2639,7 +2645,7 @@ index 783cbe6..d272072 100644
  		function ToggleRow(props) {
  			const b = props.backend;
  			// The Host serves schema-resolved values, so defaults arrive materialized;
-@@ -444,16 +1002,92 @@ window.__ModuleLoader__.load({
+@@ -444,16 +1008,92 @@ window.__ModuleLoader__.load({
  			const checked = props.value === true;
  			// Status dot: green keyless-or-keyed, amber enabled-but-key-missing.
  			const needsKey = !!b.keyEnv && !b.optionalKey && !props.keyConfigured;
@@ -2740,7 +2746,7 @@ index 783cbe6..d272072 100644
  			] });
  		}
  
-@@ -463,6 +1097,9 @@ window.__ModuleLoader__.load({
+@@ -463,6 +1103,9 @@ window.__ModuleLoader__.load({
  				react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: props.label }) }),
  				react_jsx_runtime.jsx("select", {
  					className: "wsc-input",
@@ -2750,7 +2756,7 @@ index 783cbe6..d272072 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,181 +1109,479 @@ window.__ModuleLoader__.load({
+@@ -472,181 +1115,481 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -3083,7 +3089,9 @@ index 783cbe6..d272072 100644
 +					describedBy: "wsc-intervention-hint",
 +					onCommit: (tier) => card.edit("intervention", tier),
 +				}) }),
-+				react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-intervention-hint", children: tierDescription + (official ? " " + t("officialHint") : thorough ? " " + t("thoroughHint") : "") }),
++				react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-intervention-hint", children: t("interventionScopeHint") + " " + tierDescription + (official ? " " + t("officialHint") : thorough ? " " + t("thoroughHint") : "") }),
++				react_jsx_runtime.jsx(SelectField, { label: t("researchGuidanceLabel"), value: selVal("researchGuidance", "false"), options: boolOptions, describedBy: "wsc-research-hint", onChange: (v) => card.edit("researchGuidance", v) }),
++				react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-research-hint", children: t("researchGuidanceHint") }),
 +				react_jsx_runtime.jsx("h4", { className: "wsc-sectionTitle", children: t("globalsTitle") }),
  				react_jsx_runtime.jsxs("div", { className: "wsc-grid", children: [
  					react_jsx_runtime.jsxs("div", { children: [
@@ -3359,7 +3367,7 @@ index 783cbe6..d272072 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -672,12 +1607,15 @@ window.__ModuleLoader__.load({
+@@ -672,12 +1615,15 @@ window.__ModuleLoader__.load({
  				ctx.get("connection"),
  				ctx.get("remote"),
  			);
@@ -3376,7 +3384,7 @@ index 783cbe6..d272072 100644
  				} catch (_noEventFace) { /* this build does not forward that event */ }
  			}
  			// Re-read when another client saves this namespace (settings document
-@@ -705,22 +1643,25 @@ window.__ModuleLoader__.load({
+@@ -705,22 +1651,25 @@ window.__ModuleLoader__.load({
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });
@@ -3907,7 +3915,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 549b13b..b7a9fa8 100644
+index 549b13b..2295dd0 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -18,6 +18,8 @@ import { credentialRef } from "@deepseek-ai/dsh-credentials";
@@ -3919,7 +3927,7 @@ index 549b13b..b7a9fa8 100644
  
  // Import all backends
  import { exaBackend } from "./backends/exa.js";
-@@ -33,6 +35,12 @@ import { tavilyBackend } from "./backends/tavily.js";
+@@ -33,6 +35,13 @@ import { tavilyBackend } from "./backends/tavily.js";
  import { serperBackend } from "./backends/serper.js";
  import { searxngBackend } from "./backends/searxng.js";
  import { mojeekBackend } from "./backends/mojeek.js";
@@ -3929,10 +3937,11 @@ index 549b13b..b7a9fa8 100644
 +import { perplexityBackend } from "./backends/perplexity.js";
 +import { normalizeCustomBackends, createCustomMcpBackend } from "./custom/mcp.js";
 +import { createEgressFetchProvider } from "./web-fetch.js";
++import { createResearchGuidanceSection } from "./research-guidance.js";
  import { createUnifiedSearchProvider, getLatestBackendHealth } from "./provider.js";
  import { registerHealthRoute } from "./health.js";
  import { createSearchCache, CACHE_DEFAULTS } from "./cache.js";
-@@ -63,12 +71,20 @@ const BACKENDS = {
+@@ -63,12 +72,20 @@ const BACKENDS = {
    deepseek: deepseekBackend,
    anthropic: anthropicBackend,
    openai: openaiBackend,
@@ -3953,7 +3962,7 @@ index 549b13b..b7a9fa8 100644
  const DEFAULT_ENABLED = ["exa", "parallel", "ddg", "searxng"];
  
  /** Environment-variable names each key-gated backend reads. */
-@@ -80,8 +96,17 @@ const DEFAULT_KEY_ENV = {
+@@ -80,8 +97,17 @@ const DEFAULT_KEY_ENV = {
    tavily: "TAVILY_API_KEY",
    serper: "SERPER_API_KEY",
    mojeek: "MOJEEK_API_KEY",
@@ -3971,7 +3980,7 @@ index 549b13b..b7a9fa8 100644
  /** Default base URLs. */
  const DEFAULT_BASE_URLS = {
    exa: "https://mcp.exa.ai/mcp",
-@@ -95,6 +120,11 @@ const DEFAULT_BASE_URLS = {
+@@ -95,6 +121,11 @@ const DEFAULT_BASE_URLS = {
    deepseek: "https://api.deepseek.com/anthropic/v1",
    anthropic: "https://api.anthropic.com/v1",
    openai: "https://api.openai.com/v1",
@@ -3983,7 +3992,7 @@ index 549b13b..b7a9fa8 100644
  };
  
  /** Env var that overrides the default backend sweep order / enabled set. */
-@@ -122,6 +152,11 @@ const DEFAULT_LABELS = {
+@@ -122,6 +153,11 @@ const DEFAULT_LABELS = {
    deepseek: "DeepSeek (原生 web_search, 需 Key)",
    anthropic: "Anthropic (Claude 原生 web_search, 需 Key)",
    openai: "OpenAI (Responses API web_search, 需 Key)",
@@ -3995,7 +4004,7 @@ index 549b13b..b7a9fa8 100644
  };
  
  /**
-@@ -132,12 +167,14 @@ const DEFAULT_LABELS = {
+@@ -132,13 +168,20 @@ const DEFAULT_LABELS = {
   */
  export const Config = z.object({
    // Global
@@ -4009,12 +4018,19 @@ index 549b13b..b7a9fa8 100644
      .description("同时并发的后端数量"),
 -  backendTimeoutMs: z.number().step(1000).min(1000).max(120000).default(30000)
 -    .description("单后端最大等待时间（毫秒）"),
+-
 +  backendTimeoutMs: z.number().step(1000).min(1000).max(120000).default(24000)
 +    .description("单后端最大等待时间（毫秒），同时是整次搜索的总预算（多查询变体共享）；ddg/searxng 另受 8s 专属上限约束"),
- 
++
++  // Model-facing strategy guidance (prompt section), not result shaping:
++  // see lib/research-guidance.js. Off by default so installing the plugin never
++  // adds prompt text on its own.
++  researchGuidance: z.boolean().default(false)
++    .description("调研策略提示：开启后向系统提示注入一段模型可读的调研指引（拆分查询、多轮搜索、独立子话题并行派给子代理）。默认关；不影响 provider 的结果加工"),
    // v2.1 result shaping
    recency: z.union(["any", "day", "week", "month", "year"]).default("any")
-@@ -146,12 +183,18 @@ export const Config = z.object({
+     .description("时间范围过滤（映射到各后端原生参数；any=不过滤）"),
+@@ -146,12 +189,18 @@ export const Config = z.object({
      .description("搜索语言（如 en、zh-CN；留空用各后端默认）"),
    safeSearch: z.boolean().default(true)
      .description("安全搜索（SearXNG / Brave 支持开关，其余后端忽略）"),
@@ -4035,7 +4051,7 @@ index 549b13b..b7a9fa8 100644
  
    // v2.7.0 disk cache / circuit breaker / search history
    // W1 (fe-ui review): labels speak user language with a group prefix
-@@ -159,22 +202,22 @@ export const Config = z.object({
+@@ -159,22 +208,22 @@ export const Config = z.object({
    // spelled out (秒 / 毫秒) and grouping follows the field order below.
    cacheEnabled: z.boolean().default(true)
      .description("启用搜索结果缓存【缓存】：相同查询+过滤+条数在有效期内直接命中，不再请求后端"),
@@ -4063,7 +4079,7 @@ index 549b13b..b7a9fa8 100644
  
    // Enable toggles (one per backend)
    enableExa: z.boolean().default(true).description(DEFAULT_LABELS.exa),
-@@ -188,24 +231,36 @@ export const Config = z.object({
+@@ -188,24 +237,36 @@ export const Config = z.object({
    enableDeepseek: z.boolean().default(false).description(DEFAULT_LABELS.deepseek),
    enableAnthropic: z.boolean().default(false).description(DEFAULT_LABELS.anthropic),
    enableOpenai: z.boolean().default(false).description(DEFAULT_LABELS.openai),
@@ -4108,7 +4124,7 @@ index 549b13b..b7a9fa8 100644
  
    // Base URLs (defaults from built-in registry)
    braveBaseURL: z.string().default(DEFAULT_BASE_URLS.brave)
-@@ -218,12 +273,22 @@ export const Config = z.object({
+@@ -218,12 +279,22 @@ export const Config = z.object({
      .description("Mojeek API 端点（默认官方；自托管/代理实例改此项）"),
    searxngBaseURL: z.string().default(DEFAULT_BASE_URLS.searxng)
      .description("SearXNG API 端点（默认官方；自托管/代理实例改此项）"),
@@ -4131,7 +4147,7 @@ index 549b13b..b7a9fa8 100644
  
    // Models
    deepseekModel: z.string().default(DEFAULT_MODELS.deepseek)
-@@ -235,6 +300,27 @@ export const Config = z.object({
+@@ -235,6 +306,27 @@ export const Config = z.object({
    tavilySearchDepth: z.union(["basic", "advanced"]).default("basic")
      .description("Tavily 搜索深度"),
  
@@ -4159,7 +4175,7 @@ index 549b13b..b7a9fa8 100644
    // Legacy compatibility: explicit enabled-backend list overrides toggles
    enabledBackends: z.array(z.string())
      .description("显式启用后端列表（优先于上方开关；留空则用开关）"),
-@@ -258,8 +344,9 @@ Config.meta = { ...Config.meta, volatile: true };
+@@ -258,8 +350,9 @@ Config.meta = { ...Config.meta, volatile: true };
   * provides the field regardless.
   */
  const FIELD_LABELS = {
@@ -4170,7 +4186,7 @@ index 549b13b..b7a9fa8 100644
    breakerEnabled: "后端熔断器",
    breakerThreshold: "熔断阈值（连续失败次数）",
    breakerCooldownMs: "熔断冷却时长（毫秒）",
-@@ -278,8 +365,35 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
+@@ -278,8 +371,35 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
   * serves its NEXT search with. Key resolution: credentialRef -> credentials
   * service -> env.
   */
@@ -4207,7 +4223,7 @@ index 549b13b..b7a9fa8 100644
    let enabledBackends = [];
  
    if (config?.enabledBackends && config.enabledBackends.length > 0) {
-@@ -287,20 +401,9 @@ export function resolveOptions(ctx, config) {
+@@ -287,20 +407,9 @@ export function resolveOptions(ctx, config) {
    }
  
    if (enabledBackends.length === 0) {
@@ -4231,7 +4247,7 @@ index 549b13b..b7a9fa8 100644
    }
  
    if (enabledBackends.length === 0) {
-@@ -316,8 +419,20 @@ export function resolveOptions(ctx, config) {
+@@ -316,8 +425,20 @@ export function resolveOptions(ctx, config) {
    if (enabledBackends.length === 0) {
      enabledBackends = [...DEFAULT_ENABLED];
    }
@@ -4252,7 +4268,7 @@ index 549b13b..b7a9fa8 100644
    const backends = {};
    for (const id of ALL_BACKENDS) {
      const keyEnvName = config?.[`${id}ApiKeyEnv`] ?? DEFAULT_KEY_ENV[id];
-@@ -328,9 +443,18 @@ export function resolveOptions(ctx, config) {
+@@ -328,9 +449,18 @@ export function resolveOptions(ctx, config) {
        baseURL: config?.[`${id}BaseURL`] ?? DEFAULT_BASE_URLS[id],
        model: config?.[`${id}Model`] ?? DEFAULT_MODELS[id],
        ...(id === "tavily" ? { searchDepth: config?.tavilySearchDepth ?? "basic" } : {}),
@@ -4272,7 +4288,7 @@ index 549b13b..b7a9fa8 100644
        resolveApiKey: async () => {
          const credentials = ctx.get("credentials");
          if (credentials !== undefined) return (await credentials.resolve(ref))?.value;
-@@ -340,33 +464,109 @@ export function resolveOptions(ctx, config) {
+@@ -340,33 +470,112 @@ export function resolveOptions(ctx, config) {
      };
    }
  
@@ -4371,6 +4387,9 @@ index 549b13b..b7a9fa8 100644
 +  Object.assign(backendCacheKeyFields, customBackendFields);
 +  return {
 +    ...cacheKeyFields,
++    // Model-facing prompt text, not a result-shaping value: a toggle must not
++    // invalidate the disk cache.
++    researchGuidance: config?.researchGuidance === true,
 +    enabledBackends,
 +    customBackends: customSpec.defs,
 +    customBackendErrors: customSpec.errors,
@@ -4399,7 +4418,7 @@ index 549b13b..b7a9fa8 100644
      backends,
      ctx,
    };
-@@ -407,11 +607,28 @@ export function apply(ctx, config) {
+@@ -407,11 +616,28 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -4433,7 +4452,7 @@ index 549b13b..b7a9fa8 100644
    });
  
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -433,10 +650,9 @@ export function apply(ctx, config) {
+@@ -433,10 +659,9 @@ export function apply(ctx, config) {
      ctx,
      resolveOptions: () => resolveOptions(ctx, current()),
      backends: BACKENDS,
@@ -4447,10 +4466,24 @@ index 549b13b..b7a9fa8 100644
      history: {
        record: (entry) => {
          if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -447,6 +663,15 @@ export function apply(ctx, config) {
+@@ -447,6 +672,29 @@ export function apply(ctx, config) {
  
    ctx.web.registerSearchProvider(provider);
  
++  // Optional model-facing playbook. `ctx.inject` keeps the plugin loadable on
++  // Hosts without the systemPrompt service; the section text is empty while
++  // the `researchGuidance` setting is off.
++  ctx.inject(["systemPrompt"], (promptCtx) => {
++    const prompt = promptCtx.systemPrompt;
++    if (typeof prompt?.section !== "function") return;
++    prompt.section(createResearchGuidanceSection(
++      () => current()?.researchGuidance === true,
++      typeof prompt.getSectionOrder === "function"
++        ? (name) => prompt.getSectionOrder(name)
++        : () => 2000,
++    ));
++  });
++
 +  // The same plugin also registers a fetch provider through the official
 +  // `ctx.web.registerFetchProvider` seam. Installing the bundle pins
 +  // `fetchProvider: unified-fetch` (cordis.patch.yml), so the entry is not
@@ -4463,7 +4496,7 @@ index 549b13b..b7a9fa8 100644
    // Read-only health route: webServer is an optional, late-mounted host
    // service (same pattern as dsh-chat-import's panel routes). Headless / CI
    // profiles never mount it and the callback simply never runs. The route
-@@ -460,26 +685,48 @@ export function apply(ctx, config) {
+@@ -460,26 +708,48 @@ export function apply(ctx, config) {
          return undefined;
        }
      };
@@ -7324,4 +7357,227 @@ index 0000000..16d232f
 +  err.rateLimited = rateLimited;
 +  err.quota = quota;
 +  return err;
++}
+diff --git a/lib/web-fetch.js b/lib/web-fetch.js
+new file mode 100644
+index 0000000..bc38b60
+--- /dev/null
++++ b/lib/web-fetch.js
+@@ -0,0 +1,217 @@
++// web-fetch.js — an anonymous HTTP(S) `WebFetchProvider` over the plugin's
++// egress transport (`util/egress-fetch.js`), registered with
++// `ctx.web.registerFetchProvider`.
++//
++// The official `http` provider already covers a direct undici fetch. This
++// provider exists for deployments where every outbound request must go through
++// an HTTP(S) proxy or the optional TLS-egress forwarder: it follows the same
++// URL/redirect/size/content-type policy, but its transport is the one the
++// plugin already hardens (proxy CONNECT, streaming caps, abort cleanup).
++
++import { WebError } from "@deepseek-ai/dsh-web";
++import { egressFetch } from "./util/egress-fetch.js";
++
++/** Stable id this provider registers under. */
++export const EGRESS_FETCH_PROVIDER_ID = "unified-fetch";
++
++/** Maximum accepted request URL length (parity with the official policy). */
++const MAX_URL_LENGTH = 2048;
++const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
++
++const DEFAULTS = {
++  maxResponseBytes: 5_000_000,
++  maxBodyChars: 100_000,
++  timeoutMs: 30_000,
++  maxRedirects: 5,
++  userAgent: "deepseek-harness/0.2 (+https://github.com/240xu/dsh-websearch)",
++};
++
++/** Parse and validate a fetch URL; never resolves DNS or opens a socket. */
++export function validateFetchUrl(input) {
++  if (typeof input !== "string" || input.length > MAX_URL_LENGTH) {
++    throw new WebError(`invalid URL: ${String(input).slice(0, 80)}`, "WEB_INVALID_URL");
++  }
++  let url;
++  try {
++    url = new URL(input);
++  } catch (error) {
++    throw new WebError(`invalid URL: ${input.slice(0, 80)}`, "WEB_INVALID_URL", { cause: error });
++  }
++  if (url.protocol !== "http:" && url.protocol !== "https:") {
++    throw new WebError(`unsupported URL scheme "${url.protocol}" (only http and https are allowed)`, "WEB_INVALID_URL");
++  }
++  if (url.username !== "" || url.password !== "") {
++    throw new WebError("credentials in URLs are not allowed", "WEB_BLOCKED_URL");
++  }
++  // Intranet and loopback stay reachable (the picker description promises it),
++  // but link-local/metadata destinations are never a search result.
++  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
++  if (/^(169\.254\.\d{1,3}\.\d{1,3}|fe[89ab][0-9a-f]:|metadata\.google\.internal|instance-data)$/.test(host)) {
++    throw new WebError(`link-local destination ${host} is blocked`, "WEB_BLOCKED_URL");
++  }
++  return url;
++}
++
++/** Two URLs are same-origin when scheme, hostname, and port match. */
++export function isSameOrigin(a, b) {
++  return a.protocol === b.protocol && a.hostname === b.hostname && a.port === b.port;
++}
++
++/** Classify Content-Type into the seam's decodable body kinds, or undefined. */
++export function classifyContentType(contentType) {
++  const mime = String(contentType ?? "").replace(/;.*$/s, "").trim().toLowerCase();
++  if (mime === "text/html" || mime === "application/xhtml+xml") return "html";
++  if (mime.startsWith("text/")) return "text";
++  if (mime === "application/json" || mime === "application/xml" || mime.endsWith("+json") || mime.endsWith("+xml")) return "text";
++  return undefined;
++}
++
++/** Extract the lower-cased charset parameter, or undefined when absent. */
++export function parseCharset(contentType) {
++  const match = /;\s*charset\s*=\s*"?([^";]+)"?/i.exec(String(contentType ?? ""));
++  return match?.[1]?.trim().toLowerCase();
++}
++
++/** Build the provider's body decoder, defaulting to UTF-8. */
++function decoderFor(contentType) {
++  const charset = parseCharset(contentType);
++  try {
++    return new TextDecoder(charset ?? "utf-8");
++  } catch (error) {
++    throw new WebError(`unsupported charset "${charset}"`, "WEB_UNSUPPORTED_CONTENT_TYPE", { cause: error });
++  }
++}
++
++/**
++ * Create the anonymous proxy/forwarder-aware fetch provider.
++ * @param {Partial<typeof DEFAULTS>} [overrides]
++ * @returns {import("@deepseek-ai/dsh-web").WebFetchProvider}
++ */
++export function createEgressFetchProvider(overrides = {}) {
++  const limits = { ...DEFAULTS, ...overrides };
++  return {
++    id: EGRESS_FETCH_PROVIDER_ID,
++    title: "dsh-websearch · fetch",
++    description: {
++      en: "From the dsh-websearch plugin: free, and uses the plugin's egress transport (HTTP(S) proxy or the optional TLS forwarder). Can reach intranet and local addresses; does not support pages that need JavaScript or sign-in, or PDFs.",
++      zh: "来自 dsh-websearch 插件：免费，走本插件的出网通道（HTTP(S) 代理或可选 TLS forwarder）。可访问内网与本机；不支持需要 JavaScript、登录的页面，也不支持 PDF。",
++    },
++
++    available() {
++      return true;
++    },
++
++    async fetch(request, signal) {
++      if (signal?.aborted === true) throw new WebError("web fetch aborted", "WEB_ABORTED");
++      const timeout = AbortSignal.timeout(limits.timeoutMs);
++      const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
++      let current = validateFetchUrl(request?.url);
++      for (let hops = 0; ; hops += 1) {
++        let response;
++        try {
++          response = await egressFetch(current, {
++            method: "GET",
++            headers: {
++              "user-agent": limits.userAgent,
++              accept: "text/html,application/xhtml+xml,text/*;q=0.9,application/json;q=0.8",
++            },
++            redirect: "manual",
++            signal: combined,
++          });
++        } catch (error) {
++          throw translateFetchFailure(error, signal, timeout);
++        }
++
++        if (REDIRECT_STATUS.has(response.status)) {
++          if (hops >= limits.maxRedirects) {
++            await response.body?.cancel?.();
++            throw new WebError(`exceeded the maximum of ${limits.maxRedirects} redirects`, "WEB_REDIRECT_BLOCKED");
++          }
++          const location = response.headers.get("location");
++          if (location === null) {
++            await response.body?.cancel?.();
++            throw new WebError(`redirect response (HTTP ${response.status}) without a Location header`, "WEB_PROVIDER_ERROR");
++          }
++          let target;
++          try {
++            target = validateFetchUrl(new URL(location, current).toString());
++          } catch (error) {
++            await response.body?.cancel?.();
++            throw error;
++          }
++          if (!isSameOrigin(target, current)) {
++            await response.body?.cancel?.();
++            throw new WebError(
++              `cross-origin redirect to ${target.origin} is not followed automatically; retry against that URL directly`,
++              "WEB_REDIRECT_BLOCKED",
++            );
++          }
++          await response.body?.cancel?.();
++          current = target;
++          continue;
++        }
++
++        return readBody(response, current, limits, { caller: signal, timeout });
++      }
++    },
++  };
++}
++
++/** Translate transport failures into stable seam error codes. */
++function translateFetchFailure(error, callerSignal, timeoutSignal) {
++  if (callerSignal?.aborted === true) return new WebError("web fetch aborted", "WEB_ABORTED", { cause: error });
++  if (timeoutSignal.aborted === true) {
++    return new WebError("web fetch timed out", "WEB_FETCH_TIMEOUT", { cause: error });
++  }
++  return new WebError(`web fetch failed: ${error?.message ?? String(error)}`, "WEB_PROVIDER_ERROR", { cause: error });
++}
++
++/** Read, byte-cap, classify, and decode the response body. */
++async function readBody(response, finalUrl, limits, signals) {
++  const kind = classifyContentType(response.headers.get("content-type"));
++  if (kind === undefined) {
++    await response.body?.cancel?.();
++    throw new WebError(
++      `unsupported content type "${response.headers.get("content-type") ?? "unknown"}"`,
++      "WEB_UNSUPPORTED_CONTENT_TYPE",
++    );
++  }
++  const decoder = decoderFor(response.headers.get("content-type"));
++  if (response.body === null) {
++    return { url: finalUrl.toString(), statusCode: response.status, body: { kind, content: "" }, truncated: false };
++  }
++
++  const reader = response.body.getReader();
++  let bytes = 0;
++  let text = "";
++  let truncated = false;
++  try {
++    for (;;) {
++      const { done, value } = await reader.read();
++      if (done) break;
++      if (signals.caller?.aborted === true) throw new WebError("web fetch aborted", "WEB_ABORTED");
++      if (signals.timeout.aborted === true) throw new WebError("web fetch timed out", "WEB_FETCH_TIMEOUT");
++      bytes += value.byteLength;
++      if (bytes > limits.maxResponseBytes) {
++        truncated = true;
++        await reader.cancel().catch(() => {});
++        break;
++      }
++      text += decoder.decode(value, { stream: true });
++    }
++  } catch (error) {
++    await reader.cancel().catch(() => {});
++    if (error instanceof WebError) throw error;
++    if (signals.caller?.aborted === true) throw new WebError("web fetch aborted", "WEB_ABORTED", { cause: error });
++    if (signals.timeout.aborted === true) throw new WebError("web fetch timed out", "WEB_FETCH_TIMEOUT", { cause: error });
++    throw new WebError(`web fetch body read failed: ${error?.message ?? String(error)}`, "WEB_PROVIDER_ERROR", { cause: error });
++  } finally {
++    reader.releaseLock?.();
++  }
++  text += decoder.decode();
++  if (text.length > limits.maxBodyChars) {
++    text = text.slice(0, limits.maxBodyChars);
++    truncated = true;
++  }
++  return { url: finalUrl.toString(), statusCode: response.status, body: { kind, content: text }, truncated };
 +}

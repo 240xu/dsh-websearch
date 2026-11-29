@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.18.0 - 2026-11-29
+
+- New `researchGuidance` setting (default off): a short model-facing research
+  playbook injected through `ctx.systemPrompt.section` — decompose into 2–4
+  sub-queries in one `web_search` call, at most two follow-up rounds, delegate
+  independent sub-topics to `subagent`/`subagent_fork` in parallel.
+- `intervention` renamed to 结果加工强度 / Result processing strength with copy
+  stating it never changes how the model searches.
+- Guidance stays out of the result cache key; live toggle without remounting.
+- Tests: 322 (4 guidance cases + client staging).
 ## 2.17.0 - 2026-11-29
 
 - Provider identity: picker titles now name the plugin (`dsh-websearch`,
