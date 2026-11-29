@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.21.0 - 2026-11-29
+
+- Evaluation: ran a real model (WorkBuddy DS4.1 `deepseek-v4.1-flash`) through
+  the plugin's actual search/fetch providers with four tasks and three
+  guidance conditions (`official`, `balanced`, `thorough+skill`). The gear
+  changes behaviour: thorough batches more queries, fetches and cites more,
+  and costs ~2x tokens; official cites fewer but grounds everything.
+- Fix from the result: standard/deep guidance and the skill now carry an
+  explicit grounding rule — cite only URLs that appeared in tool results,
+  never construct or guess one; name claims with no grounded source.
+- `scripts/research-eval.mjs` and `eval/research-eval-2.20.0.json` record the
+  harness and raw results (maintainer-only, not shipped).
+- Tests: 329 (grounding-rule assertions).
 ## 2.20.0 - 2026-11-29
 
 - The deep research playbook now ships as an on-demand skill

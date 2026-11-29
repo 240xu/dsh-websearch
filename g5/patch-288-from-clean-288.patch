@@ -5540,10 +5540,10 @@ index 7242a56..06876c0 100644
    };
 diff --git a/lib/research-guidance.js b/lib/research-guidance.js
 new file mode 100644
-index 0000000..9357f34
+index 0000000..e38003d
 --- /dev/null
 +++ b/lib/research-guidance.js
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,79 @@
 +// research-guidance.js — the tier-driven model-facing research playbook.
 +//
 +// A provider cannot change how the model searches: `web_search` reaches
@@ -5580,7 +5580,8 @@ index 0000000..9357f34
 +  "Research strategy: for a single fact run one web_search with 1–3 focused queries and at most two follow-up "
 +  + "rounds; for a comparison or multi-part question, load the websearch-deep-research skill with the skill tool "
 +  + "and follow it. Keep queries short and specific, prefer primary sources, read the most promising results in "
-+  + "full with web_fetch before relying on a snippet, and cite the URL for every fact you take from a result.";
++  + "full with web_fetch before relying on a snippet. Cite the URL for every fact you take from a result, and cite "
++  + "only URLs that appeared in your tool results; never construct, guess, or invent a URL.";
 +
 +/**
 + * `thorough` tier: the gear that actually makes the agent behave like a
@@ -5593,7 +5594,7 @@ index 0000000..9357f34
 +  + "brief template, tool routing (specialized MCP tools and resources before generic search), search tactics, "
 +  + "the citation pass, and the confidence-and-gaps report. If the skill cannot be loaded, decompose into 3–5 "
 +  + "sub-questions, delegate independent ones in parallel with complete briefs, and verify every citation against "
-+  + "the primary source.";
++  + "the primary source. Cite only URLs that appeared in tool results; never guess a URL.";
 +
 +/**
 + * Pick the tier's text. `official` never gets a playbook: that stop means the
@@ -5624,7 +5625,7 @@ index 0000000..9357f34
 +}
 diff --git a/lib/research-skill.js b/lib/research-skill.js
 new file mode 100644
-index 0000000..d05e9cc
+index 0000000..0e7051d
 --- /dev/null
 +++ b/lib/research-skill.js
 @@ -0,0 +1,99 @@
@@ -5706,7 +5707,7 @@ index 0000000..d05e9cc
 +
 +## 7. Synthesize, then verify citations
 +
-+Answer first; organize by sub-question; cite inline for every non-obvious claim; close with a confidence-and-gaps section naming thin coverage and unresolved conflicts. Before delivering, run a citation pass: replace blog posts and aggregators with the primary source behind them, and name any claim that has no stronger source. When it helps, delegate this pass to one worker dedicated to citation checking.
++Answer first; organize by sub-question; cite inline for every non-obvious claim; close with a confidence-and-gaps section naming thin coverage and unresolved conflicts. Before delivering, run a citation pass: cite only URLs that appeared verbatim in your tool results or that you fetched yourself, never construct or guess a URL; replace blog posts and aggregators with the primary source behind them; and name any claim that has no grounded source. When it helps, delegate this pass to one worker dedicated to citation checking.
 +
 +## 8. Budgets
 +

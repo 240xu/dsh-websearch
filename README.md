@@ -188,6 +188,8 @@ pnpm install
 
 关闭后任何档位都不注入，section 文本为空不占上下文；切换档位即时生效，不进结果缓存键。
 
+**引用落地规则**：标准/深度指引与 skill 都要求「只引用工具结果里出现过的 URL，绝不构造/猜测 URL」，无法落地的论断要标注。这条规则来自一次真实模型评估（WorkBuddy DS4.1、4 任务×3 档位）：`balanced` 在无此规则时产生 2 条虚构 URL，`official` 引用偏少但全部落地，`thorough` 引用更多、token 约 2×、耗时更长。完整数据见 [audit 161](docs/audit/161-tier-eval-20261129.md)。
+
 **随包 skill（`websearch-deep-research`）**：插件加载时通过官方 `ctx.skills.register` 注册，模型只在需要时用 `skill` 工具加载正文，平时不占 token。正文包含：effort 分级（单事实 1 个 worker 3–10 次调用；直接对比 2–4 个 worker、每个 10–15 次；复杂研究 5–10 个 worker、上限 20）、子代理 brief 模板（目标/输出格式/来源与工具/边界/引用要求）、工具路由（优先专门化 MCP 工具：Tavily、Perplexity、Exa、Firecrawl、Jina；`list_mcp_resources`/`read_mcp_resource` 读内部文档）、查询战术、证据纪律、引用 pass 与 confidence/gaps。依据见 [audit 160](docs/audit/160-deep-research-skill-20261129.md)。
 
 **结果健康遥测（默认开）**：每次搜索的 `content` 尾部附一行 `[websearch backends] exa ✓5ms/3 · ddg ✗30000ms`，

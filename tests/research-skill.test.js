@@ -42,6 +42,7 @@ test("the skill encodes MCP tool routing and evidence discipline", () => {
   assert.match(DEEP_RESEARCH_SKILL, /firecrawl_search/u);
   assert.match(DEEP_RESEARCH_SKILL, /list_mcp_resources/u);
   assert.match(DEEP_RESEARCH_SKILL, /citation pass/u);
+  assert.match(DEEP_RESEARCH_SKILL, /never construct or guess a URL/u);
   assert.match(DEEP_RESEARCH_SKILL, /confidence-and-gaps/u);
   assert.match(DEEP_RESEARCH_SKILL, /hard stop at 20 calls/u);
 });

@@ -28,6 +28,8 @@ test("the standard guidance keeps the loop and routes complex work to the skill"
   assert.match(STANDARD_GUIDANCE_TEXT, /at most two follow-up/u);
   assert.match(STANDARD_GUIDANCE_TEXT, /web_fetch/u);
   assert.match(STANDARD_GUIDANCE_TEXT, /websearch-deep-research skill/u);
+  assert.match(STANDARD_GUIDANCE_TEXT, /only URLs that appeared in your tool results/u);
+  assert.match(STANDARD_GUIDANCE_TEXT, /never construct, guess, or invent a URL/u);
   assert.doesNotMatch(STANDARD_GUIDANCE_TEXT, /subagent/u, "delegation belongs to the deep tier");
 });
 
@@ -40,6 +42,7 @@ test("the deep guidance routes to the skill and keeps a minimal fallback", () =>
   assert.match(DEEP_GUIDANCE_TEXT, /MCP tools and resources/u);
   assert.match(DEEP_GUIDANCE_TEXT, /3–5 sub-questions/u, "fallback when the skill cannot load");
   assert.match(DEEP_GUIDANCE_TEXT, /citation/u);
+  assert.match(DEEP_GUIDANCE_TEXT, /never guess a URL/u);
 });
 
 test("the section follows the live tier and setting", () => {
