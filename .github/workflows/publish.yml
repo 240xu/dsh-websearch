@@ -16,15 +16,29 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
       - name: Verify tag matches package version
         run: |
           test "v$(node -p 'require("./package.json").version')" = "${GITHUB_REF_NAME}"
+      # Releases are normally published from the maintainer host before the tag
+      # is pushed, so this workflow must be idempotent: an already-published
+      # version is a successful no-op, not a 403 failure.
+      - name: Check whether the version is already on npm
+        id: published
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if npm view "@240xu/dsh-websearch@${version}" version >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::@240xu/dsh-websearch@${version} is already published; skipping npm publish"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Publish to npm
+        if: steps.published.outputs.exists != 'true'
         run: npm publish --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
