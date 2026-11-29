@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.19.0 - 2026-11-29
+
+- The intervention slider is now a gear for model behavior, not only for
+  result processing: `official` injects no guidance, `balanced` injects the
+  standard research loop, `thorough` injects a deep research playbook
+  (3–5 sub-questions, parallel `subagent`/`subagent_fork`, per-worker budgets,
+  domain MCP tools/resources, citation verification, confidence/gaps).
+- `researchGuidance` now defaults to on and follows the live tier; an explicit
+  `false` silences every stop. Still no cache-key impact.
+- Playbook distilled from Anthropic research lead/subagent prompts and the
+  deep-researcher skill, Anthropic's web-search `max_uses` guidance, and the
+  Exa/Firecrawl MCP tool surfaces.
+- Tests: 324 (tier→text mapping, deep-playbook content, live switching).
 ## 2.18.0 - 2026-11-29
 
 - New `researchGuidance` setting (default off): a short model-facing research

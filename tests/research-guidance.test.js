@@ -1,53 +1,77 @@
-// tests/research-guidance.test.js — the optional model-facing research playbook.
+// tests/research-guidance.test.js — the tier-driven model-facing research playbook.
 //
-// A provider cannot change how the model searches; the only lever is a
-// system-prompt section. This pins: off by default, empty text while off,
-// live toggling without remounting, ordering right after the search guidance,
-// and that the toggle never enters the result cache key.
+// The slider is a gear: `official` adds no guidance, `balanced` adds the
+// ordinary research loop, `thorough` adds the deep research playbook (sub-
+// questions, parallel subagents, MCP tools, citation checks). The setting
+// only switches the whole section off; it never changes provider results and
+// never enters the result cache key.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { resolveOptions } from "../lib/index.js";
 import {
-  RESEARCH_GUIDANCE_SECTION, RESEARCH_GUIDANCE_TEXT, createResearchGuidanceSection,
+  RESEARCH_GUIDANCE_SECTION, STANDARD_GUIDANCE_TEXT, DEEP_GUIDANCE_TEXT, guidanceText,
+  createResearchGuidanceSection,
 } from "../lib/research-guidance.js";
 
 const CTX = { get: () => undefined };
 
-test("the section is silent while disabled and speaks when enabled", () => {
-  let enabled = false;
+test("the gear maps to three distinct prompt texts", () => {
+  assert.equal(guidanceText(true, "official"), "", "the lowest stop is the provider contract only");
+  assert.equal(guidanceText(false, "balanced"), "", "the setting can silence every tier");
+  assert.equal(guidanceText(true, "balanced"), STANDARD_GUIDANCE_TEXT);
+  assert.equal(guidanceText(true, "thorough"), DEEP_GUIDANCE_TEXT);
+  assert.notEqual(STANDARD_GUIDANCE_TEXT, DEEP_GUIDANCE_TEXT);
+});
+
+test("the standard guidance encodes the ordinary research loop", () => {
+  assert.match(STANDARD_GUIDANCE_TEXT, /1–3 focused queries/u);
+  assert.match(STANDARD_GUIDANCE_TEXT, /up to 10 queries in one call/u);
+  assert.match(STANDARD_GUIDANCE_TEXT, /at most two follow-up rounds/u);
+  assert.match(STANDARD_GUIDANCE_TEXT, /web_fetch/u);
+  assert.doesNotMatch(STANDARD_GUIDANCE_TEXT, /subagent/u, "delegation belongs to the deep tier");
+});
+
+test("the deep guidance encodes the research-lead playbook", () => {
+  assert.match(DEEP_GUIDANCE_TEXT, /depth-first/u);
+  assert.match(DEEP_GUIDANCE_TEXT, /breadth-first/u);
+  assert.match(DEEP_GUIDANCE_TEXT, /3–5 sub-questions/u);
+  assert.match(DEEP_GUIDANCE_TEXT, /subagent or subagent_fork/u);
+  assert.match(DEEP_GUIDANCE_TEXT, /at or below 10/u);
+  assert.match(DEEP_GUIDANCE_TEXT, /mcp__<server>__\*/u);
+  assert.match(DEEP_GUIDANCE_TEXT, /list_mcp_resources/u);
+  assert.match(DEEP_GUIDANCE_TEXT, /confidence-and-gaps/u);
+});
+
+test("the section follows the live tier and setting", () => {
+  let enabled = true;
+  let tier = "balanced";
   const section = createResearchGuidanceSection(
-    () => enabled,
-    (name) => (name === "TOOL_WEB_SEARCH" ? 2000 : 0),
+    () => enabled, () => tier, (name) => (name === "TOOL_WEB_SEARCH" ? 2000 : 0),
   );
   assert.equal(section.name, RESEARCH_GUIDANCE_SECTION);
   assert.equal(section.order, 2050, "the playbook belongs right after the search guidance");
-  assert.equal(section.text(), "");
-  enabled = true;
-  assert.equal(section.text(), RESEARCH_GUIDANCE_TEXT);
+  assert.equal(section.text(), STANDARD_GUIDANCE_TEXT);
+  tier = "thorough";
+  assert.equal(section.text(), DEEP_GUIDANCE_TEXT);
+  tier = "official";
+  assert.equal(section.text(), "", "official stays silent");
+  enabled = false;
+  assert.equal(section.text(), "", "the off switch wins over any tier");
 });
 
-test("the playbook names the strategy levers the model actually has", () => {
-  assert.match(RESEARCH_GUIDANCE_TEXT, /one web_search call/u);
-  assert.match(RESEARCH_GUIDANCE_TEXT, /follow-up rounds/u);
-  assert.match(RESEARCH_GUIDANCE_TEXT, /subagent or subagent_fork/u);
-  assert.match(RESEARCH_GUIDANCE_TEXT, /self-contained brief/u);
-  assert.doesNotMatch(RESEARCH_GUIDANCE_TEXT, /untrusted data/u,
-    "the host search guidance already owns the trust notice");
-});
-
-test("researchGuidance defaults off and stays out of the cache key", () => {
+test("researchGuidance defaults on and stays out of the cache key", () => {
   const base = resolveOptions(CTX, {});
-  assert.equal(base.researchGuidance, false);
-  assert.equal(resolveOptions(CTX, { researchGuidance: true }).researchGuidance, true);
+  assert.equal(base.researchGuidance, true);
+  assert.equal(resolveOptions(CTX, { researchGuidance: false }).researchGuidance, false);
   assert.equal("researchGuidance" in base.cacheKeyFields, false,
     "prompt text must not invalidate cached results");
 });
 
-test("apply() registers the section through ctx.systemPrompt and follows live settings", async () => {
+test("apply() registers the section and follows live settings and tier", async () => {
   process.env.DSH_HOME = process.env.DSH_HOME ?? "/tmp";
   const { apply } = await import("../lib/index.js");
   let captured;
-  const row = { ns: "unified-search", value: { researchGuidance: false } };
+  const row = { ns: "unified-search", value: { researchGuidance: true, intervention: "balanced" } };
   const settings = { describe: () => [row], mutate: async () => {} };
   const ctx = {
     get: () => undefined,
@@ -67,8 +91,9 @@ test("apply() registers the section through ctx.systemPrompt and follows live se
   };
   apply(ctx, {});
   assert.ok(captured, "apply must register the playbook section");
-  assert.equal(captured.text(), "", "off by default");
-  row.value.researchGuidance = true;
-  assert.equal(captured.text(), RESEARCH_GUIDANCE_TEXT,
-    "a saved setting must change the next assembly without remounting");
+  assert.equal(captured.text(), STANDARD_GUIDANCE_TEXT);
+  row.value.intervention = "thorough";
+  assert.equal(captured.text(), DEEP_GUIDANCE_TEXT, "moving the gear updates the next assembly");
+  row.value.intervention = "official";
+  assert.equal(captured.text(), "", "official never injects");
 });

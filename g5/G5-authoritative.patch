@@ -1680,7 +1680,7 @@ index 88dc8c3..9f58ec5 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..a13fc92 100644
+index 783cbe6..2c2f300 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -23,16 +23,37 @@ window.__ModuleLoader__.load({
@@ -1819,12 +1819,12 @@ index 783cbe6..a13fc92 100644
  			readOnlyScope: "当前配置只读（可能由宿主锁定）",
 -			optionalTitle: "私有实例可选 Key",
 +			interventionLabel: "结果加工强度",
-+			interventionOfficial: "官方原样（原样查询，不加结果头/遥测，条数交给宿主上限）",
-+			interventionBalanced: "平衡（确定性去噪 + 引用提示，默认）",
-+			interventionThorough: "深度（相关性重排 + 更广抓取；更慢、更耗额度）",
-+			interventionScopeHint: "只影响结果加工，不改变模型是否或如何搜索。",
-+			researchGuidanceLabel: "调研策略提示",
-+			researchGuidanceHint: "开启后向系统提示注入一段模型可读的调研策略：拆分查询、同一调用多查询、独立子话题并行派给子代理。默认关。",
++			interventionOfficial: "官方原样（不加工；也不注入调研指导）",
++			interventionBalanced: "平衡（确定性去噪 + 标准调研指引，默认）",
++			interventionThorough: "深度（相关性重排 + 更广抓取 + 深度调研剧本：子问题分解/并行子代理）",
++			interventionScopeHint: "结果加工影响 provider；调研指导影响模型（official 档不注入）。",
++			researchGuidanceLabel: "调研策略提示（跟随档位）",
++			researchGuidanceHint: "official 档不注入；balanced 档注入标准调研指引（查询预算、后续轮次、web_fetch 读全文）；thorough 档注入深度调研剧本（拆 3–5 子问题、≤10 个并行子代理、MCP 工具、引用校验与置信度/缺口）。关闭则完全不注入。",
 +			interventionOfficialShort: "官方",
 +			interventionBalancedShort: "平衡",
 +			interventionThoroughShort: "彻底",
@@ -1924,12 +1924,12 @@ index 783cbe6..a13fc92 100644
  			readOnlyScope: "Configuration is read-only (locked by host?)",
 -			optionalTitle: "Private instance optional keys",
 +			interventionLabel: "Result processing strength",
-+			interventionOfficial: "Official (raw query; no header or telemetry; host result bound)",
-+			interventionBalanced: "Balanced (deterministic cleanup + citation hints, default)",
-+			interventionThorough: "Thorough (relevance rerank + wider fetch; slower, more quota)",
-+			interventionScopeHint: "Changes only how results are processed, never how the model searches.",
-+			researchGuidanceLabel: "Research strategy guidance",
-+			researchGuidanceHint: "Adds a model-facing research playbook to the system prompt: decompose queries, batch several in one call, delegate independent sub-topics to subagents in parallel. Off by default.",
++			interventionOfficial: "Official (no shaping; no research guidance injected)",
++			interventionBalanced: "Balanced (deterministic cleanup + standard research guidance, default)",
++			interventionThorough: "Thorough (relevance rerank + wider fetch + deep research playbook: sub-questions, parallel subagents)",
++			interventionScopeHint: "Result processing affects the provider; research guidance affects the model (silent on official).",
++			researchGuidanceLabel: "Research guidance (follows tier)",
++			researchGuidanceHint: "Official injects nothing. Balanced injects standard search strategy (query budget, follow-up rounds, web_fetch full text). Thorough injects the deep playbook (3–5 sub-questions, ≤10 parallel subagents, MCP tools, citation check and confidence/gaps). Turn off to inject nothing at any tier.",
 +			interventionOfficialShort: "Official",
 +			interventionBalancedShort: "Balanced",
 +			interventionThoroughShort: "Thorough",
@@ -3090,7 +3090,7 @@ index 783cbe6..a13fc92 100644
 +					onCommit: (tier) => card.edit("intervention", tier),
 +				}) }),
 +				react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-intervention-hint", children: t("interventionScopeHint") + " " + tierDescription + (official ? " " + t("officialHint") : thorough ? " " + t("thoroughHint") : "") }),
-+				react_jsx_runtime.jsx(SelectField, { label: t("researchGuidanceLabel"), value: selVal("researchGuidance", "false"), options: boolOptions, describedBy: "wsc-research-hint", onChange: (v) => card.edit("researchGuidance", v) }),
++				react_jsx_runtime.jsx(SelectField, { label: t("researchGuidanceLabel"), value: selVal("researchGuidance", "true"), options: boolOptions, describedBy: "wsc-research-hint", onChange: (v) => card.edit("researchGuidance", v) }),
 +				react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-research-hint", children: t("researchGuidanceHint") }),
 +				react_jsx_runtime.jsx("h4", { className: "wsc-sectionTitle", children: t("globalsTitle") }),
  				react_jsx_runtime.jsxs("div", { className: "wsc-grid", children: [
@@ -3915,7 +3915,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 549b13b..2295dd0 100644
+index 549b13b..10e6667 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -18,6 +18,8 @@ import { credentialRef } from "@deepseek-ai/dsh-credentials";
@@ -4025,8 +4025,8 @@ index 549b13b..2295dd0 100644
 +  // Model-facing strategy guidance (prompt section), not result shaping:
 +  // see lib/research-guidance.js. Off by default so installing the plugin never
 +  // adds prompt text on its own.
-+  researchGuidance: z.boolean().default(false)
-+    .description("调研策略提示：开启后向系统提示注入一段模型可读的调研指引（拆分查询、多轮搜索、独立子话题并行派给子代理）。默认关；不影响 provider 的结果加工"),
++  researchGuidance: z.boolean().default(true)
++    .description("调研策略提示（跟随档位）：official 档不注入；balanced 档注入标准调研指引（查询预算、后续轮次、web_fetch 全文）；thorough 档注入深度调研剧本（拆子问题、并行子代理、MCP 工具、引用校验与置信度/缺口）。关闭则完全不注入"),
    // v2.1 result shaping
    recency: z.union(["any", "day", "week", "month", "year"]).default("any")
      .description("时间范围过滤（映射到各后端原生参数；any=不过滤）"),
@@ -4288,7 +4288,7 @@ index 549b13b..2295dd0 100644
        resolveApiKey: async () => {
          const credentials = ctx.get("credentials");
          if (credentials !== undefined) return (await credentials.resolve(ref))?.value;
-@@ -340,33 +470,112 @@ export function resolveOptions(ctx, config) {
+@@ -340,33 +470,113 @@ export function resolveOptions(ctx, config) {
      };
    }
  
@@ -4388,8 +4388,9 @@ index 549b13b..2295dd0 100644
 +  return {
 +    ...cacheKeyFields,
 +    // Model-facing prompt text, not a result-shaping value: a toggle must not
-+    // invalidate the disk cache.
-+    researchGuidance: config?.researchGuidance === true,
++    // invalidate the disk cache. Enabled by default, so an omitted value is on
++    // and only an explicit `false` silences it.
++    researchGuidance: config?.researchGuidance !== false,
 +    enabledBackends,
 +    customBackends: customSpec.defs,
 +    customBackendErrors: customSpec.errors,
@@ -4418,7 +4419,7 @@ index 549b13b..2295dd0 100644
      backends,
      ctx,
    };
-@@ -407,11 +616,28 @@ export function apply(ctx, config) {
+@@ -407,11 +617,28 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -4452,7 +4453,7 @@ index 549b13b..2295dd0 100644
    });
  
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -433,10 +659,9 @@ export function apply(ctx, config) {
+@@ -433,10 +660,9 @@ export function apply(ctx, config) {
      ctx,
      resolveOptions: () => resolveOptions(ctx, current()),
      backends: BACKENDS,
@@ -4466,7 +4467,7 @@ index 549b13b..2295dd0 100644
      history: {
        record: (entry) => {
          if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -447,6 +672,29 @@ export function apply(ctx, config) {
+@@ -447,6 +673,33 @@ export function apply(ctx, config) {
  
    ctx.web.registerSearchProvider(provider);
  
@@ -4478,6 +4479,10 @@ index 549b13b..2295dd0 100644
 +    if (typeof prompt?.section !== "function") return;
 +    prompt.section(createResearchGuidanceSection(
 +      () => current()?.researchGuidance === true,
++      () => {
++        const tier = current()?.intervention;
++        return tier === "official" || tier === "thorough" ? tier : "balanced";
++      },
 +      typeof prompt.getSectionOrder === "function"
 +        ? (name) => prompt.getSectionOrder(name)
 +        : () => 2000,
@@ -4496,7 +4501,7 @@ index 549b13b..2295dd0 100644
    // Read-only health route: webServer is an optional, late-mounted host
    // service (same pattern as dsh-chat-import's panel routes). Headless / CI
    // profiles never mount it and the callback simply never runs. The route
-@@ -460,26 +708,48 @@ export function apply(ctx, config) {
+@@ -460,26 +713,48 @@ export function apply(ctx, config) {
          return undefined;
        }
      };
@@ -5680,6 +5685,97 @@ index 744917e..06876c0 100644
        );
      },
    };
+diff --git a/lib/research-guidance.js b/lib/research-guidance.js
+new file mode 100644
+index 0000000..1e9b23c
+--- /dev/null
++++ b/lib/research-guidance.js
+@@ -0,0 +1,85 @@
++// research-guidance.js — the tier-driven model-facing research playbook.
++//
++// A provider cannot change how the model searches: `web_search` reaches
++// `ctx.web` only after the model already wrote the queries. The only lever at
++// this layer is prompt text, so this module contributes one system-prompt
++// section through the Host's own `ctx.systemPrompt` API (the same mechanism
++// `dsh-tool-web` uses for its search guidance).
++//
++// The text follows the intervention tier, which is the product's gear:
++// `official` stays silent (the lowest stop does nothing beyond the provider
++// contract), `balanced` gets short search strategy, `thorough` gets a deep
++// research playbook. The playbook's rules are distilled from:
++//   - Anthropic research lead/subagent prompts (query types, subagent counts,
++//     per-worker tool budgets, source-quality review)
++//     https://github.com/anthropics/claude-cookbooks/blob/main/patterns/agents/prompts
++//   - Anthropic "deep researcher" skill (3–5 sub-questions, read sources in
++//     full, citation check, confidence-and-gaps)
++//     https://github.com/anthropics/skills/blob/main/skills/claude-api/shared/managed-agents-quickstarts/deep-researcher.md
++//   - Anthropic web search tool docs (`max_uses`: 1–3 single-fact, 10+
++//     comparative/multi-entity)
++//     https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
++//   - Exa / Firecrawl MCP tool surfaces (search, multi-URL fetch, crawler,
++//     deep research) and their skills
++//     https://github.com/exa-labs/exa-mcp-server  https://docs.firecrawl.dev/mcp-server/tools
++
++/** System-prompt section name; one plugin owns one name. */
++export const RESEARCH_GUIDANCE_SECTION = "websearch:research";
++
++/**
++ * `balanced` tier: the ordinary research loop for a single agent. Kept short
++ * because it is assembled into every request while enabled.
++ */
++export const STANDARD_GUIDANCE_TEXT =
++  "Research strategy: for a factual question run one web_search with 1–3 focused queries; for a comparison or "
++  + "multi-entity question send up to 10 queries in one call (the tool merges them), then run at most two "
++  + "follow-up rounds on gaps. Keep queries short and specific (under six words), and never repeat a query whose "
++  + "results you already have. Prefer primary sources; use web_fetch to read the most promising results in full "
++  + "before relying on a snippet. Cite the URL for every fact you take from a result.";
++
++/**
++ * `thorough` tier: the gear that actually makes the agent behave like a
++ * research lead. Condensed from Anthropic's lead + subagent research prompts,
++ * its deep-researcher skill, and mature MCP search servers.
++ */
++export const DEEP_GUIDANCE_TEXT =
++  "Deep research strategy: classify the request first — straightforward (answer directly with 1–3 searches), "
++  + "depth-first (one topic needing several perspectives), or breadth-first (independent sub-questions). For "
++  + "depth-first or breadth-first, decompose it into 3–5 sub-questions (or one per entity in a comparison), then "
++  + "start subagent or subagent_fork delegations (when those tools are available) in one assistant message, one self-contained brief per "
++  + "sub-question; keep the total at or below 10 and prefer fewer, broader subagents over many narrow ones. "
++  + "Within each brief: run short broad queries (under six words), stay within about 10 web_search calls and 20 "
++  + "at the absolute limit, fetch the strongest primary sources in full with web_fetch instead of trusting "
++  + "snippets, and report concise findings with inline citations plus any conflicting evidence. When MCP tools or "
++  + "resources are available for the domain (mcp__<server>__* search/crawler tools, or list_mcp_resources and "
++  + "read_mcp_resource for documents), use them alongside web_search rather than replacing it. Finally, "
++  + "synthesize by sub-question, verify every citation against the primary source (replacing blog posts and "
++  + "aggregators), and close with a confidence-and-gaps note wherever sources disagreed or coverage was thin.";
++
++/**
++ * Pick the tier's text. `official` never gets a playbook: that stop means the
++ * plugin adds nothing beyond the provider contract.
++ * @param {boolean} enabled - live `researchGuidance` setting.
++ * @param {"official"|"balanced"|"thorough"} tier - live `intervention` tier.
++ * @returns {string} the section text, or "" to keep the section silent.
++ */
++export function guidanceText(enabled, tier) {
++  if (enabled !== true || tier === "official") return "";
++  if (tier === "thorough") return DEEP_GUIDANCE_TEXT;
++  return STANDARD_GUIDANCE_TEXT;
++}
++
++/**
++ * Build the section contribution.
++ * @param {() => boolean} enabled - reads the live setting at assembly time.
++ * @param {() => string} tier - reads the live intervention tier at assembly time.
++ * @param {(name: string) => number} sectionOrder - the Host's order resolver.
++ * @returns {{name: string, order: number, text: () => string}}
++ */
++export function createResearchGuidanceSection(enabled, tier, sectionOrder) {
++  return {
++    name: RESEARCH_GUIDANCE_SECTION,
++    order: sectionOrder("TOOL_WEB_SEARCH") + 50,
++    text: () => guidanceText(enabled(), tier()),
++  };
++}
 diff --git a/lib/rrf.js b/lib/rrf.js
 index 6113acd..064093f 100644
 --- a/lib/rrf.js
