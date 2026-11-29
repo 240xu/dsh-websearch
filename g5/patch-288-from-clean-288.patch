@@ -1549,7 +1549,7 @@ index 88dc8c3..9f58ec5 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..2c2f300 100644
+index 783cbe6..0619792 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -23,16 +23,37 @@ window.__ModuleLoader__.load({
@@ -1693,7 +1693,7 @@ index 783cbe6..2c2f300 100644
 +			interventionThorough: "深度（相关性重排 + 更广抓取 + 深度调研剧本：子问题分解/并行子代理）",
 +			interventionScopeHint: "结果加工影响 provider；调研指导影响模型（official 档不注入）。",
 +			researchGuidanceLabel: "调研策略提示（跟随档位）",
-+			researchGuidanceHint: "official 档不注入；balanced 档注入标准调研指引（查询预算、后续轮次、web_fetch 读全文）；thorough 档注入深度调研剧本（拆 3–5 子问题、≤10 个并行子代理、MCP 工具、引用校验与置信度/缺口）。关闭则完全不注入。",
++			researchGuidanceHint: "official 档不注入；balanced 档注入标准调研指引（查询预算、后续轮次、web_fetch 读全文），复杂问题会指向随包 skill；thorough 档注入深度指引并指向 websearch-deep-research skill（按需加载完整剧本：工作量分级、子代理 brief、MCP 路由、引用校验、置信度/缺口）。关闭则完全不注入。",
 +			interventionOfficialShort: "官方",
 +			interventionBalancedShort: "平衡",
 +			interventionThoroughShort: "彻底",
@@ -1798,7 +1798,7 @@ index 783cbe6..2c2f300 100644
 +			interventionThorough: "Thorough (relevance rerank + wider fetch + deep research playbook: sub-questions, parallel subagents)",
 +			interventionScopeHint: "Result processing affects the provider; research guidance affects the model (silent on official).",
 +			researchGuidanceLabel: "Research guidance (follows tier)",
-+			researchGuidanceHint: "Official injects nothing. Balanced injects standard search strategy (query budget, follow-up rounds, web_fetch full text). Thorough injects the deep playbook (3–5 sub-questions, ≤10 parallel subagents, MCP tools, citation check and confidence/gaps). Turn off to inject nothing at any tier.",
++			researchGuidanceHint: "Official injects nothing. Balanced injects standard search strategy (query budget, follow-up rounds, web_fetch full text) and points complex questions at the bundled skill. Thorough injects a short pointer to the websearch-deep-research skill (loaded on demand: effort scaling, subagent briefs, MCP routing, citation pass, confidence/gaps). Turn off to inject nothing at any tier.",
 +			interventionOfficialShort: "Official",
 +			interventionBalancedShort: "Balanced",
 +			interventionThoroughShort: "Thorough",
@@ -3784,7 +3784,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 99230ce..10e6667 100644
+index 99230ce..8b88edc 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -18,6 +18,8 @@ import { credentialRef } from "@deepseek-ai/dsh-credentials";
@@ -3796,7 +3796,7 @@ index 99230ce..10e6667 100644
  
  // Import all backends
  import { exaBackend } from "./backends/exa.js";
-@@ -33,6 +35,13 @@ import { tavilyBackend } from "./backends/tavily.js";
+@@ -33,6 +35,14 @@ import { tavilyBackend } from "./backends/tavily.js";
  import { serperBackend } from "./backends/serper.js";
  import { searxngBackend } from "./backends/searxng.js";
  import { mojeekBackend } from "./backends/mojeek.js";
@@ -3807,10 +3807,11 @@ index 99230ce..10e6667 100644
 +import { normalizeCustomBackends, createCustomMcpBackend } from "./custom/mcp.js";
 +import { createEgressFetchProvider } from "./web-fetch.js";
 +import { createResearchGuidanceSection } from "./research-guidance.js";
++import { registerResearchSkill } from "./research-skill.js";
  import { createUnifiedSearchProvider, getLatestBackendHealth } from "./provider.js";
  import { registerHealthRoute } from "./health.js";
  import { createSearchCache, CACHE_DEFAULTS } from "./cache.js";
-@@ -63,12 +72,20 @@ const BACKENDS = {
+@@ -63,12 +73,20 @@ const BACKENDS = {
    deepseek: deepseekBackend,
    anthropic: anthropicBackend,
    openai: openaiBackend,
@@ -3831,7 +3832,7 @@ index 99230ce..10e6667 100644
  const DEFAULT_ENABLED = ["exa", "parallel", "ddg", "searxng"];
  
  /** Environment-variable names each key-gated backend reads. */
-@@ -80,8 +97,17 @@ const DEFAULT_KEY_ENV = {
+@@ -80,8 +98,17 @@ const DEFAULT_KEY_ENV = {
    tavily: "TAVILY_API_KEY",
    serper: "SERPER_API_KEY",
    mojeek: "MOJEEK_API_KEY",
@@ -3849,7 +3850,7 @@ index 99230ce..10e6667 100644
  /** Default base URLs. */
  const DEFAULT_BASE_URLS = {
    exa: "https://mcp.exa.ai/mcp",
-@@ -95,6 +121,11 @@ const DEFAULT_BASE_URLS = {
+@@ -95,6 +122,11 @@ const DEFAULT_BASE_URLS = {
    deepseek: "https://api.deepseek.com/anthropic/v1",
    anthropic: "https://api.anthropic.com/v1",
    openai: "https://api.openai.com/v1",
@@ -3861,7 +3862,7 @@ index 99230ce..10e6667 100644
  };
  
  /** Env var that overrides the default backend sweep order / enabled set. */
-@@ -122,6 +153,11 @@ const DEFAULT_LABELS = {
+@@ -122,6 +154,11 @@ const DEFAULT_LABELS = {
    deepseek: "DeepSeek (原生 web_search, 需 Key)",
    anthropic: "Anthropic (Claude 原生 web_search, 需 Key)",
    openai: "OpenAI (Responses API web_search, 需 Key)",
@@ -3873,7 +3874,7 @@ index 99230ce..10e6667 100644
  };
  
  /**
-@@ -132,13 +168,20 @@ const DEFAULT_LABELS = {
+@@ -132,13 +169,20 @@ const DEFAULT_LABELS = {
   */
  export const Config = z.object({
    // Global
@@ -3899,7 +3900,7 @@ index 99230ce..10e6667 100644
    // v2.1 result shaping
    recency: z.union(["any", "day", "week", "month", "year"]).default("any")
      .description("时间范围过滤（映射到各后端原生参数；any=不过滤）"),
-@@ -146,12 +189,18 @@ export const Config = z.object({
+@@ -146,12 +190,18 @@ export const Config = z.object({
      .description("搜索语言（如 en、zh-CN；留空用各后端默认）"),
    safeSearch: z.boolean().default(true)
      .description("安全搜索（SearXNG / Brave 支持开关，其余后端忽略）"),
@@ -3920,7 +3921,7 @@ index 99230ce..10e6667 100644
  
    // v2.7.0 disk cache / circuit breaker / search history
    // W1 (fe-ui review): labels speak user language with a group prefix
-@@ -159,22 +208,22 @@ export const Config = z.object({
+@@ -159,22 +209,22 @@ export const Config = z.object({
    // spelled out (秒 / 毫秒) and grouping follows the field order below.
    cacheEnabled: z.boolean().default(true)
      .description("启用搜索结果缓存【缓存】：相同查询+过滤+条数在有效期内直接命中，不再请求后端"),
@@ -3948,7 +3949,7 @@ index 99230ce..10e6667 100644
  
    // Enable toggles (one per backend)
    enableExa: z.boolean().default(true).description(DEFAULT_LABELS.exa),
-@@ -188,24 +237,36 @@ export const Config = z.object({
+@@ -188,24 +238,36 @@ export const Config = z.object({
    enableDeepseek: z.boolean().default(false).description(DEFAULT_LABELS.deepseek),
    enableAnthropic: z.boolean().default(false).description(DEFAULT_LABELS.anthropic),
    enableOpenai: z.boolean().default(false).description(DEFAULT_LABELS.openai),
@@ -3993,7 +3994,7 @@ index 99230ce..10e6667 100644
  
    // Base URLs (defaults from built-in registry)
    braveBaseURL: z.string().default(DEFAULT_BASE_URLS.brave)
-@@ -226,6 +287,14 @@ export const Config = z.object({
+@@ -226,6 +288,14 @@ export const Config = z.object({
      .description("Anthropic API 端点（默认官方；自托管/代理实例改此项）"),
    openaiBaseURL: z.string().default(DEFAULT_BASE_URLS.openai)
      .description("OpenAI API 端点（默认官方；自托管/代理实例改此项）"),
@@ -4008,7 +4009,7 @@ index 99230ce..10e6667 100644
  
    // Models
    deepseekModel: z.string().default(DEFAULT_MODELS.deepseek)
-@@ -237,6 +306,27 @@ export const Config = z.object({
+@@ -237,6 +307,27 @@ export const Config = z.object({
    tavilySearchDepth: z.union(["basic", "advanced"]).default("basic")
      .description("Tavily 搜索深度"),
  
@@ -4036,7 +4037,7 @@ index 99230ce..10e6667 100644
    // Legacy compatibility: explicit enabled-backend list overrides toggles
    enabledBackends: z.array(z.string())
      .description("显式启用后端列表（优先于上方开关；留空则用开关）"),
-@@ -260,8 +350,9 @@ Config.meta = { ...Config.meta, volatile: true };
+@@ -260,8 +351,9 @@ Config.meta = { ...Config.meta, volatile: true };
   * provides the field regardless.
   */
  const FIELD_LABELS = {
@@ -4047,7 +4048,7 @@ index 99230ce..10e6667 100644
    breakerEnabled: "后端熔断器",
    breakerThreshold: "熔断阈值（连续失败次数）",
    breakerCooldownMs: "熔断冷却时长（毫秒）",
-@@ -280,8 +371,35 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
+@@ -280,8 +372,35 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
   * serves its NEXT search with. Key resolution: credentialRef -> credentials
   * service -> env.
   */
@@ -4084,7 +4085,7 @@ index 99230ce..10e6667 100644
    let enabledBackends = [];
  
    if (config?.enabledBackends && config.enabledBackends.length > 0) {
-@@ -289,20 +407,9 @@ export function resolveOptions(ctx, config) {
+@@ -289,20 +408,9 @@ export function resolveOptions(ctx, config) {
    }
  
    if (enabledBackends.length === 0) {
@@ -4108,7 +4109,7 @@ index 99230ce..10e6667 100644
    }
  
    if (enabledBackends.length === 0) {
-@@ -318,8 +425,20 @@ export function resolveOptions(ctx, config) {
+@@ -318,8 +426,20 @@ export function resolveOptions(ctx, config) {
    if (enabledBackends.length === 0) {
      enabledBackends = [...DEFAULT_ENABLED];
    }
@@ -4129,7 +4130,7 @@ index 99230ce..10e6667 100644
    const backends = {};
    for (const id of ALL_BACKENDS) {
      const keyEnvName = config?.[`${id}ApiKeyEnv`] ?? DEFAULT_KEY_ENV[id];
-@@ -336,8 +455,12 @@ export function resolveOptions(ctx, config) {
+@@ -336,8 +456,12 @@ export function resolveOptions(ctx, config) {
            : [],
        } : {}),
        safeSearch: config?.safeSearch !== false,
@@ -4143,7 +4144,7 @@ index 99230ce..10e6667 100644
        resolveApiKey: async () => {
          const credentials = ctx.get("credentials");
          if (credentials !== undefined) return (await credentials.resolve(ref))?.value;
-@@ -347,33 +470,113 @@ export function resolveOptions(ctx, config) {
+@@ -347,33 +471,113 @@ export function resolveOptions(ctx, config) {
      };
    }
  
@@ -4274,7 +4275,7 @@ index 99230ce..10e6667 100644
      backends,
      ctx,
    };
-@@ -414,11 +617,28 @@ export function apply(ctx, config) {
+@@ -414,11 +618,28 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -4308,7 +4309,7 @@ index 99230ce..10e6667 100644
    });
  
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -440,10 +660,9 @@ export function apply(ctx, config) {
+@@ -440,10 +661,9 @@ export function apply(ctx, config) {
      ctx,
      resolveOptions: () => resolveOptions(ctx, current()),
      backends: BACKENDS,
@@ -4322,10 +4323,17 @@ index 99230ce..10e6667 100644
      history: {
        record: (entry) => {
          if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -454,6 +673,33 @@ export function apply(ctx, config) {
+@@ -454,6 +674,40 @@ export function apply(ctx, config) {
  
    ctx.web.registerSearchProvider(provider);
  
++  // The on-demand deep-research playbook ships as a runtime skill, so the
++  // always-on prompt section can stay short and the model pays for the full
++  // rules only when it loads them.
++  ctx.inject(["skills"], (skillCtx) => {
++    registerResearchSkill(skillCtx.skills);
++  });
++
 +  // Optional model-facing playbook. `ctx.inject` keeps the plugin loadable on
 +  // Hosts without the systemPrompt service; the section text is empty while
 +  // the `researchGuidance` setting is off.
@@ -4356,7 +4364,7 @@ index 99230ce..10e6667 100644
    // Read-only health route: webServer is an optional, late-mounted host
    // service (same pattern as dsh-chat-import's panel routes). Headless / CI
    // profiles never mount it and the callback simply never runs. The route
-@@ -467,26 +713,48 @@ export function apply(ctx, config) {
+@@ -467,26 +721,48 @@ export function apply(ctx, config) {
          return undefined;
        }
      };
@@ -5532,10 +5540,10 @@ index 7242a56..06876c0 100644
    };
 diff --git a/lib/research-guidance.js b/lib/research-guidance.js
 new file mode 100644
-index 0000000..1e9b23c
+index 0000000..9357f34
 --- /dev/null
 +++ b/lib/research-guidance.js
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,78 @@
 +// research-guidance.js — the tier-driven model-facing research playbook.
 +//
 +// A provider cannot change how the model searches: `web_search` reaches
@@ -5569,11 +5577,10 @@ index 0000000..1e9b23c
 + * because it is assembled into every request while enabled.
 + */
 +export const STANDARD_GUIDANCE_TEXT =
-+  "Research strategy: for a factual question run one web_search with 1–3 focused queries; for a comparison or "
-+  + "multi-entity question send up to 10 queries in one call (the tool merges them), then run at most two "
-+  + "follow-up rounds on gaps. Keep queries short and specific (under six words), and never repeat a query whose "
-+  + "results you already have. Prefer primary sources; use web_fetch to read the most promising results in full "
-+  + "before relying on a snippet. Cite the URL for every fact you take from a result.";
++  "Research strategy: for a single fact run one web_search with 1–3 focused queries and at most two follow-up "
++  + "rounds; for a comparison or multi-part question, load the websearch-deep-research skill with the skill tool "
++  + "and follow it. Keep queries short and specific, prefer primary sources, read the most promising results in "
++  + "full with web_fetch before relying on a snippet, and cite the URL for every fact you take from a result.";
 +
 +/**
 + * `thorough` tier: the gear that actually makes the agent behave like a
@@ -5581,18 +5588,12 @@ index 0000000..1e9b23c
 + * its deep-researcher skill, and mature MCP search servers.
 + */
 +export const DEEP_GUIDANCE_TEXT =
-+  "Deep research strategy: classify the request first — straightforward (answer directly with 1–3 searches), "
-+  + "depth-first (one topic needing several perspectives), or breadth-first (independent sub-questions). For "
-+  + "depth-first or breadth-first, decompose it into 3–5 sub-questions (or one per entity in a comparison), then "
-+  + "start subagent or subagent_fork delegations (when those tools are available) in one assistant message, one self-contained brief per "
-+  + "sub-question; keep the total at or below 10 and prefer fewer, broader subagents over many narrow ones. "
-+  + "Within each brief: run short broad queries (under six words), stay within about 10 web_search calls and 20 "
-+  + "at the absolute limit, fetch the strongest primary sources in full with web_fetch instead of trusting "
-+  + "snippets, and report concise findings with inline citations plus any conflicting evidence. When MCP tools or "
-+  + "resources are available for the domain (mcp__<server>__* search/crawler tools, or list_mcp_resources and "
-+  + "read_mcp_resource for documents), use them alongside web_search rather than replacing it. Finally, "
-+  + "synthesize by sub-question, verify every citation against the primary source (replacing blog posts and "
-+  + "aggregators), and close with a confidence-and-gaps note wherever sources disagreed or coverage was thin.";
++  "Deep research: load the websearch-deep-research skill before starting; it carries the effort-scaling rules "
++  + "(1 worker for a fact, 2–4 for a direct comparison, 5–10 for complex work, never more than 20), the subagent "
++  + "brief template, tool routing (specialized MCP tools and resources before generic search), search tactics, "
++  + "the citation pass, and the confidence-and-gaps report. If the skill cannot be loaded, decompose into 3–5 "
++  + "sub-questions, delegate independent ones in parallel with complete briefs, and verify every citation against "
++  + "the primary source.";
 +
 +/**
 + * Pick the tier's text. `official` never gets a playbook: that stop means the
@@ -5620,6 +5621,111 @@ index 0000000..1e9b23c
 +    order: sectionOrder("TOOL_WEB_SEARCH") + 50,
 +    text: () => guidanceText(enabled(), tier()),
 +  };
++}
+diff --git a/lib/research-skill.js b/lib/research-skill.js
+new file mode 100644
+index 0000000..d05e9cc
+--- /dev/null
++++ b/lib/research-skill.js
+@@ -0,0 +1,99 @@
++// research-skill.js — the on-demand deep-research playbook shipped as a skill.
++//
++// The always-on prompt section stays short and points here; this body is what
++// the `skill` tool loads when the model actually starts a research task. Rules
++// are distilled from:
++//   - Anthropic "How we built our multi-agent research system": orchestrator/
++//     worker split, effort-scaling rules (1 agent 3–10 calls for a fact,
++//     2–4 subagents 10–15 calls each for comparisons, >10 for complex work),
++//     complete subagent briefs (objective, output format, tools/sources,
++//     boundaries), tool-selection heuristics, a citation pass before delivery.
++//     https://www.anthropic.com/research/multi-agent-research-system
++//   - Anthropic research lead/subagent prompts and the deep-researcher skill
++//     (query budget, broad short queries, full-text reading, primary-source
++//     citations, confidence-and-gaps).
++//   - Mature MCP search surfaces: Exa (web_search_exa, web_fetch_exa,
++//     web_search_advanced_exa, agent_run), Tavily (tavily_search, extract,
++//     crawl, map, research), Perplexity (perplexity_search, context, ask,
++//     research, reason), Firecrawl (search, scrape, deep_research, extract),
++//     Jina reader — and the rule to prefer specialized tools over generic ones.
++
++/** Skill name lowered in the catalog. */
++export const RESEARCH_SKILL_NAME = "websearch-deep-research";
++
++/** Routing description shown by discovery. */
++export const RESEARCH_SKILL_DESCRIPTION =
++  "Multi-step web research with dsh-websearch: effort scaling, subagent briefs, "
++  + "query tactics, MCP tool routing, citation verification, and confidence/gaps reporting. "
++  + "Load before a comparison, landscape scan, or any question needing several independent sources.";
++
++/** Extra routing guidance. */
++export const RESEARCH_SKILL_WHEN_TO_USE =
++  "Comparisons across entities, market or literature scans, 'investigate/deep dive' requests, "
++  + "or any answer that needs multiple independent sources. Skip for a single fact lookup.";
++
++/** The skill body, loaded only when the model calls `skill`. */
++export const DEEP_RESEARCH_SKILL = `# Deep research playbook
++
++Use this skill for multi-step web research: comparisons across entities, landscape or literature scans, “investigate / 调研” requests, or any question whose answer needs several independent sources. Skip it for a single lookup.
++
++## 1. Choose the effort level
++
++Match spend to the question; over-spending is the most common failure.
++
++- **Straightforward fact**: answer directly. One \`web_search\` with 1–3 queries, at most 3 follow-ups.
++- **Direct comparison**: 2–4 subagents, one entity or facet each, about 10–15 tool calls per worker.
++- **Complex or open-ended research**: decompose into 3–5 sub-questions, 5–10 subagents with clearly divided responsibilities. Never exceed 20 subagents, and prefer fewer, broader workers over many narrow ones.
++
++Stop when new sources stop changing the answer. Report the budget if you hit it.
++
++## 2. Plan, and keep the plan visible
++
++State the question, the sub-questions, and what evidence would settle each one; revise the plan as findings arrive. Record the plan in your reply so it survives context pressure.
++
++## 3. Delegate with complete briefs
++
++Every subagent brief carries: the objective; the expected output format (bullet findings plus citations); preferred sources and tools (official docs, repositories, changelogs, specifications, papers, domain MCP tools); clear boundaries on what not to cover; and the requirement to cite a URL for every non-obvious claim. Vague briefs make workers duplicate each other or leave gaps.
++
++## 4. Route tools deliberately
++
++Inspect the available tool list first and match each tool to the job. Prefer specialized tools over generic ones.
++
++- \`web_search\`: discovery. It accepts 1–10 queries in one call and merges them; batch related queries instead of issuing one call per word.
++- \`web_fetch\`: read the full text of the strongest primary sources; never cite a key number from a snippet alone.
++- MCP tools (\`mcp__<server>__*\`): prefer the specialized surface for the task, for example \`tavily_search\` / \`tavily_extract\` / \`tavily_crawl\` / \`tavily_map\` / \`tavily_research\`, \`perplexity_search\` / \`perplexity_research\`, \`web_search_exa\` / \`web_fetch_exa\` / \`web_search_advanced_exa\` / \`agent_run\`, \`firecrawl_search\` / \`firecrawl_deep_research\` / \`firecrawl_extract\`, or a Jina reader tool.
++- MCP resources: \`list_mcp_resources\` and \`read_mcp_resource\` for internal documents the public web does not have.
++
++Do not spend a generic search on data only a specialized tool can return (site trees, multi-URL extraction, internal docs).
++
++## 5. Search tactics
++
++Start broad (2–5 words), then narrow once you see the vocabulary. If results are sparse, broaden or switch tools; if noisy, add \`site:\`, version, date, or "official docs" qualifiers. Never repeat an identical query; follow leads across sources, and record dates and versions.
++
++## 6. Evidence discipline
++
++Prefer primary sources: official documentation, source repositories, changelogs, specifications, peer-reviewed papers. Flag speculation, marketing language and unconfirmed reports; keep the URL and date for every important fact. When sources disagree, report both and explain which is more credible.
++
++## 7. Synthesize, then verify citations
++
++Answer first; organize by sub-question; cite inline for every non-obvious claim; close with a confidence-and-gaps section naming thin coverage and unresolved conflicts. Before delivering, run a citation pass: replace blog posts and aggregators with the primary source behind them, and name any claim that has no stronger source. When it helps, delegate this pass to one worker dedicated to citation checking.
++
++## 8. Budgets
++
++Per worker: about 10 search/tool calls, hard stop at 20 calls or roughly 100 sources. Global: stop gathering once the sub-questions are covered. Do not keep searching for diminishing returns.
++`;
++
++/**
++ * Register the skill through the Host's runtime skill registry.
++ * @param {object} skills - the `ctx.skills` service.
++ * @returns {(() => void) | undefined} the registry's disposer.
++ */
++export function registerResearchSkill(skills) {
++  if (typeof skills?.register !== "function") return undefined;
++  return skills.register({
++    name: RESEARCH_SKILL_NAME,
++    description: RESEARCH_SKILL_DESCRIPTION,
++    whenToUse: RESEARCH_SKILL_WHEN_TO_USE,
++    content: DEEP_RESEARCH_SKILL,
++  });
 +}
 diff --git a/lib/rrf.js b/lib/rrf.js
 index 6113acd..064093f 100644

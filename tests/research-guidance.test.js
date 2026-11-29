@@ -23,23 +23,23 @@ test("the gear maps to three distinct prompt texts", () => {
   assert.notEqual(STANDARD_GUIDANCE_TEXT, DEEP_GUIDANCE_TEXT);
 });
 
-test("the standard guidance encodes the ordinary research loop", () => {
+test("the standard guidance keeps the loop and routes complex work to the skill", () => {
   assert.match(STANDARD_GUIDANCE_TEXT, /1–3 focused queries/u);
-  assert.match(STANDARD_GUIDANCE_TEXT, /up to 10 queries in one call/u);
-  assert.match(STANDARD_GUIDANCE_TEXT, /at most two follow-up rounds/u);
+  assert.match(STANDARD_GUIDANCE_TEXT, /at most two follow-up/u);
   assert.match(STANDARD_GUIDANCE_TEXT, /web_fetch/u);
+  assert.match(STANDARD_GUIDANCE_TEXT, /websearch-deep-research skill/u);
   assert.doesNotMatch(STANDARD_GUIDANCE_TEXT, /subagent/u, "delegation belongs to the deep tier");
 });
 
-test("the deep guidance encodes the research-lead playbook", () => {
-  assert.match(DEEP_GUIDANCE_TEXT, /depth-first/u);
-  assert.match(DEEP_GUIDANCE_TEXT, /breadth-first/u);
-  assert.match(DEEP_GUIDANCE_TEXT, /3–5 sub-questions/u);
-  assert.match(DEEP_GUIDANCE_TEXT, /subagent or subagent_fork/u);
-  assert.match(DEEP_GUIDANCE_TEXT, /at or below 10/u);
-  assert.match(DEEP_GUIDANCE_TEXT, /mcp__<server>__\*/u);
-  assert.match(DEEP_GUIDANCE_TEXT, /list_mcp_resources/u);
-  assert.match(DEEP_GUIDANCE_TEXT, /confidence-and-gaps/u);
+test("the deep guidance routes to the skill and keeps a minimal fallback", () => {
+  assert.match(DEEP_GUIDANCE_TEXT, /websearch-deep-research skill/u);
+  assert.match(DEEP_GUIDANCE_TEXT, /effort-scaling rules/u);
+  assert.match(DEEP_GUIDANCE_TEXT, /2–4 for a direct comparison/u);
+  assert.match(DEEP_GUIDANCE_TEXT, /5–10 for complex work/u);
+  assert.match(DEEP_GUIDANCE_TEXT, /never more than 20/u);
+  assert.match(DEEP_GUIDANCE_TEXT, /MCP tools and resources/u);
+  assert.match(DEEP_GUIDANCE_TEXT, /3–5 sub-questions/u, "fallback when the skill cannot load");
+  assert.match(DEEP_GUIDANCE_TEXT, /citation/u);
 });
 
 test("the section follows the live tier and setting", () => {

@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.20.0 - 2026-11-29
+
+- The deep research playbook now ships as an on-demand skill
+  `websearch-deep-research`, registered through the Host's `ctx.skills`
+  runtime API; the always-on prompt section stays short and points at it.
+- Skill body: effort scaling (1 worker / 3–10 calls for a fact, 2–4 workers /
+  10–15 calls for comparisons, 5–10 / max 20 for complex work), subagent brief
+  template, tool routing (specialized MCP tools and resources before generic
+  search), query tactics, evidence discipline, citation pass and
+  confidence/gaps.
+- `thorough` keeps a minimal fallback if the skill cannot be loaded;
+  `balanced` routes comparisons and multi-part questions to the skill.
+- Tests: 329 (skill registration/body, guidance pointers, Host without a
+  skill registry).
 ## 2.19.0 - 2026-11-29
 
 - The intervention slider is now a gear for model behavior, not only for

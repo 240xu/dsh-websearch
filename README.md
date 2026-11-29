@@ -156,7 +156,7 @@ pnpm install
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `intervention` | balanced | **档位（结果加工 + 调研指导）**：`official` / `balanced` / `thorough`（见下表）。official 只做 provider 契约、不注入指导；balanced 标准调研指引；thorough 深度调研剧本 |
-| `researchGuidance` | true | **调研策略提示（跟随档位）**：official 不注入；balanced 注入标准调研指引；thorough 注入深度调研剧本（拆子问题、并行子代理、MCP 工具、引用校验）。关闭则任何档位都不注入 |
+| `researchGuidance` | true | **调研策略提示（跟随档位）**：official 不注入；balanced 注入标准调研指引；thorough 注入深度指引并指向随包 skill `websearch-deep-research`。关闭则任何档位都不注入 |
 | `numResults` | 10 | 每次搜索返回结果数（1-100；Exa 上限 100，Brave/Tavily/Serper/Mojeek 各上限 20，official 档沿用宿主工具的条数上限） |
 | `includeDomains` | 空 | 仅约束 OpenAI/Anthropic 原生后端（最多 20；其余后端不支持，合并结果仍可能来自其他域名） |
 | `excludeDomains` | 空 | 排除这些域名（最多 20；OpenAI/Anthropic 均只发一个列表，include 优先） |
@@ -184,9 +184,11 @@ pnpm install
 
 - `official`：不注入（最低档只做 provider 契约）；
 - `balanced`：标准调研指引——单事实 1–3 条查询、对比/多实体一次最多 10 条、最多两轮补充、查询 <6 词且不重复、优先一手来源、先用 `web_fetch` 读全文；
-- `thorough`：深度调研剧本——先判定 straight/depth-first/breadth-first，拆 3–5 子问题（或按实体），在工具可用时并行派 `subagent`/`subagent_fork`（≤10 个）、每个子代理 10 次搜索预算（硬上限 20）、用 `web_fetch` 读一手全文、域内 MCP 工具/资源（`mcp__<server>__*`、`list_mcp_resources`）与 `web_search` 并用、最后按子问题综合并做引用校验 + 置信度/缺口段。
+- `thorough`：先判定 straight/depth-first/breadth-first，拆 3–5 子问题（或按实体），在工具可用时并行派 `subagent`/`subagent_fork`、用 `web_fetch` 读一手全文、域内 MCP 工具/资源（`mcp__<server>__*`、`list_mcp_resources`）与 `web_search` 并用；同时指向随包 skill **`websearch-deep-research`**（按需加载完整剧本：工作量分级 1/2–4/5–10/≤20 子代理、brief 模板、查询战术、引用校验、置信度/缺口）。
 
-关闭后任何档位都不注入，section 文本为空不占上下文；切换档位即时生效，不进结果缓存键。依据：Anthropic research lead/subagent prompts、Anthropic「deep researcher」skill、Anthropic web search 工具文档（`max_uses` 1–3 / 10+）、Exa 与 Firecrawl MCP 工具面（见 [audit 159](docs/audit/159-tier-research-playbook-20261129.md)）。
+关闭后任何档位都不注入，section 文本为空不占上下文；切换档位即时生效，不进结果缓存键。
+
+**随包 skill（`websearch-deep-research`）**：插件加载时通过官方 `ctx.skills.register` 注册，模型只在需要时用 `skill` 工具加载正文，平时不占 token。正文包含：effort 分级（单事实 1 个 worker 3–10 次调用；直接对比 2–4 个 worker、每个 10–15 次；复杂研究 5–10 个 worker、上限 20）、子代理 brief 模板（目标/输出格式/来源与工具/边界/引用要求）、工具路由（优先专门化 MCP 工具：Tavily、Perplexity、Exa、Firecrawl、Jina；`list_mcp_resources`/`read_mcp_resource` 读内部文档）、查询战术、证据纪律、引用 pass 与 confidence/gaps。依据见 [audit 160](docs/audit/160-deep-research-skill-20261129.md)。
 
 **结果健康遥测（默认开）**：每次搜索的 `content` 尾部附一行 `[websearch backends] exa ✓5ms/3 · ddg ✗30000ms`，
 模型可据此自诊断并建议用户调整设置；设置面板「结果策略」可关闭（`resultTelemetry`），`official` 档始终关闭。
@@ -336,7 +338,7 @@ tests/
 node --test tests/
 ```
 
-当前 324/324 pass（`node --test tests/*.test.js`；`tests/up-health.test.mjs` 单独跑）。
+当前 329/329 pass（`node --test tests/*.test.js`；`tests/up-health.test.mjs` 单独跑）。
 
 ### Test-only dependencies
 
