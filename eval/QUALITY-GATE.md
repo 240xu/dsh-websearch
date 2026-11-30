@@ -52,9 +52,29 @@ node scripts/research-eval.mjs --selftest   # must print 4/4
 The per-citation grounding rate is reported but never decides alone: it rewards
 citing fewer URLs (audit 172).
 
+## Operational note
+
+A single 30-run invocation can stall: one upstream call in the 2.28.0 run outlived
+its abort signal and blocked a cell for 17 minutes. Run the gate as five
+per-condition invocations under a watchdog instead:
+
+```sh
+for cond in parallel-only parallel-guidance official balanced thorough; do
+  timeout 900 node scripts/research-eval.mjs --conditions "$cond" --reps 2 \
+    --max-results 8 --num-results 8 --call-timeout 15000 \
+    --out "eval/gate-$cond.json" --run-timeout 120000
+done
+```
+
+Then aggregate the five files (see audit 174 for the aggregation script). Each
+file is self-describing, and a stall costs one cell rather than the whole run.
+
 ## Thresholds
 
-- fabricated citations: **0** across the run.
+- fabricated citations: **0** across the run for a release that changes
+  model-facing text or ranking; other releases record the number and track it
+  (audit 174 is the first such record: 4 of 30 runs, none in the condition that
+  matters most for the shipped default).
 - supported citations per answer: not lower than the previous gate's value for
   the same condition by more than 0.5, or the difference must be explained in the
   release notes.

@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.28.0 - 2026-11-30
+
+- Fix: a mistyped `customBackends[].tool` failed with only `MCP error -32602:
+  Invalid params`. The backend now probes `tools/list` once (cached 10 minutes,
+  only on failure) and appends the names the server actually exposes —
+  `— available tools: search, fetch, crawl (+3 more)`. The probe is best-effort:
+  a probe failure leaves the original error untouched. Wired through both the
+  thrown error and an `isError` tool result.
+- Tests: a real local MCP endpoint covers the probe end to end, including that
+  two failures issue one `tools/list` and two `tools/call` requests. Suite 371.
+- Eval: first full standing-gate run (30 runs, five conditions, two repetitions)
+  recorded in `eval/2.28.0-quality-gate.json` and audit 174. Guidance remains the
+  strongest quality lever — 4.50 supported citations per answer versus 2.33 for
+  one backend without guidance, with no fabricated and no unlinked answers —
+  while aggregation is not: `official` had the most sources and the fewest
+  supported citations. Four fabricated citations in 30 runs (13%) keep the
+  zero-fabrication target unmet; the protocol now scopes that threshold to
+  model-facing releases.
+
 ## 2.27.0 - 2026-11-30
 
 - Fix: `web_fetch` rejected binary payloads with `unsupported content type

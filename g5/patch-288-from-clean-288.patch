@@ -3441,10 +3441,10 @@ index 783cbe6..af526e2 100644
  
 diff --git a/lib/custom/mcp.js b/lib/custom/mcp.js
 new file mode 100644
-index 0000000..85b1912
+index 0000000..439d481
 --- /dev/null
 +++ b/lib/custom/mcp.js
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,243 @@
 +// custom/mcp.js — a config-declared MCP search backend.
 +//
 +// This is deliberately narrow: a trusted HTTPS MCP endpoint, one named tool,
@@ -3452,7 +3452,7 @@ index 0000000..85b1912
 +// accept arbitrary URLs per request, headers, expressions, or result HTML.
 +
 +import { WebError } from "@deepseek-ai/dsh-web";
-+import { mcpCall, mcpText } from "../util/mcp-client.js";
++import { isUnknownToolError, mcpCall, mcpListTools, mcpText } from "../util/mcp-client.js";
 +import { invalidBaseURL } from "../util/base-url.js";
 +import { throwIfSearchAborted } from "../util/abort.js";
 +
@@ -3577,10 +3577,56 @@ index 0000000..85b1912
 +  return sources;
 +}
 +
++/** Probed tool lists, keyed by endpoint + credential ref; a typo should cost one
++ * probe, not one per search. */
++const TOOL_CACHE = new Map();
++const TOOL_CACHE_TTL_MS = 10 * 60 * 1000;
++
++/**
++ * Format a probed tool list for an error message.
++ * @param {string[]} names - server-advertised tool names.
++ * @returns {string} "available tools: a, b, c" or "" when the list is empty.
++ */
++export function describeAvailableTools(names) {
++  const shown = names.slice(0, 8);
++  if (shown.length === 0) return "";
++  const more = names.length > shown.length ? ` (+${names.length - shown.length} more)` : "";
++  return `available tools: ${shown.join(", ")}${more}`;
++}
++
++/**
++ * Look up the tool names a custom endpoint advertises, with a short cache.
++ * Never throws: a probe failure must not replace the original error.
++ * @param {object} def - normalized custom backend.
++ * @param {string|undefined} apiKey
++ * @param {AbortSignal} signal
++ * @param {object} options - carries the `listTools` injection point.
++ * @returns {Promise<string>} formatted hint, or "" when nothing was learned.
++ */
++async function probeToolNames(def, apiKey, signal, options) {
++  const key = `${def.endpoint}\u0000${def.authRef}`;
++  const cached = TOOL_CACHE.get(key);
++  if (cached !== undefined && Date.now() - cached.at < TOOL_CACHE_TTL_MS) return describeAvailableTools(cached.names);
++  const listTools = typeof options.listTools === "function" ? options.listTools : mcpListTools;
++  try {
++    const names = await listTools(def.endpoint, apiKey ? { Authorization: "Bearer " + apiKey } : {}, signal, {
++      skipInitialize: def.stateless,
++      deadlineMs: def.timeoutMs,
++    });
++    TOOL_CACHE.set(key, { at: Date.now(), names });
++    return describeAvailableTools(names);
++  } catch {
++    // The probe is best-effort advice; the original failure stays the message.
++    return "";
++  }
++}
++
 +/**
 + * Build one provider backend from a normalized custom declaration.
 + * @param {object} def
-+ * @param {{ resolveApiKey?: () => Promise<string|undefined> }} options
++ * @param {object} options
++ * @param {() => Promise<string|undefined>} [options.resolveApiKey]
++ * @param {typeof mcpListTools} [options.listTools] - injection point for tests.
 + * @returns {object}
 + */
 +export function createCustomMcpBackend(def, options = {}) {
@@ -3610,11 +3656,31 @@ index 0000000..85b1912
 +          deadlineMs: def.timeoutMs,
 +        });
 +      } catch (error) {
++        const detail = String(error?.message ?? "request failed");
++        // A mistyped tool name is a configuration error the caller can fix, but
++        // only if the message says what the server actually exposes. The MCP
++        // layer already wraps this in a WebError, so the probe must run before
++        // the typed error is re-thrown.
++        if (isUnknownToolError(detail)) {
++          const hint = await probeToolNames(def, apiKey, signal, options);
++          throw new WebError(
++            `Custom backend ${def.label}: ${detail}${hint === "" ? "" : ` — ${hint}`}`,
++            "WEB_PROVIDER_ERROR",
++            { cause: error },
++          );
++        }
 +        if (error instanceof WebError) throw error;
-+        throw new WebError(`Custom backend ${def.label}: ${error?.message ?? "request failed"}`, "WEB_PROVIDER_ERROR", { cause: error });
++        throw new WebError(`Custom backend ${def.label}: ${detail}`, "WEB_PROVIDER_ERROR", { cause: error });
 +      }
 +      if (result?.isError === true) {
-+        throw new WebError(`Custom backend ${def.label}: ${mcpText(result).slice(0, 300)}`, "WEB_PROVIDER_ERROR");
++        const detail = mcpText(result).slice(0, 300);
++        const hint = isUnknownToolError(detail)
++          ? await probeToolNames(def, apiKey, signal, options)
++          : "";
++        throw new WebError(
++          `Custom backend ${def.label}: ${detail}${hint === "" ? "" : ` — ${hint}`}`,
++          "WEB_PROVIDER_ERROR",
++        );
 +      }
 +      const sources = customSourcesFromResult(result, def, limit);
 +      hooks?.recordOutcome?.({ status: "success", count: sources.length });
@@ -6916,7 +6982,7 @@ index ee2a966..3f3d94f 100644
      else if (typeof logger.debug === "function") logger.debug(line);
    } catch {
 diff --git a/lib/util/mcp-client.js b/lib/util/mcp-client.js
-index c864137..3a6cc8e 100644
+index c864137..31561d1 100644
 --- a/lib/util/mcp-client.js
 +++ b/lib/util/mcp-client.js
 @@ -6,26 +6,44 @@
@@ -7312,6 +7378,69 @@ index c864137..3a6cc8e 100644
    if (envelope.error) {
      throw new WebError(`MCP error ${envelope.error.code}: ${envelope.error.message}`, "WEB_PROVIDER_ERROR");
    }
+@@ -229,6 +406,62 @@ export async function mcpCall(url, toolName, args, extraHeaders = {}, signal) {
+   return envelope.result;
+ }
+ 
++/**
++ * Whether a JSON-RPC failure says the named tool does not exist on the server.
++ * Checking the message is unavoidable: servers report this through different
++ * codes (spec -32602, or a plain "Unknown tool" text), and the code we keep is
++ * the one we surface.
++ * @param {unknown} message - error message or code from the failed call.
++ * @returns {boolean} true when the tool name is the likely cause.
++ */
++export function isUnknownToolError(message) {
++  const text = String(message ?? "");
++  return /-32602|unknown tool|tool (?:is )?not found|no such tool|unrecognized tool|invalid tool/i.test(text);
++}
++
++/**
++ * Fetch the tool list a server advertises, so a mistyped `customBackends[].tool`
++ * can name the alternatives instead of just failing.
++ * @param {string} url - MCP endpoint.
++ * @param {Record<string,string>} [extraHeaders] - credential headers.
++ * @param {AbortSignal} [signal]
++ * @param {{ skipInitialize?: boolean, deadlineMs?: number }} [options]
++ * @returns {Promise<string[]>} tool names, at most 40, in server order.
++ */
++export async function mcpListTools(url, extraHeaders = {}, signal, options = {}) {
++  const deadlineMs = Number.isFinite(options.deadlineMs) && options.deadlineMs > 0
++    ? Math.floor(options.deadlineMs) : MCP_RPC_TIMEOUT_MS;
++  const deadline = AbortSignal.timeout(deadlineMs);
++  const rpcSignal = signal === undefined ? deadline : AbortSignal.any([signal, deadline]);
++  const sessionId = options.skipInitialize ? undefined : await ensureSession(url, rpcSignal, {}, extraHeaders);
++  const body = { jsonrpc: "2.0", id: 4, method: "tools/list", params: {} };
++  const response = await egressFetch(url, {
++    method: "POST",
++    headers: {
++      "Content-Type": "application/json",
++      "Accept": "application/json, text/event-stream",
++      "MCP-Protocol-Version": PROTOCOL_VERSION,
++      ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
++      "User-Agent": UA,
++      ...extraHeaders,
++    },
++    body: JSON.stringify(body),
++    signal: rpcSignal,
++    redirect: "error",
++  });
++  if (!response.ok) {
++    await response.body?.cancel?.();
++    throw new WebError(`MCP tools/list HTTP ${response.status}`, "WEB_PROVIDER_ERROR");
++  }
++  const envelope = await readEnvelope(response, body.id);
++  const tools = envelope?.result?.tools;
++  if (!Array.isArray(tools)) throw new WebError("MCP tools/list returned no tool array", "WEB_PROVIDER_ERROR");
++  return tools
++    .map((tool) => (typeof tool?.name === "string" ? tool.name.trim() : ""))
++    .filter((name) => name.length > 0)
++    .slice(0, 40);
++}
++
+ // Re-export abort helpers for convenience
+ export { 
+   isAbortedWebError,
 diff --git a/lib/util/namespace.js b/lib/util/namespace.js
 new file mode 100644
 index 0000000..39f42d5
