@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.35.0 - 2026-11-30
+
+- Fix: stale answers leaked through holes in the time-sensitivity detector. The
+  freshness window protects recency queries by putting a time bucket in the cache
+  key, but the detector that decides which queries count is a fixed keyword list,
+  and eight realistic phrasings missed it — `what is the Node LTS version now`,
+  `when does Node 25 come out`, `upcoming Chrome release schedule`, `recent Node
+  security advisories`, `just released pnpm 10`, `Node.js 版本时间表`, `上次发布是什么时候`,
+  `who won the game last night`. Each of those was cached for the full 24-hour TTL
+  and replayed verbatim. The list now covers question forms (`when does/do/will`),
+  recency adjectives (`recent`, `upcoming`, `so far`, `just released`), schedules,
+  `trending`, `who won`, bare `now`, `last night/week/month`, and the Chinese
+  equivalents (`近期`, `时间表`, `上次发布`, `刚刚发布`, `版本发布`, `发布计划`).
+- Validated on 35 queries with explicit expected values: 0 false negatives and 0
+  false positives, with nine ordinary technical queries as cost controls.
+- Tests: 390 → 392 (detector coverage; with a zero window the widened phrasings
+  provably bypass the cache, which the old list did not).
+- Fix (harness): a run can no longer hang the matrix. `AbortSignal.timeout` only
+  stops work that cooperates, so a model call stuck in a retry loop outlived its
+  own deadline and one cell sat for ~19 minutes before the outer wrapper killed
+  the invocation, leaving `partial: true` behind. `withDeadline()` now races each
+  run body against a timer and records `finished: false` with an explicit answer;
+  `chat()` rethrows immediately on a caller abort instead of retrying it.
+- Tests: 392 → 396 (`tests/eval-deadline.test.js`: settles in time, never settles,
+  rejects, timer cleanup).
+- Eval: spot check `eval/freshness-2.35.0.json` (2 conditions × 3 tasks × 2 reps) —
+  `balanced` 3.20 supported per finished answer with 0 fabricated; `thorough`
+  finished only 2 of 6 runs during an upstream slowdown, so that cell carries no
+  signal. The 30-cell gate from 2.34.0 remains the reference run.
+
 ## 2.34.0 - 2026-11-30
 
 - Fix: a truncated gate looked complete. `bootProviders()` ran outside any `try`,

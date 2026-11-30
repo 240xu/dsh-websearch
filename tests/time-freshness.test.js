@@ -127,3 +127,53 @@ test("a zero window bypasses the cache for time-sensitive queries only", async (
   await provider.search({ query: "rust ownership rules", maxResults: 3 }, new AbortController().signal);
   assert.equal(cache.keys.length, 1, "ordinary queries still use the cache");
 });
+
+// --- detector coverage (audit 181) ------------------------------------------
+//
+// The keyword list is deliberately fixed; the risk is a false negative, because
+// that replays a stale answer for a full cache TTL. These phrasings were missed
+// before the list was widened.
+test("recency intent covers question forms, recency adjectives and schedules", () => {
+  const timeSensitive = [
+    "what is the Node LTS version now",
+    "when does Node 25 come out",
+    "upcoming Chrome release schedule",
+    "recent Node security advisories",
+    "just released pnpm 10",
+    "trending repos this week",
+    "who won the game last night",
+    "as of today what is the LTS",
+    "Node.js 版本时间表",
+    "上次发布是什么时候",
+    "React 19 发布计划",
+    "Python 最新版本",
+  ];
+  for (const query of timeSensitive) {
+    assert.equal(isTimeSensitiveQuery(query), true, `${query} asks for current state`);
+  }
+  const ordinary = [
+    "how to install pnpm",
+    "Promise.all semantics",
+    "vite config example",
+    "React useEffect cleanup pattern",
+    "typescript satisfies operator",
+    "postgres index types",
+    "如何配置 nginx 反向代理",
+    "什么是事件循环",
+    "how do I know if a port is open",
+  ];
+  for (const query of ordinary) {
+    assert.equal(isTimeSensitiveQuery(query), false, `${query} does not expire`);
+  }
+});
+
+test("question-form queries reach the freshness path instead of the generic cache", async () => {
+  // With a zero window a *detected* query never touches the cache. These phrasings
+  // were not detected before, so they would have been cached for the full TTL.
+  for (const query of ["when does Node 25 come out", "upcoming Chrome release schedule", "Node.js 版本时间表"]) {
+    const cache = recordingCache();
+    const provider = providerWith(cache, { timeSensitiveCacheTtlS: 0 });
+    await provider.search({ query, maxResults: 3 }, new AbortController().signal);
+    assert.equal(cache.keys.length, 0, `${query} must bypass the cache when the window is 0`);
+  }
+});

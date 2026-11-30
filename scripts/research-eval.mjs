@@ -180,11 +180,39 @@ async function chat(messages, signal, forceTool = false) {
       if (!response.ok) throw new Error(`model gateway ${response.status}: ${(await response.text()).slice(0, 160)}`);
       return await response.json();
     } catch (error) {
+      // A caller abort is final: retrying an aborted request only delays the
+      // record and can leave a cell hanging past its own deadline.
+      if (signal?.aborted === true) throw error;
       lastError = error;
       await new Promise((resolve) => setTimeout(resolve, 800 * (attempt + 1)));
     }
   }
   throw lastError;
+}
+
+/**
+ * Resolve with `promise` or with `onTimeout()` once `ms` elapse.
+ *
+ * `AbortSignal.timeout` only aborts requests that honour it; a request stuck in
+ * a retry loop or a stalled socket can outlive its own run deadline and hang the
+ * whole matrix. This bounds the wait regardless of what the work is doing.
+ *
+ * @param {Promise<unknown>} promise - the work to bound.
+ * @param {number} ms - deadline in milliseconds.
+ * @param {() => unknown} onTimeout - fallback value when the deadline passes.
+ * @returns {Promise<unknown>} the work result or the fallback.
+ */
+export async function withDeadline(promise, ms, onTimeout) {
+  let timer;
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(onTimeout()), ms);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function systemPrompt(condition) {
@@ -368,6 +396,21 @@ function runMetrics(run) {
 }
 
 async function runOne(task, condition, providers) {
+  const outcome = await withDeadline(runBody(task, condition, providers), RUN_TIMEOUT_MS + 5_000, () => ({ timedOut: true }));
+  if (outcome?.timedOut !== true) return outcome;
+  return runMetrics({
+    task: task.id, kind: task.kind, tier: condition.id, kind2: condition.note,
+    finished: false, elapsedMs: RUN_TIMEOUT_MS + 5_000, modelCalls: 0, toolCalls: 0,
+    searchCalls: 0, queries: 0, duplicateQueries: 0, fetchCalls: 0, sources: 0,
+    searchMs: 0, promptTokens: 0, completionTokens: 0, uniqueHosts: 0,
+    answerChars: "ERROR: run exceeded its deadline and never settled".length,
+    finalAnswer: "ERROR: run exceeded its deadline and never settled",
+    toolUrls: new Set(), toolText: new Map(),
+  });
+}
+
+/** One run's work; wrapped by runOne so it can never outlive its deadline. */
+async function runBody(task, condition, providers) {
   const signal = AbortSignal.timeout(RUN_TIMEOUT_MS);
   const messages = [
     { role: "system", content: systemPrompt(condition) },

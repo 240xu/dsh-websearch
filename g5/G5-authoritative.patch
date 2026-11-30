@@ -8149,10 +8149,10 @@ index 0000000..058102d
 +}
 diff --git a/lib/util/time.js b/lib/util/time.js
 new file mode 100644
-index 0000000..6f379e3
+index 0000000..08d9e92
 --- /dev/null
 +++ b/lib/util/time.js
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,77 @@
 +// util/time.js — normalize publisher dates to the ISO-8601 the web seam declares.
 +
 +/**
@@ -8188,12 +8188,18 @@ index 0000000..6f379e3
 +const TIME_SENSITIVE_PATTERNS = [
 +  /\blatest\b/i, /\bnewest\b/i, /\bmost recent\b/i, /\bup[- ]to[- ]date\b/i,
 +  /\btoday\b/i, /\btonight\b/i, /\byesterday\b/i, /\bthis (?:week|month|year)\b/i,
-+  /\bcurrent(?:ly)?\b/i, /\bright now\b/i, /\bas of (?:now|today)\b/i,
-+  /\bbreaking\b/i, /\blive\b/i, /\brelease(?:d)? (?:date|notes?)\b/i,
++  /\blast (?:night|week|month|year)\b/i,
++  /\bcurrent(?:ly)?\b/i, /\bright now\b/i, /\bnow\b/i, /\bas of (?:now|today)\b/i,
++  /\brecent(?:ly)?\b/i, /\bupcoming\b/i, /\bso far\b/i,
++  /\bbreaking\b/i, /\blive\b/i, /\brelease(?:d)? (?:date|notes?|schedule|calendar)\b/i,
++  /\bjust released?\b/i, /\bcome out\b/i,
++  /\bwhen (?:does|do|will|did|is)\b/i,
 +  /\bchangelog\b/i, /\bversion history\b/i, /\bprice[sd]?\b/i, /\bpricing\b/i,
-+  /\bexchange rate\b/i, /\bstock price\b/i, /\bweather\b/i, /\bscore\b/i,
-+  /最新/, /最近/, /今天/, /今日/, /现在/, /目前/, /本周/, /本月/, /今年/,
-+  /实时/, /当前/, /价格/, /发布(?:日期|说明)/, /更新(?:日志|记录)/, /股价/, /汇率/, /天气/,
++  /\bexchange rate\b/i, /\bstock price\b/i, /\bweather\b/i, /\bscore\b/i, /\bwho won\b/i,
++  /\btrending\b/i,
++  /最新/, /最近/, /近期/, /今天/, /今日/, /现在/, /目前/, /本周/, /本月/, /今年/,
++  /实时/, /当前/, /当前版/, /价格/, /发布(?:日期|说明|时间|计划)/, /更新(?:日志|记录)/,
++  /股价/, /汇率/, /天气/, /时间表/, /上次发布/, /刚刚发布/, /当前版本/, /最新版本/, /版本发布/,
 +];
 +
 +/**
