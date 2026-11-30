@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.26.0 - 2026-11-30
+
+- Guidance: an answer that used a tool must now carry at least one markdown link
+  to a URL the tools returned, with the table case spelled out ("link inside the
+  cell or list the sources under it"). Two of 24 recorded runs answered a fact
+  question from fetched pages with zero URLs; `balanced` went from 0/1 citations
+  per answer to 5/5 in the re-test. `official` still adds no guidance by design,
+  so it can stay unlinked.
+- Docs: audit 169 now records that the baseline conditions are not a clean 2x2 —
+  only `parallel-only` vs `official` isolates aggregation, and the clean claim is
+  that aggregation without guidance did not improve citation quality in six runs
+  per cell. Audit 171 covers the citation rule.
+- Tests: 364.
+
 ## 2.25.0 - 2026-11-30
 
 - Settings: an **Advanced** section now exposes the nine knobs that were

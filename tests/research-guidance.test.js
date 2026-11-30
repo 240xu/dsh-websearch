@@ -8,6 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { resolveOptions } from "../lib/index.js";
+import { DEEP_RESEARCH_SKILL } from "../lib/research-skill.js";
 import {
   RESEARCH_GUIDANCE_SECTION, STANDARD_GUIDANCE_TEXT, DEEP_GUIDANCE_TEXT, guidanceText,
   createResearchGuidanceSection,
@@ -99,4 +100,17 @@ test("apply() registers the section and follows live settings and tier", async (
   assert.equal(captured.text(), DEEP_GUIDANCE_TEXT, "moving the gear updates the next assembly");
   row.value.intervention = "official";
   assert.equal(captured.text(), "", "official never injects");
+});
+
+// An unlinked answer cannot be checked: two of 24 recorded runs answered from
+// tool results with zero URLs (audit 169), so the guidance states the rule.
+test("guidance requires at least one link when a tool was used", () => {
+  assert.match(STANDARD_GUIDANCE_TEXT, /at least one markdown link/);
+  assert.match(STANDARD_GUIDANCE_TEXT, /table/i);
+  assert.match(DEEP_GUIDANCE_TEXT, /at least one markdown link/);
+});
+
+test("the skill spells out the same citation rule", () => {
+  assert.match(DEEP_RESEARCH_SKILL, /at least one markdown link/);
+  assert.match(DEEP_RESEARCH_SKILL, /never construct or guess a URL/);
 });

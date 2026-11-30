@@ -72,6 +72,13 @@ single keyless backend is not worse on grounding at this task set.
 
 ## Caveats
 
+- **The conditions are not a clean 2x2.** `parallel-only` and `official` both run
+  without model guidance, so that pair isolates aggregation; `balanced` and
+  `thorough` add the tier's playbook on top of aggregation, so their numbers mix
+  two variables. A proper design needs "single backend + guidance" and
+  "aggregated + no guidance" independently — we have the latter (`official`) but
+  not the former. The one clean statement supported by this data is: with no
+  guidance, aggregation did not improve citation quality in six runs per cell.
 - One model, one provider family, three tasks. `mcp-firebase-tools` dominates the
   unsupported verdicts (2 of 3 in one run): listing MCP tool names from a docs
   page is exactly where a model paraphrases beyond its snippets.
