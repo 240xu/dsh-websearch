@@ -1521,3 +1521,109 @@ test("research guidance rejects a non-boolean draft instead of saving it", async
   assert.equal(snap.stagedCount, 1, "an invalid draft must stay staged");
   assert.equal(requests.filter((r) => r.method === "POST").length, 0, "nothing may be written");
 });
+
+// customBackends is the last value whose schema accepts what the provider may
+// still reject: a bad endpoint or tool passes the JSON check, the backend is
+// dropped from the fan-out, and until now nothing in the card said why.
+test("R4-1 the card renders the custom-backend editor", async () => {
+  const module = loadModule();
+  const registrations = [];
+  globalThis.fetch = async () => ({
+    ok: true, status: 200,
+    json: async () => ({
+      ok: true, writable: true, revision: 1, base: {}, user: {},
+      value: { numResults: 8, customBackends: [{ id: "acme", label: "Acme Search", endpoint: "https://mcp.acme.example/mcp", tool: "search" }] },
+    }),
+  });
+  const ctx = {
+    effect: (fn) => { fn(); return () => {}; },
+    locale: { register() {}, bind: () => (key) => key },
+    get: () => undefined,
+    slots: { inject: (_n, fn) => { fn(); }, register: (desc, component) => { registrations.push({ desc, component }); return () => {}; } },
+    remote: { $on: () => () => {} },
+  };
+  module.apply(ctx);
+  await new Promise((r) => setTimeout(r, 20));
+  const { desc, component } = registrations.find((r) => r && r.component) ?? {};
+  const injected = desc.inject();
+  const hostProps = { ...injected, t: (key) => key };
+  hostProps.useUnifiedSearchCard = () => injected.hooks.unifiedSearchCard.getSnapshot();
+  const nodes = [];
+  const walk = (node) => {
+    if (node === null || typeof node !== "object") return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (typeof node.type === "function") { walk(node.type(node.props ?? {})); return; }
+    nodes.push(node);
+    walk(node.props?.children ?? []);
+  };
+  walk(component(hostProps));
+  const editor = nodes.find((n) => n.type === "textarea" && n.props?.["aria-label"] === "customTitle");
+  assert.ok(editor, "custom backends must have an editor");
+  const shown = JSON.parse(String(editor.props.value));
+  assert.equal(shown[0].id, "acme", "the editor shows the stored declaration");
+});
+
+test("R4-2 invalid JSON in the custom-backend editor blocks the save", async () => {
+  const module = loadModule();
+  const registrations = [];
+  let posts = 0;
+  globalThis.fetch = async (_url, init) => {
+    if (init?.method === "POST") {
+      posts += 1;
+      return { ok: true, status: 200, json: async () => ({ ok: true, writable: true, value: {}, base: {}, user: {}, revision: 2 }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true, writable: true, revision: 1, base: {}, user: {}, value: { numResults: 8 } }) };
+  };
+  const ctx = {
+    effect: (fn) => { fn(); return () => {}; },
+    locale: { register() {}, bind: () => (key) => key },
+    get: () => undefined,
+    slots: { inject: (_n, fn) => { fn(); }, register: (desc, component) => { registrations.push({ desc, component }); return () => {}; } },
+    remote: { $on: () => () => {} },
+  };
+  module.apply(ctx);
+  await new Promise((r) => setTimeout(r, 20));
+  const { desc } = registrations.find((r) => r && r.component) ?? {};
+  const injected = desc.inject();
+  injected.edit("customBackends", "{ not json");
+  await injected.save?.();
+  assert.equal(posts, 0, "an unparseable array must not be sent");
+  assert.ok(injected.hooks.unifiedSearchCard.getSnapshot().failedFields.includes("customBackends"));
+});
+
+test("R4-3 provider diagnostics render under the editor", async () => {
+  const module = loadModule();
+  const registrations = [];
+  globalThis.fetch = async () => ({
+    ok: true, status: 200,
+    json: async () => ({
+      ok: true, writable: true, revision: 1, base: {}, user: {},
+      value: { numResults: 8, customBackends: [] },
+      diagnostics: { customBackends: ['custom backend "acme" endpoint must be HTTPS'], domains: "includeDomains exceeds 20" },
+    }),
+  });
+  const ctx = {
+    effect: (fn) => { fn(); return () => {}; },
+    locale: { register() {}, bind: () => (key) => key },
+    get: () => undefined,
+    slots: { inject: (_n, fn) => { fn(); }, register: (desc, component) => { registrations.push({ desc, component }); return () => {}; } },
+    remote: { $on: () => () => {} },
+  };
+  module.apply(ctx);
+  await new Promise((r) => setTimeout(r, 20));
+  const { desc, component } = registrations.find((r) => r && r.component) ?? {};
+  const injected = desc.inject();
+  const hostProps = { ...injected, t: (key) => key };
+  hostProps.useUnifiedSearchCard = () => injected.hooks.unifiedSearchCard.getSnapshot();
+  const texts = [];
+  const walk = (node) => {
+    if (node === null || typeof node !== "object") return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (typeof node.type === "function") { walk(node.type(node.props ?? {})); return; }
+    if (typeof node.props?.children === "string") texts.push(node.props.children);
+    walk(node.props?.children ?? []);
+  };
+  walk(component(hostProps));
+  assert.ok(texts.some((line) => line.includes("customEntryInvalid") && line.includes("endpoint must be HTTPS")), texts.filter((l) => l.includes("customEntry")).join(" | "));
+  assert.ok(texts.some((line) => line.includes("domainsInvalid") && line.includes("exceeds 20")), "the domain-filter error must be visible");
+});

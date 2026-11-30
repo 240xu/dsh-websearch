@@ -1614,7 +1614,7 @@ index 88dc8c3..9f58ec5 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..d9a756f 100644
+index 783cbe6..ef450a8 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -23,16 +23,51 @@ window.__ModuleLoader__.load({
@@ -1946,7 +1946,7 @@ index 783cbe6..d9a756f 100644
  		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=\"dsh-websearch/card\"]") === null) {
  			const tag = document.createElement("style");
  			tag.dataset.plugin = "@240xu/dsh-websearch";
-@@ -188,17 +402,70 @@ window.__ModuleLoader__.load({
+@@ -188,17 +402,71 @@ window.__ModuleLoader__.load({
  					user: undefined,
  					revision: undefined,
  					mode: "routes",
@@ -2013,6 +2013,7 @@ index 783cbe6..d9a756f 100644
 +						base: payload.base,
 +						user: payload.user,
 +						revision: payload.revision,
++						diagnostics: payload.diagnostics,
 +						mode: "routes",
 +						unavailable: false,
 +						refreshFailed: false,
@@ -2021,9 +2022,11 @@ index 783cbe6..d9a756f 100644
  					return;
  				}
  				this.store.set({
-@@ -209,20 +476,32 @@ window.__ModuleLoader__.load({
+@@ -208,21 +476,34 @@ window.__ModuleLoader__.load({
+ 					base: payload.base,
  					user: payload.user,
  					revision: payload.revision,
++					diagnostics: payload.diagnostics,
  					mode: "routes",
 +					unavailable: false,
 +					refreshFailed: false,
@@ -2059,7 +2062,7 @@ index 783cbe6..d9a756f 100644
  				const expectedRevision = this.store.getSnapshot().revision;
  				const response = await fetch("/api/unified-search/settings", {
  					method: "POST",
-@@ -236,17 +515,27 @@ window.__ModuleLoader__.load({
+@@ -236,17 +517,27 @@ window.__ModuleLoader__.load({
  				if (!response.ok || payload === undefined || payload.ok !== true) {
  					throw new Error(payload !== undefined && payload.error !== undefined ? String(payload.error) : "settings request failed (" + response.status + ")");
  				}
@@ -2087,7 +2090,7 @@ index 783cbe6..d9a756f 100644
  		class UnifiedSearchCardController {
  			constructor(scope, connection, remote) {
  				this.scope = scope;
-@@ -258,11 +547,32 @@ window.__ModuleLoader__.load({
+@@ -258,11 +549,32 @@ window.__ModuleLoader__.load({
  				this.saving = false;
  				this.failed = false;
  				this.conflict = false;
@@ -2121,7 +2124,7 @@ index 783cbe6..d9a756f 100644
  			}
  
  			sectionValue(field) {
-@@ -276,15 +586,34 @@ window.__ModuleLoader__.load({
+@@ -276,15 +588,37 @@ window.__ModuleLoader__.load({
  				return { text: staged.clear ? "" : staged.text, overridden: !staged.clear };
  			}
  
@@ -2142,6 +2145,9 @@ index 783cbe6..d9a756f 100644
 +					reason: snap.reason,
 +					revision: snap.revision,
  					value: snap.value ?? {},
++					// Provider-side validation for values the schema accepts but the
++					// backend rules reject; absent on older hosts.
++					diagnostics: snap.diagnostics,
 +					overrideSource: hasOverride(snap.user) ? "user" : hasOverride(snap.base) ? "base" : undefined,
 +					overrideClearing: this.overrideClearing,
 +					overrideFailed: this.overrideFailed,
@@ -2156,7 +2162,7 @@ index 783cbe6..d9a756f 100644
  					savedAt: this.savedAt,
  					stagedText: (field) => {
  						const s = this.staged.get(field);
-@@ -292,59 +621,242 @@ window.__ModuleLoader__.load({
+@@ -292,59 +626,242 @@ window.__ModuleLoader__.load({
  					},
  					conflict: this.conflict,
  					failedKeys: [...this.failedKeys].map(([ref, reason]) => ({ ref, reason })),
@@ -2421,7 +2427,7 @@ index 783cbe6..d9a756f 100644
  					return;
  				}
  				throw new Error("credentials service unavailable");
-@@ -354,73 +866,188 @@ window.__ModuleLoader__.load({
+@@ -354,73 +871,188 @@ window.__ModuleLoader__.load({
  				for (const b of BACKENDS) if (b.keyEnv) this.readCredential(b.keyEnv);
  			}
  
@@ -2627,7 +2633,7 @@ index 783cbe6..d9a756f 100644
  			inject() {
  				// Slot contract: hooks.{name} must be an observable store; the renderer
  				// converts it into props.use{Name} (observableHook). Actions go top-level.
-@@ -431,12 +1058,15 @@ window.__ModuleLoader__.load({
+@@ -431,12 +1063,15 @@ window.__ModuleLoader__.load({
  					reset: (f) => this.reset(f),
  					editKey: (r, t) => this.editKey(r, t),
  					save: () => this.save(),
@@ -2645,7 +2651,7 @@ index 783cbe6..d9a756f 100644
  		function ToggleRow(props) {
  			const b = props.backend;
  			// The Host serves schema-resolved values, so defaults arrive materialized;
-@@ -444,16 +1074,92 @@ window.__ModuleLoader__.load({
+@@ -444,16 +1079,92 @@ window.__ModuleLoader__.load({
  			const checked = props.value === true;
  			// Status dot: green keyless-or-keyed, amber enabled-but-key-missing.
  			const needsKey = !!b.keyEnv && !b.optionalKey && !props.keyConfigured;
@@ -2746,7 +2752,7 @@ index 783cbe6..d9a756f 100644
  			] });
  		}
  
-@@ -463,6 +1169,9 @@ window.__ModuleLoader__.load({
+@@ -463,6 +1174,9 @@ window.__ModuleLoader__.load({
  				react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: props.label }) }),
  				react_jsx_runtime.jsx("select", {
  					className: "wsc-input",
@@ -2756,7 +2762,7 @@ index 783cbe6..d9a756f 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,181 +1181,517 @@ window.__ModuleLoader__.load({
+@@ -472,181 +1186,521 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -3237,6 +3243,10 @@ index 783cbe6..d9a756f 100644
 +					onChange: (e) => card.edit("customBackends", e.target.value),
 +				}),
 +				invalid && react_jsx_runtime.jsx("p", { className: "wsc-hint wsc-error", role: "status", children: t("customInvalid") }),
++				...((state.diagnostics?.customBackends ?? []).map((message, index) => react_jsx_runtime.jsx("p", {
++					className: "wsc-hint wsc-error", role: "status", key: "customErr" + index, children: t("customEntryInvalid") + ": " + message,
++				}))),
++				state.diagnostics?.domains && react_jsx_runtime.jsx("p", { className: "wsc-hint wsc-error", role: "status", children: t("domainsInvalid") + ": " + state.diagnostics.domains }),
 +				react_jsx_runtime.jsx("p", { className: "wsc-hint", children: t("customSchemaHint") }),
 +			] });
 +		}
@@ -3402,7 +3412,7 @@ index 783cbe6..d9a756f 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -672,12 +1717,15 @@ window.__ModuleLoader__.load({
+@@ -672,12 +1726,15 @@ window.__ModuleLoader__.load({
  				ctx.get("connection"),
  				ctx.get("remote"),
  			);
@@ -3419,7 +3429,7 @@ index 783cbe6..d9a756f 100644
  				} catch (_noEventFace) { /* this build does not forward that event */ }
  			}
  			// Re-read when another client saves this namespace (settings document
-@@ -705,22 +1753,25 @@ window.__ModuleLoader__.load({
+@@ -705,22 +1762,25 @@ window.__ModuleLoader__.load({
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });
@@ -4016,7 +4026,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 99230ce..98062de 100644
+index 99230ce..4a22e46 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -4666,7 +4676,7 @@ index 99230ce..98062de 100644
    // Read-only health route: webServer is an optional, late-mounted host
    // service (same pattern as dsh-chat-import's panel routes). Headless / CI
    // profiles never mount it and the callback simply never runs. The route
-@@ -467,26 +761,48 @@ export function apply(ctx, config) {
+@@ -467,26 +761,59 @@ export function apply(ctx, config) {
          return undefined;
        }
      };
@@ -4722,6 +4732,17 @@ index 99230ce..98062de 100644
 +          getSettings: () => settingsForms,
 +          getConfig: () => Config,
 +          getConnection,
++          // Per-entry validation for values the schema accepts but the provider
++          // may still reject (custom backend endpoint rules, domain filters).
++          // Without this the card saves successfully and the backend silently
++          // never runs.
++          getDiagnostics: () => {
++            const live = resolveOptions(ctx, current());
++            return {
++              customBackends: live.customBackendErrors ?? [],
++              domains: live.domainFilterError ?? null,
++            };
++          },
 +        }),
 +      ];
 +      try {
@@ -6235,7 +6256,7 @@ index 6113acd..064093f 100644
          firstSeen.set(key, item);
          order.push(key);
 diff --git a/lib/settings-api.js b/lib/settings-api.js
-index 7765df5..92f06f2 100644
+index 7765df5..c2d8403 100644
 --- a/lib/settings-api.js
 +++ b/lib/settings-api.js
 @@ -32,17 +32,12 @@
@@ -6308,7 +6329,28 @@ index 7765df5..92f06f2 100644
  function describe(deps) {
    const settings = typeof deps.getSettings === "function" ? deps.getSettings() : undefined;
    if (settings === undefined || settings === null || typeof settings.describe !== "function") {
-@@ -122,17 +122,13 @@ function describe(deps) {
+@@ -109,6 +109,15 @@ function describe(deps) {
+   }
+   const view = findNamespace(descriptors);
+   if (view === undefined) return { ok: false, writable: false, reason: "namespace-not-found" };
++  let diagnostics;
++  if (typeof deps.getDiagnostics === "function") {
++    try {
++      const live = deps.getDiagnostics();
++      if (live !== undefined && live !== null && typeof live === "object") diagnostics = live;
++    } catch {
++      // Diagnostics are advisory; a failure must not hide the settings form.
++    }
++  }
+   return {
+     ok: true,
+     namespace: view.ns,
+@@ -118,21 +127,18 @@ function describe(deps) {
+     value: view.value,
+     base: view.base,
+     user: view.user,
++    ...(diagnostics === undefined ? {} : { diagnostics }),
+   };
  }
  
  /**
@@ -6331,7 +6373,7 @@ index 7765df5..92f06f2 100644
  }
  
  async function write(req, res, deps) {
-@@ -166,6 +162,24 @@ async function write(req, res, deps) {
+@@ -166,6 +172,24 @@ async function write(req, res, deps) {
    const fields = config !== undefined && config !== null && config.dict !== undefined && config.dict !== null
      ? config.dict
      : {};
@@ -6356,7 +6398,7 @@ index 7765df5..92f06f2 100644
    const ops = [];
    for (const raw of wanted) {
      const parsed = validateOp(raw, fields);
-@@ -175,12 +189,6 @@ async function write(req, res, deps) {
+@@ -175,12 +199,6 @@ async function write(req, res, deps) {
      }
      ops.push(parsed);
    }
@@ -6369,7 +6411,7 @@ index 7765df5..92f06f2 100644
    try {
      await settings.mutate(view.ns, ops, expected);
    } catch (err) {
-@@ -248,19 +256,29 @@ function readBody(req) {
+@@ -248,19 +266,29 @@ function readBody(req) {
    return new Promise((resolveBody, rejectBody) => {
      const chunks = [];
      let size = 0;

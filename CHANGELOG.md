@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.30.0 - 2026-11-30
+
+- Fix: values the schema accepts but the provider rejects were invisible. A
+  custom backend with a non-HTTPS endpoint, a malformed id, or a bad tool name —
+  and a domain filter over the 20-entry cap — saved successfully and the affected
+  backend silently never ran. The settings snapshot now carries a `diagnostics`
+  section computed from the provider's own resolver, and the card renders each
+  verdict under the control it belongs to (`该条目未生效: …` /
+  `域名过滤未生效: …`). Diagnostics are advisory: if they fail to compute the
+  form still renders its values, and a diagnostics failure is never surfaced as a
+  settings error.
+- `customBackends` leaves the documented profile-only list — the coverage gate
+  now enforces that it has a card control.
+- Tests: 378 → 383 (two settings-route cases, three card cases). Cost of the new
+  diagnostics read: `resolveOptions` measured at 115.8 µs/call, so a poll adds
+  ~0.12 ms.
+- Eval: this release changes no model-facing text, ranking, caching or provider
+  behaviour, so the standing gate was not re-run; the last full gate remains the
+  2.28.0 run (audit 174) and the 2.29.0 no-regression run (audit 175).
+
 ## 2.29.0 - 2026-11-30
 
 - Feature: optional **reader fallback** for pages `web_fetch` cannot decode (PDF

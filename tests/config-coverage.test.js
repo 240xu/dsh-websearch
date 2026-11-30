@@ -37,8 +37,6 @@ const CONFIG_ONLY = new Map([
   ["searxngBaseURLs", "multi-instance rotation, profile-only"],
   // Fan-out selection as a raw list; the card's per-backend toggles own this.
   ["enabledBackends", "derived from the per-backend toggles"],
-  // Declarative custom backends (url + json pointers); needs a structured form.
-  ["customBackends", "declarative list, needs a structured editor"],
   ["customBackendErrors", "diagnostic output of customBackends validation"],
 ]);
 

@@ -300,3 +300,44 @@ test("history registration rolls back its first route when the second collides",
   );
   assert.equal(table.size, 0, "the first route must not leak");
 });
+
+// --- provider diagnostics (custom backends, domain filters) ------------------
+//
+// The schema accepts values the provider still rejects: a custom backend with a
+// non-HTTPS endpoint or a 21-entry domain filter saves fine, the backend is
+// dropped from the fan-out, and nothing told the user. The GET payload now
+// carries the provider's per-entry verdicts.
+test("the snapshot carries provider diagnostics when the host can compute them", async () => {
+  let handler;
+  registerSettingsRoutes({ register: (r) => { handler = r.handler; } }, {
+    getConnection: () => ({ admit: () => ({}) }),
+    getSettings: () => ({ describe: () => ROW, mutate: async () => ({}) }),
+    getConfig: () => ({ dict: DICT }),
+    getDiagnostics: () => ({
+      customBackends: ['custom backend "acme" endpoint must be HTTPS'],
+      domains: "includeDomains accepts at most 20 entries",
+    }),
+  });
+  const res = { code: 0, writeHead(code) { this.code = code; return this; }, end(payload) { this.payload = JSON.parse(payload); } };
+  handler({ method: "GET", url: "/api/unified-search/settings", headers: { host: "127.0.0.1:3080" } }, res);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(res.code, 200);
+  assert.deepEqual(res.payload.diagnostics.customBackends, ['custom backend "acme" endpoint must be HTTPS']);
+  assert.match(res.payload.diagnostics.domains, /at most 20/);
+});
+
+test("a diagnostics failure never hides the settings form", async () => {
+  let handler;
+  registerSettingsRoutes({ register: (r) => { handler = r.handler; } }, {
+    getConnection: () => ({ admit: () => ({}) }),
+    getSettings: () => ({ describe: () => ROW, mutate: async () => ({}) }),
+    getConfig: () => ({ dict: DICT }),
+    getDiagnostics: () => { throw new Error("resolve exploded"); },
+  });
+  const res = { code: 0, writeHead(code) { this.code = code; return this; }, end(payload) { this.payload = JSON.parse(payload); } };
+  handler({ method: "GET", url: "/api/unified-search/settings", headers: { host: "127.0.0.1:3080" } }, res);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(res.code, 200);
+  assert.equal(res.payload.diagnostics, undefined, "no diagnostics section instead of an error page");
+  assert.equal(res.payload.value.numResults, 8, "the form still renders the real values");
+});
