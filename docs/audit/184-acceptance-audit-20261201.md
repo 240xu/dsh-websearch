@@ -75,3 +75,20 @@ ls docs/audit/*.md | wc -l                     # 181
 written". The helper existed but was not called, so the claim was false; the gate
 kept passing on mentions. That is corrected here, with the guard test that would
 have failed.
+
+## Issue #6 (the only open issue)
+
+`#6 【BUG】保存按钮怎么没有？` — the Save button was rendered but invisible: a primary
+button used the removed theme token `--dsw-alias-accent-primary`, and an undefined
+custom property invalidates the whole declaration at computed-value time (transparent
+background, dark label on page background). Fixed in 2.8.9 by switching to
+`--dsw-alias-button-primary-fill` and clearing the same class of bug on inputs and
+badges.
+
+It cannot silently return: `tests/client-behavior.test.js` compares every `--dsw-*`
+token in the card stylesheet against the 132 aliases the design system defines, and
+explicitly rejects the retired names `accent-primary`, `bg-subtle`, `border-subtle`.
+Current release 2.38.0 renders the button in a real browser (61×36, focusable).
+
+A comment with that evidence was posted on the issue; it stays open until the
+reporter confirms, which is the reporter's call rather than ours.
