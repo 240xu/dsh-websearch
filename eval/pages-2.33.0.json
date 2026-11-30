@@ -1,0 +1,155 @@
+{
+  "scannedAt": "2026-11-30T13:06:49.240Z",
+  "timeoutMs": 15000,
+  "rows": [
+    {
+      "kind": "docs",
+      "url": "https://nodejs.org/en/learn/getting-started/introduction-to-nodejs",
+      "status": "WEB_FETCH_TIMEOUT"
+    },
+    {
+      "kind": "docs",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise",
+      "status": "ok",
+      "htmlBytes": 201269,
+      "visible": 30317,
+      "shellRuleFires": false
+    },
+    {
+      "kind": "docs",
+      "url": "https://react.dev/learn",
+      "status": "ok",
+      "htmlBytes": 245447,
+      "visible": 14051,
+      "shellRuleFires": false
+    },
+    {
+      "kind": "docs",
+      "url": "https://vuejs.org/guide/introduction.html",
+      "status": "ok",
+      "htmlBytes": 114092,
+      "visible": 10939,
+      "shellRuleFires": false
+    },
+    {
+      "kind": "docs",
+      "url": "https://docs.python.org/3/library/asyncio.html",
+      "status": "ok",
+      "htmlBytes": 25399,
+      "visible": 3883,
+      "shellRuleFires": false
+    },
+    {
+      "kind": "reference",
+      "url": "https://en.wikipedia.org/wiki/WebAssembly",
+      "status": "WEB_FETCH_TIMEOUT"
+    },
+    {
+      "kind": "reference",
+      "url": "https://www.rfc-editor.org/rfc/rfc9110.html",
+      "status": "WEB_FETCH_TIMEOUT"
+    },
+    {
+      "kind": "blog",
+      "url": "https://blog.rust-lang.org/",
+      "status": "ok",
+      "htmlBytes": 99556,
+      "visible": 16564,
+      "shellRuleFires": false
+    },
+    {
+      "kind": "blog",
+      "url": "https://simonwillison.net/",
+      "status": "ok",
+      "htmlBytes": 121408,
+      "visible": 37476,
+      "shellRuleFires": false
+    },
+    {
+      "kind": "repo",
+      "url": "https://github.com/nodejs/node",
+      "status": "WEB_FETCH_TIMEOUT"
+    },
+    {
+      "kind": "package",
+      "url": "https://www.npmjs.com/package/vite",
+      "status": "ok",
+      "htmlBytes": 5621,
+      "visible": 58,
+      "shellRuleFires": true,
+      "readerChars": 567,
+      "readerKind": "text"
+    },
+    {
+      "kind": "news",
+      "url": "https://news.ycombinator.com/",
+      "status": "ok",
+      "htmlBytes": 32424,
+      "visible": 3791,
+      "shellRuleFires": false
+    },
+    {
+      "kind": "qa",
+      "url": "https://stackoverflow.com/questions/tagged/rust",
+      "status": "ok",
+      "htmlBytes": 5609,
+      "visible": 58,
+      "shellRuleFires": true,
+      "readerChars": 44250,
+      "readerKind": "text"
+    },
+    {
+      "kind": "spa",
+      "url": "https://excalidraw.com/",
+      "status": "ok",
+      "htmlBytes": 6924,
+      "visible": 79,
+      "shellRuleFires": true,
+      "readerChars": 941,
+      "readerKind": "text"
+    },
+    {
+      "kind": "spa",
+      "url": "https://app.diagrams.net/",
+      "status": "ok",
+      "htmlBytes": 4134,
+      "visible": 411,
+      "shellRuleFires": false
+    },
+    {
+      "kind": "spa",
+      "url": "https://linear.app/",
+      "status": "WEB_FETCH_TIMEOUT"
+    },
+    {
+      "kind": "spa",
+      "url": "https://www.figma.com/",
+      "status": "WEB_FETCH_TIMEOUT"
+    },
+    {
+      "kind": "spa",
+      "url": "https://airtable.com/",
+      "status": "WEB_REDIRECT_BLOCKED"
+    },
+    {
+      "kind": "spa",
+      "url": "https://trello.com/",
+      "status": "WEB_FETCH_TIMEOUT"
+    },
+    {
+      "kind": "spa",
+      "url": "https://miro.com/",
+      "status": "WEB_FETCH_TIMEOUT"
+    },
+    {
+      "kind": "spa",
+      "url": "https://www.notion.so/",
+      "status": "WEB_REDIRECT_BLOCKED"
+    },
+    {
+      "kind": "spa",
+      "url": "https://vercel.com/",
+      "status": "WEB_FETCH_TIMEOUT"
+    }
+  ]
+}

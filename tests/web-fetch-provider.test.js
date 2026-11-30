@@ -296,6 +296,23 @@ test("a reader that answers too little leaves the shell in place", async () => {
   assert.equal(out.body.kind, "html", "a thin reader answer is not an improvement");
 });
 
+test("a short page with little markup is not treated as a shell", async () => {
+  // 300 visible characters in a 900-byte document: short, but server-rendered.
+  const shortHtml = `<!doctype html><html><body><p>${"Short but real content. ".repeat(13)}</p></body></html>`;
+  let readerHits = 0;
+  const port = await start((req, res) => {
+    if (req.url.startsWith("/reader/")) { readerHits += 1; res.writeHead(200); res.end("x".repeat(900)); return; }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(shortHtml);
+  });
+  const provider = createEgressFetchProvider({
+    resolveReader: () => ({ enabled: true, baseURL: `http://127.0.0.1:${port}/reader` }),
+  });
+  const out = await provider.fetch({ url: `http://127.0.0.1:${port}/short` }, AbortSignal.timeout(5000));
+  assert.equal(out.body.kind, "html", "a low text count alone must not trigger the fallback");
+  assert.equal(readerHits, 0);
+});
+
 test("visible text ignores scripts and styles", () => {
   assert.equal(visibleTextLength("<div></div><script>var x = 1</script>"), 0);
   assert.ok(visibleTextLength("<p>hello world</p><style>p{}</style>") >= 10);

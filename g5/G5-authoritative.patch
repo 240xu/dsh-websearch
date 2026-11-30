@@ -8281,10 +8281,10 @@ index 0000000..16d232f
 +}
 diff --git a/lib/web-fetch.js b/lib/web-fetch.js
 new file mode 100644
-index 0000000..a04d47b
+index 0000000..e95c34e
 --- /dev/null
 +++ b/lib/web-fetch.js
-@@ -0,0 +1,375 @@
+@@ -0,0 +1,389 @@
 +// web-fetch.js — an anonymous HTTP(S) `WebFetchProvider` over the plugin's
 +// egress transport (`util/egress-fetch.js`), registered with
 +// `ctx.web.registerFetchProvider`.
@@ -8546,8 +8546,18 @@ index 0000000..a04d47b
 +    .trim().length;
 +}
 +
-+/** Below this the HTML is treated as a JavaScript shell, not content. */
-+const SHELL_TEXT_THRESHOLD = 200;
++/**
++ * Below this much visible text, markup-to-text ratio decides: see SHELL_MARKUP_RATIO.
++ * A sample of 22 live pages put every content page at 3,791+ visible characters
++ * and every shell at 411 or below, so this bound has a wide margin.
++ */
++const SHELL_TEXT_THRESHOLD = 500;
++/**
++ * Markup bytes per visible character. Shells run 10–97 (6,924 bytes of markup
++ * for 79 characters); server-rendered pages run 6.5–6.6. Requiring both a low
++ * text count and an imbalanced document keeps short-but-real pages out.
++ */
++const SHELL_MARKUP_RATIO = 8;
 +/** A reader answer shorter than this is not worth substituting for the shell. */
 +const READER_MIN_CHARS = 400;
 +
@@ -8635,7 +8645,11 @@ index 0000000..a04d47b
 +  // A JavaScript-rendered page decodes as HTML but carries no text. With the
 +  // reader enabled, ask it for the rendered text instead of returning a shell
 +  // the model cannot use. Only swap when the reader is clearly richer.
-+  if (kind === "html" && readerEnabled && visibleTextLength(text) < SHELL_TEXT_THRESHOLD) {
++  const visible = kind === "html" ? visibleTextLength(text) : 0;
++  const looksLikeShell = kind === "html"
++    && visible < SHELL_TEXT_THRESHOLD
++    && text.length >= visible * SHELL_MARKUP_RATIO;
++  if (readerEnabled && looksLikeShell) {
 +    const base = String(readerBase ?? "");
 +    if (invalidBaseURL(base) === undefined) {
 +      try {
@@ -8647,7 +8661,7 @@ index 0000000..a04d47b
 +            statusCode: response.status,
 +            body: {
 +              kind: "text",
-+              content: `[extracted by reader; the raw HTML carried ${visibleTextLength(text)} characters of text because the page renders with JavaScript]\n${extracted}`,
++              content: `[extracted by reader; the raw HTML carried ${visible} characters of text because the page renders with JavaScript]\n${extracted}`,
 +            },
 +            truncated: extracted.length >= limits.maxBodyChars,
 +          };

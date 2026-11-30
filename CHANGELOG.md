@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.33.0 - 2026-11-30
+
+- Fix: the shell threshold from 2.32.0 was a guess, and it missed a real case.
+  Twenty-two live pages were measured (`scripts/page-text-scan.mjs`,
+  `eval/pages-2.33.0.json`): every content page carries 3,791+ visible characters
+  while `app.diagrams.net` — a JavaScript application — carries 411 characters of
+  boilerplate around an empty mount, so the "under 200" rule declined it and
+  returned a 4 KB document with no content. The rule is now **visible text under
+  500 characters AND at least 8 bytes of markup per visible character**; shells
+  measure 10–97 and server-rendered pages 6.5–6.6. `diagrams.net` now comes back
+  as 38 KB of rendered text, and `docs.python.org` (3,883 characters) is
+  untouched.
+- The same measurement found the fallback recovers bot-challenge stubs it was not
+  designed for: `stackoverflow.com` answers an HTML stub with 58 visible
+  characters, and the reader returns 44,250.
+- Tests: 387 → 388 (a short page with ordinary markup is not treated as a shell
+  and costs no reader request).
+- Eval: `balanced` 4.50 supported citations per answer with 0 fabricated,
+  `thorough` 3.67 with 0 — the best recorded pair; recorded as a no-regression
+  signal because the change is inert with the reader off (audit 179).
+
 ## 2.32.0 - 2026-11-30
 
 - Fix: a JavaScript-rendered page returned a shell. `web_fetch` decodes HTML but
