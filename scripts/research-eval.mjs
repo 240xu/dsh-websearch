@@ -281,6 +281,40 @@ function citationSupport(sentence, sourceText) {
   return "unsupported";
 }
 
+/** Strip decorations that change a URL's spelling without changing the page. */
+function canonicalCiteKey(raw) {
+  try {
+    const url = new URL(String(raw));
+    url.hash = "";
+    url.search = "";
+    let path = url.pathname.replace(/\/+$/, "").toLowerCase();
+    for (const suffix of [".txt", ".md", ".html", "/index"]) {
+      if (path.endsWith(suffix)) path = path.slice(0, -suffix.length);
+    }
+    return `${url.host.toLowerCase()}${path}`;
+  } catch {
+    return String(raw);
+  }
+}
+
+/**
+ * Classify one cited URL against the URLs the tools returned.
+ * @param {string} rawUrl - cited URL.
+ * @param {Iterable<string>} knownUrls - URLs from tool results.
+ * @returns {"exact"|"variant"|"fabricated"} exact match, re-spelling, or unknown.
+ */
+function classifyCitationUrl(rawUrl, knownUrls) {
+  const list = [...knownUrls];
+  if (list.includes(rawUrl)) return "exact";
+  for (const toolUrl of list) {
+    const a = toolUrl.replace(/\/$/, "");
+    const b = rawUrl.replace(/\/$/, "");
+    if (rawUrl.startsWith(a) || toolUrl.startsWith(b)) return "exact";
+  }
+  const key = canonicalCiteKey(rawUrl);
+  return list.some((toolUrl) => canonicalCiteKey(toolUrl) === key) ? "variant" : "fabricated";
+}
+
 function runMetrics(run) {
   const answer = run.finalAnswer ?? "";
   const cited = [...new Set(answer.match(URL_RE) ?? [])];
@@ -299,7 +333,13 @@ function runMetrics(run) {
   const verdicts = new Map();
   for (const url of cited) {
     const sourceUrl = resolved(url);
-    if (sourceUrl === undefined) { verdicts.set(url, "fabricated"); continue; }
+    if (sourceUrl === undefined) {
+      // A returned page re-spelled (`.md` vs `.md.txt`, trailing slash, scheme
+      // change) is a near-miss, not a fabricated source. Keep them apart: the
+      // first says the model copied badly, the second that it invented.
+      verdicts.set(url, classifyCitationUrl(url, known.keys()) === "variant" ? "variant" : "fabricated");
+      continue;
+    }
     const sentence = sentences.find((line) => line.includes(url)) ?? "";
     verdicts.set(url, citationSupport(sentence, known.get(sourceUrl) ?? ""));
   }
@@ -309,6 +349,7 @@ function runMetrics(run) {
   const unsupported = count("unsupported");
   const unjudged = count("unjudged");
   const fabricated = count("fabricated");
+  const variant = count("variant");
   return {
     ...run,
     citedUrls: cited.length,
@@ -319,6 +360,7 @@ function runMetrics(run) {
     unsupportedCitations: unsupported,
     unjudgedCitations: unjudged,
     fabricatedCitations: fabricated,
+    variantCitations: variant,
     ungroundedCitations: cited.length - supported,
     groundedRate: cited.length === 0 ? 0 : supported / cited.length,
     fabricatedRate: cited.length === 0 ? 0 : fabricated / cited.length,
@@ -452,6 +494,24 @@ function selfTest() {
     },
   ];
   let failed = 0;
+  // URL classification is separate from sentence support: a re-spelled returned
+  // page is a near-miss, an unknown page is a fabrication.
+  const urlCases = [
+    { cited: "https://example.com/doc", known: ["https://example.com/doc"], want: "exact" },
+    { cited: "https://example.com/doc/", known: ["https://example.com/doc"], want: "exact" },
+    // A prefix match is the same page family (raw text vs html), so it stays
+    // "exact"; a scheme-only re-spelling is the variant case.
+    { cited: "https://example.com/doc.md.txt", known: ["https://example.com/doc.md"], want: "exact" },
+    { cited: "http://example.com/doc", known: ["https://example.com/doc"], want: "variant" },
+    { cited: "https://other.example/x", known: ["https://example.com/doc"], want: "fabricated" },
+    { cited: "https://example.com/other", known: ["https://example.com/doc"], want: "fabricated" },
+  ];
+  for (const testCase of urlCases) {
+    const got = classifyCitationUrl(testCase.cited, testCase.known);
+    const ok = got === testCase.want;
+    if (!ok) failed += 1;
+    console.log(`${ok ? "ok  " : "FAIL"} url ${testCase.cited} vs [${testCase.known.join(", ")}]: ${got}${ok ? "" : ` (want ${testCase.want})`}`);
+  }
   for (const testCase of cases) {
     const got = citationSupport(testCase.sentence, testCase.source);
     const ok = got === testCase.want;
@@ -463,7 +523,7 @@ function selfTest() {
     process.exitCode = 1;
     return;
   }
-  console.log(`${cases.length}/${cases.length} citation-metric cases pass`);
+  console.log(`${cases.length + urlCases.length}/${cases.length + urlCases.length} citation-metric cases pass`);
 }
 
 async function main() {

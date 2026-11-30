@@ -6161,10 +6161,10 @@ index 744917e..8deed6d 100644
    };
 diff --git a/lib/research-guidance.js b/lib/research-guidance.js
 new file mode 100644
-index 0000000..83b69a1
+index 0000000..15755f4
 --- /dev/null
 +++ b/lib/research-guidance.js
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,89 @@
 +// research-guidance.js — the tier-driven model-facing research playbook.
 +//
 +// A provider cannot change how the model searches: `web_search` reaches
@@ -6206,7 +6206,10 @@ index 0000000..83b69a1
 +  + "full with web_fetch before relying on a snippet. Cite the URL for every fact you take from a result, and cite "
 +  + "only URLs that appeared in your tool results; never construct, guess, or invent a URL. If your answer used a "
 +  + "tool it must contain at least one markdown link to a returned URL: put the link next to the claim, and for a "
-+  + "table either link inside the cell or list the sources under it.";
++  + "table either link inside the cell or list the sources under it. Copy each URL character for character from the "
++  + "tool output — never rebuild one from memory, and never swap in a \"canonical\" or \"older\" form of a URL you "
++  + "did not receive. When an item has no URL in your results, say \"source not retrieved\" for that item instead of "
++  + "attaching a plausible link.";
 +
 +/**
 + * `thorough` tier: the gear that actually makes the agent behave like a
@@ -6221,7 +6224,8 @@ index 0000000..83b69a1
 +  + "sub-questions, delegate independent ones in parallel with complete briefs, and verify every citation against "
 +  + "the primary source. Cite only URLs that appeared in tool results; never guess a URL. An answer that used a "
 +  + "tool must carry at least one markdown link to a returned URL, including under tables — an unlinked answer "
-+  + "cannot be checked.";
++  + "cannot be checked. Copy URLs character for character from the tool output; a plausible-looking URL you did not "
++  + "receive counts as invented, and a list item without a source should say so rather than borrow one.";
 +
 +/**
 + * Pick the tier's text. `official` never gets a playbook: that stop means the
@@ -6252,7 +6256,7 @@ index 0000000..83b69a1
 +}
 diff --git a/lib/research-skill.js b/lib/research-skill.js
 new file mode 100644
-index 0000000..ff39d6a
+index 0000000..a684487
 --- /dev/null
 +++ b/lib/research-skill.js
 @@ -0,0 +1,99 @@
@@ -6334,7 +6338,7 @@ index 0000000..ff39d6a
 +
 +## 7. Synthesize, then verify citations
 +
-+Answer first; organize by sub-question; cite inline for every non-obvious claim; close with a confidence-and-gaps section naming thin coverage and unresolved conflicts. Before delivering, run a citation pass: cite only URLs that appeared verbatim in your tool results or that you fetched yourself, never construct or guess a URL. An answer that used a tool must contain at least one markdown link to a returned URL — for tables, link inside the cell or list sources underneath; an unlinked answer cannot be verified; replace blog posts and aggregators with the primary source behind them; and name any claim that has no grounded source. When it helps, delegate this pass to one worker dedicated to citation checking.
++Answer first; organize by sub-question; cite inline for every non-obvious claim; close with a confidence-and-gaps section naming thin coverage and unresolved conflicts. Before delivering, run a citation pass: cite only URLs that appeared verbatim in your tool results or that you fetched yourself, never construct or guess a URL, and copy each one character for character from the tool output rather than recalling a "canonical" form An answer that used a tool must contain at least one markdown link to a returned URL — for tables, link inside the cell or list sources underneath; an unlinked answer cannot be verified; replace blog posts and aggregators with the primary source behind them; and name any claim that has no grounded source. When it helps, delegate this pass to one worker dedicated to citation checking.
 +
 +## 8. Budgets
 +

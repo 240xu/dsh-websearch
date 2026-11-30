@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.31.0 - 2026-11-30
+
+- Guidance: URLs must be copied character for character from the tool output.
+  Both guidance texts and the skill now forbid rebuilding a URL from memory or
+  substituting a "canonical"/"older" form, and say to write "source not
+  retrieved" for an item with no URL instead of attaching a plausible link. This
+  targets the mechanism observed in the recorded corpus: fabricated citations are
+  near-miss paths of pages that *were* returned
+  (`/docs/cli/mcp-server` for a fetched `/docs/ai-assistance/mcp-server`).
+- Eval: the harness now separates `variantCitations` (same page re-spelled: scheme,
+  trailing slash, `www`, `.md` vs `.md.txt`) from `fabricatedCitations` (unknown
+  page). The metric self-test covers both classifications.
+- Analysis: 78 recorded runs across six releases show fabrication is
+  task-dominated — 5 of 26 `mcp-firebase-tools` runs (19%) versus 1 of 26 for the
+  other two tasks — and only weakly related to claim count. On the failing task
+  the rule produced 1 fabricated citation in 8 runs (12.5% versus 19%
+  historical): right direction, not statistically significant (p ≈ 0.5). Audit
+  177 records both the analysis and that caveat.
+- Tests: 383 (no behaviour change beyond prompt text).
+
 ## 2.30.0 - 2026-11-30
 
 - Fix: values the schema accepts but the provider rejects were invisible. A
