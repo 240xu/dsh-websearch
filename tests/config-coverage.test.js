@@ -38,6 +38,14 @@ const CONFIG_ONLY = new Map([
   // Fan-out selection as a raw list; the card's per-backend toggles own this.
   ["enabledBackends", "derived from the per-backend toggles"],
   ["customBackendErrors", "diagnostic output of customBackends validation"],
+  // Endpoint and model overrides are deployment facts: a private gateway, a proxy,
+  // or a pinned model id. They stay in the profile so the card cannot point a
+  // backend at an arbitrary host by accident. The card shows the credential input
+  // for each backend, which is the setting users actually change.
+  ...[
+    ...["brave", "tavily", "serper", "mojeek", "searxng", "deepseek", "anthropic", "openai", "ark", "firecrawl", "tinyfish", "perplexity"].map((id) => [`${id}BaseURL`, "deployment endpoint override, profile-only"]),
+    ...["deepseek", "anthropic", "openai", "ark"].map((id) => [`${id}Model`, "pinned model id, profile-only"]),
+  ],
 ]);
 
 test("every Config field is read outside its own schema declaration", () => {
@@ -63,11 +71,72 @@ test("every Config field is read outside its own schema declaration", () => {
   assert.deepEqual(inert, [], `Config fields read nowhere outside the schema: ${inert.join(", ")}`);
 });
 
-test("every Config field is either in the card or explicitly profile-only", () => {
-  const unexplained = KEYS.filter((key) => !CLIENT.includes(key)
-    && !CONFIG_ONLY.has(key)
-    && familyBackendId(key) === undefined);
+/**
+ * Does the card render a control for this field?
+ *
+ * A control both reads the value and writes it back. A bare mention — the field
+ * name appearing in another control's `disabled` expression — is not a control,
+ * which is how the reader fallback shipped with no toggle for three releases
+ * while this gate passed (audit 182).
+ *
+ * @param {string} field - Config field name.
+ * @returns {boolean} true when the card reads and writes it.
+ */
+function hasControl(field) {
+  const reads = CLIENT.includes(`selVal("${field}"`)
+    || CLIENT.includes(`stagedText("${field}"`)
+    || CLIENT.includes(`state.value.${field}`);
+  const writes = CLIENT.includes(`edit("${field}"`) || CLIENT.includes(`editKey("${field}"`);
+  return reads && writes;
+}
+
+/**
+ * Fields whose control is built from the backend registry rather than written out
+ * per field: the card derives `enable<Id>`, `<id>ApiKeyEnv`, `<id>BaseURL` and
+ * `<id>Model` from its BACKENDS list.
+ */
+const FAMILY_MARKERS = {
+  enable: "toggleField",
+  ApiKeyEnv: "keyEnv",
+  BaseURL: "baseURL",
+  Model: "model",
+};
+
+/**
+ * Which family (if any) a key belongs to, and whether the card builds that family
+ * from its registry.
+ *
+ * @param {string} key - Config field name.
+ * @returns {{family: string, wired: boolean} | undefined} family evidence.
+ */
+function familyOf(key) {
+  if (key === "readerBaseURL") return undefined;
+  const id = familyBackendId(key);
+  if (id === undefined) return undefined;
+  const family = key.startsWith("enable") ? "enable"
+    : key.endsWith("ApiKeyEnv") ? "ApiKeyEnv"
+      : key.endsWith("BaseURL") ? "BaseURL" : "Model";
+  return { family, wired: CLIENT.includes(FAMILY_MARKERS[family]) };
+}
+
+test("every Config field has a control, a wired backend family, or a documented reason", () => {
+  const unexplained = [];
+  for (const key of KEYS) {
+    if (CONFIG_ONLY.has(key)) continue;
+    if (hasControl(key)) continue;
+    const family = familyOf(key);
+    if (family !== undefined && family.wired) continue;
+    unexplained.push(`${key}${family === undefined ? "" : ` (${family.family} family not wired)`}`);
+  }
   assert.deepEqual(unexplained, [], `fields with no card control: ${unexplained.join(", ")}`);
+});
+
+test("the control check rejects a field that is only mentioned", () => {
+  // Guard the gate itself: a field name that appears only as a string in another
+  // control must not count as having a control. This is the exact shape that hid
+  // the missing reader toggle.
+  assert.equal(hasControl("readerBaseURL"), true, "a real control must pass");
+  assert.equal(hasControl("searxngBaseURLs"), false, "a profile-only field must not pass");
 });
 
 test("every per-backend Config field belongs to a backend the card renders", () => {

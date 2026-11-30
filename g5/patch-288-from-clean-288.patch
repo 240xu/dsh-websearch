@@ -1617,7 +1617,7 @@ index 88dc8c3..f8f71ad 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..055d8d8 100644
+index 783cbe6..43eca69 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -8,6 +8,7 @@ window.__ModuleLoader__.load({
@@ -1628,7 +1628,7 @@ index 783cbe6..055d8d8 100644
  		const PLUGIN_NS = "unified-search";
  
  		/** Backend metadata: id, default credential env ref, label. */
-@@ -23,16 +24,51 @@ window.__ModuleLoader__.load({
+@@ -23,16 +24,44 @@ window.__ModuleLoader__.load({
  			{ id: "deepseek", keyEnv: "DEEPSEEK_API_KEY", label: "DeepSeek" },
  			{ id: "anthropic", keyEnv: "ANTHROPIC_API_KEY", label: "Anthropic" },
  			{ id: "openai", keyEnv: "OPENAI_API_KEY", label: "OpenAI" },
@@ -1656,13 +1656,6 @@ index 783cbe6..055d8d8 100644
 +		 * two the official gear overrides, so the checkbox disables instead of
 +		 * staging a value the provider would ignore.
 +		 */
-+		const ADVANCED_FLAGS = [
-+			{ field: "breakerEnabled", labelKey: "breakerEnabledLabel", default: "true" },
-+			{ field: "historyEnabled", labelKey: "historyEnabledLabel", default: "true" },
-+			{ field: "multiQueryEnabled", labelKey: "multiQueryEnabledLabel", hintKey: "multiQueryHint", default: "false", forcedOff: true },
-+			{ field: "deepCoverage", labelKey: "deepCoverageLabel", hintKey: "deepCoverageHint", default: "false", forcedOff: true },
-+			{ field: "readerFallback", labelKey: "readerFallbackLabel", hintKey: "readerFallbackHint", default: "false" },
-+		];
  		/** Boolean settings staged as "true"/"false" strings by the selects. */
 -		const BOOLEAN_FIELDS = ["rerank", "safeSearch", "resultTelemetry"];
 -		const KEYLESS = BACKENDS.filter((b) => !b.keyEnv || b.optionalKey);
@@ -1683,7 +1676,7 @@ index 783cbe6..055d8d8 100644
  		const KEYED = BACKENDS.filter((b) => b.keyEnv && !b.optionalKey);
  		const OPTIONAL_KEYS = BACKENDS.filter((b) => b.keyEnv && b.optionalKey);
  
-@@ -45,18 +81,41 @@ window.__ModuleLoader__.load({
+@@ -45,18 +74,41 @@ window.__ModuleLoader__.load({
  			deepseek: "https://platform.deepseek.com/api_keys",
  			anthropic: "https://console.anthropic.com/settings/keys",
  			openai: "https://platform.openai.com/api-keys",
@@ -1726,7 +1719,7 @@ index 783cbe6..055d8d8 100644
  			save: "保存",
  			discard: "放弃修改",
  			dirty: "有未保存修改",
-@@ -67,12 +126,22 @@ window.__ModuleLoader__.load({
+@@ -67,12 +119,22 @@ window.__ModuleLoader__.load({
  			overridden: "已自定义",
  			keyLabel: "{id} API Key",
  			getKey: "获取 Key ↗",
@@ -1751,7 +1744,7 @@ index 783cbe6..055d8d8 100644
  			shapingTitle: "结果策略",
  			recencyLabel: "时间范围",
  			langLabel: "搜索语言",
-@@ -90,22 +159,100 @@ window.__ModuleLoader__.load({
+@@ -90,22 +152,100 @@ window.__ModuleLoader__.load({
  			dedupTitle: "链接 + 标题（合并转载）",
  			langPlaceholder: "如 en、zh-CN，留空为默认",
  						envProvided: "环境变量提供",			readOnly: "只读，无需填写",			conflict: "设置已在其他端被修改，请重试",			keyFailed: "该 Key 保存失败",
@@ -1855,7 +1848,7 @@ index 783cbe6..055d8d8 100644
  			save: "Save",
  			discard: "Discard",
  			dirty: "Unsaved changes",
-@@ -116,12 +263,22 @@ window.__ModuleLoader__.load({
+@@ -116,12 +256,22 @@ window.__ModuleLoader__.load({
  			overridden: "customized",
  			keyLabel: "{id} API Key",
  			getKey: "Get key ↗",
@@ -1880,7 +1873,7 @@ index 783cbe6..055d8d8 100644
  			shapingTitle: "Result shaping",
  			recencyLabel: "Recency",
  			langLabel: "Language",
-@@ -142,15 +299,73 @@ window.__ModuleLoader__.load({
+@@ -142,15 +292,73 @@ window.__ModuleLoader__.load({
  			readOnly: "read-only, nothing to fill",
  			conflict: "Changed elsewhere - please retry",
  			keyFailed: "failed to save this key",
@@ -1957,7 +1950,7 @@ index 783cbe6..055d8d8 100644
  		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=\"dsh-websearch/card\"]") === null) {
  			const tag = document.createElement("style");
  			tag.dataset.plugin = "@240xu/dsh-websearch";
-@@ -188,17 +403,71 @@ window.__ModuleLoader__.load({
+@@ -188,17 +396,71 @@ window.__ModuleLoader__.load({
  					user: undefined,
  					revision: undefined,
  					mode: "routes",
@@ -2033,7 +2026,7 @@ index 783cbe6..055d8d8 100644
  					return;
  				}
  				this.store.set({
-@@ -208,21 +477,34 @@ window.__ModuleLoader__.load({
+@@ -208,21 +470,34 @@ window.__ModuleLoader__.load({
  					base: payload.base,
  					user: payload.user,
  					revision: payload.revision,
@@ -2073,7 +2066,7 @@ index 783cbe6..055d8d8 100644
  				const expectedRevision = this.store.getSnapshot().revision;
  				const response = await fetch("/api/unified-search/settings", {
  					method: "POST",
-@@ -236,17 +518,27 @@ window.__ModuleLoader__.load({
+@@ -236,17 +511,27 @@ window.__ModuleLoader__.load({
  				if (!response.ok || payload === undefined || payload.ok !== true) {
  					throw new Error(payload !== undefined && payload.error !== undefined ? String(payload.error) : "settings request failed (" + response.status + ")");
  				}
@@ -2101,7 +2094,7 @@ index 783cbe6..055d8d8 100644
  		class UnifiedSearchCardController {
  			constructor(scope, connection, remote) {
  				this.scope = scope;
-@@ -258,11 +550,32 @@ window.__ModuleLoader__.load({
+@@ -258,11 +543,32 @@ window.__ModuleLoader__.load({
  				this.saving = false;
  				this.failed = false;
  				this.conflict = false;
@@ -2135,7 +2128,7 @@ index 783cbe6..055d8d8 100644
  			}
  
  			sectionValue(field) {
-@@ -276,15 +589,37 @@ window.__ModuleLoader__.load({
+@@ -276,15 +582,37 @@ window.__ModuleLoader__.load({
  				return { text: staged.clear ? "" : staged.text, overridden: !staged.clear };
  			}
  
@@ -2173,7 +2166,7 @@ index 783cbe6..055d8d8 100644
  					savedAt: this.savedAt,
  					stagedText: (field) => {
  						const s = this.staged.get(field);
-@@ -292,59 +627,242 @@ window.__ModuleLoader__.load({
+@@ -292,59 +620,242 @@ window.__ModuleLoader__.load({
  					},
  					conflict: this.conflict,
  					failedKeys: [...this.failedKeys].map(([ref, reason]) => ({ ref, reason })),
@@ -2438,7 +2431,7 @@ index 783cbe6..055d8d8 100644
  					return;
  				}
  				throw new Error("credentials service unavailable");
-@@ -354,73 +872,188 @@ window.__ModuleLoader__.load({
+@@ -354,73 +865,188 @@ window.__ModuleLoader__.load({
  				for (const b of BACKENDS) if (b.keyEnv) this.readCredential(b.keyEnv);
  			}
  
@@ -2644,7 +2637,7 @@ index 783cbe6..055d8d8 100644
  			inject() {
  				// Slot contract: hooks.{name} must be an observable store; the renderer
  				// converts it into props.use{Name} (observableHook). Actions go top-level.
-@@ -431,12 +1064,15 @@ window.__ModuleLoader__.load({
+@@ -431,12 +1057,15 @@ window.__ModuleLoader__.load({
  					reset: (f) => this.reset(f),
  					editKey: (r, t) => this.editKey(r, t),
  					save: () => this.save(),
@@ -2662,7 +2655,7 @@ index 783cbe6..055d8d8 100644
  		function ToggleRow(props) {
  			const b = props.backend;
  			// The Host serves schema-resolved values, so defaults arrive materialized;
-@@ -444,16 +1080,94 @@ window.__ModuleLoader__.load({
+@@ -444,16 +1073,94 @@ window.__ModuleLoader__.load({
  			const checked = props.value === true;
  			// Status dot: green keyless-or-keyed, amber enabled-but-key-missing.
  			const needsKey = !!b.keyEnv && !b.optionalKey && !props.keyConfigured;
@@ -2765,7 +2758,7 @@ index 783cbe6..055d8d8 100644
  			] });
  		}
  
-@@ -463,6 +1177,11 @@ window.__ModuleLoader__.load({
+@@ -463,6 +1170,11 @@ window.__ModuleLoader__.load({
  				react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: props.label }) }),
  				react_jsx_runtime.jsx("select", {
  					className: "wsc-input",
@@ -2777,7 +2770,7 @@ index 783cbe6..055d8d8 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,181 +1191,527 @@ window.__ModuleLoader__.load({
+@@ -472,181 +1184,531 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -3225,6 +3218,10 @@ index 783cbe6..055d8d8 100644
 +						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-excludeDomains-hint", children: t("excludeDomainsHint") }),
 +					] }),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-tavilySearchDepth", label: t("tavilySearchDepthLabel"), value: selVal("tavilySearchDepth", "basic"), options: [{ value: "basic", label: t("tavilyBasic") }, { value: "advanced", label: t("tavilyAdvanced") }], onChange: (v) => card.edit("tavilySearchDepth", v) }),
++					react_jsx_runtime.jsx(SelectField, { id: "wsc-breakerEnabled", label: t("breakerEnabledLabel"), value: selVal("breakerEnabled", "true"), options: boolOptions, disabled: officialLocked("breakerEnabled"), describedBy: official ? "wsc-intervention-hint" : undefined, onChange: (v) => card.edit("breakerEnabled", v) }),
++					react_jsx_runtime.jsx(SelectField, { id: "wsc-historyEnabled", label: t("historyEnabledLabel"), value: selVal("historyEnabled", "true"), options: boolOptions, disabled: officialLocked("historyEnabled"), describedBy: official ? "wsc-intervention-hint" : undefined, onChange: (v) => card.edit("historyEnabled", v) }),
++					react_jsx_runtime.jsx(SelectField, { id: "wsc-multiQueryEnabled", label: t("multiQueryEnabledLabel"), value: selVal("multiQueryEnabled", "false"), options: boolOptions, disabled: officialLocked("multiQueryEnabled"), describedBy: official ? "wsc-intervention-hint" : undefined, onChange: (v) => card.edit("multiQueryEnabled", v) }),
++					react_jsx_runtime.jsx(SelectField, { id: "wsc-deepCoverage", label: t("deepCoverageLabel"), value: selVal("deepCoverage", "false"), options: boolOptions, disabled: officialLocked("deepCoverage"), describedBy: official ? "wsc-intervention-hint" : undefined, onChange: (v) => card.edit("deepCoverage", v) }),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-readerFallback", label: t("readerFallbackLabel"), value: selVal("readerFallback", "false"), options: boolOptions, describedBy: "wsc-readerFallback-hint", onChange: (v) => card.edit("readerFallback", v) }),
 +					react_jsx_runtime.jsxs("div", { children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("readerBaseURLLabel") }) }),
@@ -3433,7 +3430,7 @@ index 783cbe6..055d8d8 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -672,12 +1737,15 @@ window.__ModuleLoader__.load({
+@@ -672,12 +1734,15 @@ window.__ModuleLoader__.load({
  				ctx.get("connection"),
  				ctx.get("remote"),
  			);
@@ -3450,7 +3447,7 @@ index 783cbe6..055d8d8 100644
  				} catch (_noEventFace) { /* this build does not forward that event */ }
  			}
  			// Re-read when another client saves this namespace (settings document
-@@ -705,22 +1773,25 @@ window.__ModuleLoader__.load({
+@@ -705,22 +1770,25 @@ window.__ModuleLoader__.load({
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });

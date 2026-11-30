@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.38.0 - 2026-12-01
+
+- Fix: the config-coverage gate had a helper nothing called. 2.36.0 added a check
+  requiring a field to be read **and** written, but the test still used
+  `CLIENT.includes(key)` — a bare mention counted as a control, which is how the
+  reader fallback shipped without a toggle. The helper is wired in, and a guard test
+  asserts it rejects a mentioned-but-unrendered field.
+- Fix: the wired gate named sixteen fields with no control. Four were left over from
+  an `ADVANCED_FLAGS` array nothing iterated — `breakerEnabled`, `historyEnabled`,
+  `multiQueryEnabled`, `deepCoverage` were unreachable from the card; they are real
+  selects now (with the `official` lock the tier already applied) and the dead array
+  is gone. The twelve `*BaseURL` overrides join the model overrides as documented
+  profile-only fields: an endpoint is a deployment fact, and the card shows the
+  credential input instead.
+- Tests: 401 → 402 (the gate is stricter; four selects added to the count
+  assertion).
+- Acceptance: `docs/audit/184-acceptance-audit-20261201.md` records evidence for all
+  six goal items — 72 Config fields with 0 missing descriptions, 24 eval JSONs, the
+  complete 30-cell gate, 181 audit files, 54 published releases, 402 tests green.
+  No model-facing change, so the 2.34.0 gate remains the reference run.
+
 ## 2.37.0 - 2026-11-30
 
 - Fix: `cacheTtl: 0` ("no-store") still wrote result files. The provider consulted

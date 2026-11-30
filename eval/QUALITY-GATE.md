@@ -106,3 +106,17 @@ of aborting; see audit 180).
 Read with the caveat that seven runs hit the 120 s timeout during an upstream
 slowdown; "all" counts their zero citations, "finished" excludes them.
 
+## Acceptance audit — 2.38.0 (2026-12-01)
+
+The six goal items were audited in `docs/audit/184-acceptance-audit-20261201.md`.
+Two findings: the config-coverage gate had a dead helper (nothing called it), and
+sixteen fields had no control — four of them from another dead list. Both fixed.
+
+Standing references:
+
+| Reference | File |
+|---|---|
+| Last complete 30-cell gate | `eval/2.34.0-quality-gate.json` (`runs 30`, `skipped []`, `partial None`) |
+| Reader / shell experiments | `eval/pages-2.33.0.json`, `eval/cite-rule-*.json` |
+| Freshness + deadline | `eval/freshness-2.35.0.json` |
+| Cache/TTL invariants | `tests/cache-window-matrix.test.js` (no eval JSON: not model-facing) |
