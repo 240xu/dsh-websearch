@@ -87,3 +87,22 @@ file is self-describing, and a stall costs one cell rather than the whole run.
 |---|---|---|
 | 2.25.0 | `baseline-reps2-20261130.json` | first gate with the sentence-level metric |
 | 2.27.0 | `baseline-2x2-20261130.json` | adds the one-backend + guidance cell |
+
+## 2.34.0 gate — 30 cells, first complete run (2026-11-30)
+
+`eval/2.34.0-quality-gate.json`. Five conditions × three tasks × two repetitions,
+`runs 30`, `skipped []`, `partial None` — the first invocation since the protocol
+was written that finished every cell (the harness now records skipped cells instead
+of aborting; see audit 180).
+
+| Condition | Finished | Supported/answer (all) | Supported/answer (finished) | Fabricated |
+|---|---|---|---|---|
+| `parallel-only` | 3/6 | 1.17 | 2.33 | 1 |
+| `parallel-guidance` | 5/6 | 2.50 | 3.00 | 0 |
+| `official` | 4/6 | 2.83 | 4.25 | 0 |
+| `balanced` | 5/6 | 2.83 | 3.40 | 0 |
+| `thorough` | 6/6 | 3.33 | 3.33 | 1 |
+
+Read with the caveat that seven runs hit the 120 s timeout during an upstream
+slowdown; "all" counts their zero citations, "finished" excludes them.
+

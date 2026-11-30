@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.34.0 - 2026-11-30
+
+- Fix: a truncated gate looked complete. `bootProviders()` ran outside any `try`,
+  so one cell that could not start (a backend refusing to initialise) rejected the
+  whole invocation: the completed runs stayed in a `partial: true` file, the missing
+  cells vanished, and the only trace went to stderr. Two of the last four releases
+  shipped with exactly that file on disk. The matrix now runs through
+  `runMatrix()`, which records `{ task, tier, reason }` per cell in a `skipped`
+  array, prints a `SKIPPED` line to stdout, keeps going, and exits **2** when any
+  cell was skipped so a wrapper cannot read a partial gate as a full one. The final
+  and partial records both carry `skipped`.
+- Testability: `runMatrix` takes injectable `boot`/`runCell` and the script only
+  runs `main()` when executed directly, so the failure path is covered without a
+  model key or network.
+- Tests: 388 → 390 (`tests/eval-matrix.test.js`: a failed cell does not stop the
+  cells after it; a healthy matrix reports no skips).
+- Eval: the full standing matrix completed for the first time — 30 runs,
+  0 skipped, 0 partial (`eval/2.34.0-quality-gate.json`). `balanced` produced 0
+  fabricated citations in 6 runs (2 in the 2.28.0 gate); `official`, the tier with
+  no guidance, had the highest per-answer grounding at 4.25 supported citations.
+  Seven runs hit the 120 s timeout during an upstream slowdown, so both the
+  all-runs and finished-runs columns are published (audit 180).
+- Docs: the README states which backends have been exercised live (the four
+  keyless ones) and which are only covered by local fake-server tests (every keyed
+  one — no keys exist on this host).
+
 ## 2.33.0 - 2026-11-30
 
 - Fix: the shell threshold from 2.32.0 was a guess, and it missed a real case.

@@ -526,6 +526,54 @@ function selfTest() {
   console.log(`${cases.length + urlCases.length}/${cases.length + urlCases.length} citation-metric cases pass`);
 }
 
+/**
+ * Run the task × condition × repetition matrix, recording cells that cannot start.
+ *
+ * A provider boot failure used to reject `main()` and end the invocation with only
+ * a stderr trace: the completed runs stayed in the partial file and the missing
+ * cells disappeared. The matrix now records a reason per cell and reports the count
+ * so a wrapper cannot read a truncated gate as a full one.
+ *
+ * @param {object} options - matrix inputs.
+ * @param {Array<{id: string}>} options.tasks - tasks to run.
+ * @param {Array<object>} options.conditions - tiers to run.
+ * @param {number} options.reps - repetitions per cell.
+ * @param {Array<object>} options.runs - accumulator for completed runs.
+ * @param {Array<object>} options.skipped - accumulator for cells that could not start.
+ * @param {() => void} options.writePartial - persists progress after each run.
+ * @returns {Promise<object>} the run summary.
+ */
+export async function runMatrix({
+  tasks, conditions, reps, runs, skipped, writePartial,
+  boot = (condition) => bootProviders(condition),
+  runCell = (task, condition, _rep, providers) => runOne(task, condition, providers),
+}) {
+  for (const task of tasks) {
+    for (const condition of conditions) {
+      let providers;
+      try {
+        providers = await boot(condition);
+      } catch (error) {
+        const reason = String(error?.message ?? error).slice(0, 200);
+        skipped.push({ task: task.id, tier: condition.id, reason });
+        process.stdout.write(`${task.id.padEnd(22)} ${condition.id.padEnd(10)} SKIPPED ${reason}\n`);
+        continue;
+      }
+      if (providers?.fetch === undefined) {
+        providers = { ...providers, fetch: createEgressFetchProvider({ timeoutMs: 8_000, maxBodyChars: 600 }) };
+      }
+      for (let rep = 1; rep <= reps; rep += 1) {
+        process.stdout.write(`${task.id.padEnd(22)} ${condition.id.padEnd(10)} r${rep} ... `);
+        const run = await runCell(task, condition, rep, providers);
+        runs.push(run);
+        writePartial();
+        console.log(`calls=${run.modelCalls} tools=${run.toolCalls} fetch=${run.fetchCalls} cites=${run.citedUrls} supported=${run.groundedCitations} fabricated=${run.fabricatedCitations} hosts=${run.uniqueHosts} answer=${run.answerChars} ${run.elapsedMs}ms`);
+      }
+    }
+  }
+  return summarise(runs);
+}
+
 async function main() {
   if (ARGS.selftest === true) { selfTest(); return; }
   if (API_KEY === undefined) throw new Error("AMR_KEY is required");
@@ -533,34 +581,27 @@ async function main() {
   const onlyTiers = typeof ARGS.conditions === "string" ? new Set(ARGS.conditions.split(",")) : undefined;
   const reps = Number(ARGS.reps ?? 2);
   const runs = [];
+  // A cell that cannot start (provider boot failure, network gone) used to abort
+  // the whole invocation with only a stderr trace: the partial file kept the runs
+  // that finished and the missing cells vanished silently. Record them instead.
+  const skipped = [];
   const writePartial = () => {
     const record = {
       model: MODEL, at: new Date().toISOString(), maxSteps: MAX_STEPS, maxTokens: MAX_TOKENS, maxResults: RESULT_CAP, partial: true,
-      tasks: TASKS.map((task) => task.id), summary: summarise(runs),
+      tasks: TASKS.map((task) => task.id), summary: summarise(runs), skipped,
       runs: runs.map(({ finalAnswer, toolUrls, toolText, ...rest }) => ({ ...rest, toolUrls: [...toolUrls].length })),
       answers: runs.map((run) => ({ task: run.task, tier: run.tier, finalAnswer: run.finalAnswer })),
     };
     mkdirSync(dirname(OUT), { recursive: true });
     writeFileSync(OUT, `${JSON.stringify(record, null, 2)}\n`);
   };
-  for (const task of TASKS) {
-    if (onlyTasks !== undefined && !onlyTasks.has(task.id)) continue;
-    for (const condition of CONDITIONS) {
-      if (onlyTiers !== undefined && !onlyTiers.has(condition.id)) continue;
-      const providers = await bootProviders(condition);
-      providers.fetch = createEgressFetchProvider({ timeoutMs: 8_000, maxBodyChars: 600 });
-      for (let rep = 1; rep <= reps; rep += 1) {
-      process.stdout.write(`${task.id.padEnd(22)} ${condition.id.padEnd(10)} r${rep} ... `);
-      const run = await runOne(task, condition, providers);
-      runs.push(run);
-      writePartial();
-      console.log(`calls=${run.modelCalls} tools=${run.toolCalls} fetch=${run.fetchCalls} cites=${run.citedUrls} supported=${run.groundedCitations} fabricated=${run.fabricatedCitations} hosts=${run.uniqueHosts} answer=${run.answerChars} ${run.elapsedMs}ms`);
-      }
-    }
-  }
-  const summary = summarise(runs);
+  const summary = await runMatrix({
+    tasks: TASKS.filter((task) => onlyTasks === undefined || onlyTasks.has(task.id)),
+    conditions: CONDITIONS.filter((condition) => onlyTiers === undefined || onlyTiers.has(condition.id)),
+    reps, runs, skipped, writePartial,
+  });
   const record = {
-    model: MODEL, at: new Date().toISOString(), maxSteps: MAX_STEPS, maxTokens: MAX_TOKENS, maxResults: RESULT_CAP, tasks: TASKS.map((task) => task.id), summary,
+    model: MODEL, at: new Date().toISOString(), maxSteps: MAX_STEPS, maxTokens: MAX_TOKENS, maxResults: RESULT_CAP, tasks: TASKS.map((task) => task.id), summary, skipped,
     runs: runs.map(({ finalAnswer, toolUrls, toolText, ...rest }) => ({ ...rest, toolUrls: [...toolUrls].length })),
     answers: runs.map((run) => ({ task: run.task, tier: run.tier, finalAnswer: run.finalAnswer })),
   };
@@ -568,6 +609,12 @@ async function main() {
   writeFileSync(OUT, `${JSON.stringify(record, null, 2)}\n`);
   console.log(JSON.stringify(summary, null, 2));
   console.log(`\nwrote ${OUT}`);
+  // A skipped cell means the evidence is incomplete; say so in the exit code so a
+  // wrapper cannot quietly treat a partial gate as a full one.
+  if (skipped.length > 0) {
+    console.error(`${skipped.length} cell(s) skipped: ${skipped.map((cell) => `${cell.task}/${cell.tier}`).join(", ")}`);
+    process.exitCode = 2;
+  }
 }
 
-await main();
+if (process.env.RESEARCH_EVAL_LIBRARY_ONLY !== "1") await main();

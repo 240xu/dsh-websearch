@@ -17,6 +17,8 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 
 | id | key | endpoint | how it returns | notes |
 |---|---|---|---|---|
+
+**Keyless backends (Exa / Parallel / DDG / SearXNG) are exercised live on every recording run**; the keyed ones are implemented against their documented response shapes and covered by a local fake-server test, but have not been called against the live services from this host (no keys are present). Treat their first real use as unverified. 免 Key 的四个后端每次录制都在真实网络里跑；需 Key 的后端按文档响应形状实现、并有本地假服务器测试覆盖，但本机没有对应 Key，**从未真正调用过**——首次真机使用应视为未验证。
 | `exa` | none | `https://mcp.exa.ai/mcp` | streamable-http MCP, tool `web_search_exa { query, numResults, objective? }`, text blocks "Title:/URL:/Published:/Highlights:|Text:"; snippet = first highlight | opencode 同源,无 key |
 | `parallel` | none | `https://search.parallel.ai/mcp` | streamable-http MCP, tool `web_search { objective, search_queries[], session_id?, model_name? }` returns JSON-string `{ search_id, results: [{ url, title, publish_date, excerpts[] }] }` | opencode 同源,无 key |
 | `ddg` | none | `https://html.duckduckgo.com/html/` | HTML scrape, decode `uddg=` redirect param for real URL + `result__snippet` | 兜底,零依赖 |
