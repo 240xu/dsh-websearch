@@ -85,6 +85,12 @@ Confirmed on the spot check below: cells now end at 110 s / 115 s and are record
 as unfinished instead of hanging, and the file has `partial: None` with all twelve
 runs written.
 
+One further step was needed: a deadline-abandoned run is not cancelled, so its
+socket or retry timer can outlive the matrix and keep the process alive *after* the
+record is written — the spot check wrote all twelve runs and then hung until the
+outer `timeout` killed it (exit 124 with a complete file). The runner now exits
+explicitly once the record is on disk (`0`, or `2` when cells were skipped).
+
 ## Spot check (2 conditions × 3 tasks × 2 reps)
 
 `eval/freshness-2.35.0.json`, reader and cache at their shipped defaults:

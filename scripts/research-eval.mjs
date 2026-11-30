@@ -656,8 +656,12 @@ async function main() {
   // wrapper cannot quietly treat a partial gate as a full one.
   if (skipped.length > 0) {
     console.error(`${skipped.length} cell(s) skipped: ${skipped.map((cell) => `${cell.task}/${cell.tier}`).join(", ")}`);
-    process.exitCode = 2;
   }
+  // Exit explicitly once the record is on disk. A run that hit its deadline is
+  // abandoned, not cancelled: its socket or retry timer can outlive the matrix and
+  // keep the process alive after the last line is written (observed as a wrapper
+  // timeout with a complete file on disk).
+  process.exit(skipped.length > 0 ? 2 : 0);
 }
 
 if (process.env.RESEARCH_EVAL_LIBRARY_ONLY !== "1") await main();

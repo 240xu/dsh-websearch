@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.35.1 - 2026-11-30
+
+- Fix (harness): the runner now exits once the record is written. A run that hits
+  its deadline is abandoned rather than cancelled, so its socket or retry timer can
+  outlive the matrix; the spot check wrote all twelve runs and then hung until the
+  wrapper's `timeout` killed it (exit 124 with a complete file on disk). Exit is
+  `0`, or `2` when cells were skipped.
+
 ## 2.35.0 - 2026-11-30
 
 - Fix: stale answers leaked through holes in the time-sensitivity detector. The
