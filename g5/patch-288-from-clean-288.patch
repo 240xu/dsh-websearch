@@ -1614,7 +1614,7 @@ index 88dc8c3..9f58ec5 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..ef450a8 100644
+index 783cbe6..8d79500 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -23,16 +23,51 @@ window.__ModuleLoader__.load({
@@ -1753,7 +1753,7 @@ index 783cbe6..ef450a8 100644
 +			cacheTtlLabel: "缓存有效期（秒）",
 +			timeSensitiveCacheTtlLabel: "时效查询缓存（秒）",
 +			readerFallbackLabel: "PDF/二进制页面兜底",
-+			readerFallbackHint: "开启后 web_fetch 遇到无法解码的格式（PDF 等）会把 URL 交给 reader 服务取纯文本；默认关，因为会把目标 URL 发给第三方。",
++			readerFallbackHint: "开启后 web_fetch 遇到无法解码的格式（PDF 等），或 HTML 解码后正文不足 200 字符（整页由 JavaScript 渲染的空壳）时，会把 URL 交给 reader 服务取纯文本；默认关，因为会把目标 URL 发给第三方。",
 +			readerBaseURLLabel: "reader 服务地址",
 +			readerBaseURLHint: "默认 https://r.jina.ai；必须是 https 公网域名。",
 +			advancedTitle: "高级（一般不用改）",
@@ -1882,7 +1882,7 @@ index 783cbe6..ef450a8 100644
 +			cacheTtlLabel: "Cache TTL (s)",
 +			timeSensitiveCacheTtlLabel: "Fresh-query cache (s)",
 +			readerFallbackLabel: "PDF/binary fallback",
-+			readerFallbackHint: "When a page cannot be decoded (PDF and other binaries), web_fetch asks a reader service for plain text. Off by default because it sends the target URL to that service.",
++			readerFallbackHint: "When a page cannot be decoded (PDF and other binaries) or decodes to almost no text (a shell rendered by JavaScript), web_fetch asks a reader service for plain text. Off by default because it sends the target URL to that service.",
 +			readerBaseURLLabel: "Reader base URL",
 +			readerBaseURLHint: "Defaults to https://r.jina.ai; must be a public https host.",
 +			advancedTitle: "Advanced (rarely needed)",
@@ -4026,7 +4026,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 99230ce..4a22e46 100644
+index 99230ce..6173701 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -4208,7 +4208,7 @@ index 99230ce..4a22e46 100644
 +  // binaries). Off by default: enabling it sends the target URL to a third-party
 +  // reader service.
 +  readerFallback: z.boolean().default(false)
-+    .description("PDF/二进制页面的文本兜底【抓取】：开启后 web_fetch 遇到无法解码的格式会把 URL 交给 reader 服务取纯文本；默认关（会把目标 URL 发给第三方）"),
++    .description("PDF/二进制页面与 JS 空壳页的文本兜底【抓取】：开启后 web_fetch 遇到无法解码的格式、或 HTML 解码后正文不足 200 字符（整页由 JavaScript 渲染）时，会把 URL 交给 reader 服务取纯文本；默认关（会把目标 URL 发给第三方）"),
 +  readerBaseURL: z.string().default("https://r.jina.ai")
 +    .description("reader 服务地址【抓取】：reader 兜底使用的基础地址，默认 https://r.jina.ai；必须是 https 公网域名"),
 +  // Time-sensitive queries ("latest X", "price", "today") must not replay a
@@ -7922,10 +7922,10 @@ index 0000000..16d232f
 +}
 diff --git a/lib/web-fetch.js b/lib/web-fetch.js
 new file mode 100644
-index 0000000..cb9ac6c
+index 0000000..a04d47b
 --- /dev/null
 +++ b/lib/web-fetch.js
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,375 @@
 +// web-fetch.js — an anonymous HTTP(S) `WebFetchProvider` over the plugin's
 +// egress transport (`util/egress-fetch.js`), registered with
 +// `ctx.web.registerFetchProvider`.
@@ -8090,8 +8090,8 @@ index 0000000..cb9ac6c
 +    id: EGRESS_FETCH_PROVIDER_ID,
 +    title: "dsh-websearch · fetch",
 +    description: {
-+      en: "From the dsh-websearch plugin: free, and uses the plugin's egress transport (HTTP(S) proxy or the optional TLS forwarder). Can reach intranet and local addresses; does not run JavaScript or sign in. PDF and other binary formats fail unless the optional reader fallback is enabled.",
-+      zh: "来自 dsh-websearch 插件：免费，走本插件的出网通道（HTTP(S) 代理或可选 TLS forwarder）。可访问内网与本机；不执行 JavaScript、不处理登录。PDF 等二进制格式默认失败，开启 reader 兜底后可取纯文本。",
++      en: "From the dsh-websearch plugin: free, and uses the plugin's egress transport (HTTP(S) proxy or the optional TLS forwarder). Can reach intranet and local addresses; does not run JavaScript or sign in. PDF, binary formats and JavaScript-rendered shells fail or return almost no text unless the optional reader fallback is enabled.",
++      zh: "来自 dsh-websearch 插件：免费，走本插件的出网通道（HTTP(S) 代理或可选 TLS forwarder）。可访问内网与本机；不执行 JavaScript、不处理登录。PDF、二进制格式与 JS 渲染的空壳页默认失败或几乎无正文，开启 reader 兜底后可取纯文本。",
 +    },
 +
 +    available() {
@@ -8169,6 +8169,28 @@ index 0000000..cb9ac6c
 +  }
 +  return new WebError(`web fetch failed: ${error?.message ?? String(error)}`, "WEB_PROVIDER_ERROR", { cause: error });
 +}
++
++/**
++ * Visible text carried by an HTML document, with script/style bodies and tags
++ * removed. A page rendered entirely by JavaScript ships a large document and
++ * almost no text, which is what this measures.
++ * @param {string} html - decoded document.
++ * @returns {number} length of the whitespace-collapsed visible text.
++ */
++export function visibleTextLength(html) {
++  return String(html)
++    .replace(/<script[\s\S]*?<\/script>/gi, " ")
++    .replace(/<style[\s\S]*?<\/style>/gi, " ")
++    .replace(/<[^>]+>/g, " ")
++    .replace(/&[a-z#0-9]+;/gi, " ")
++    .replace(/\s+/g, " ")
++    .trim().length;
++}
++
++/** Below this the HTML is treated as a JavaScript shell, not content. */
++const SHELL_TEXT_THRESHOLD = 200;
++/** A reader answer shorter than this is not worth substituting for the shell. */
++const READER_MIN_CHARS = 400;
 +
 +/** Read, byte-cap, classify, and decode the response body. */
 +async function readBody(response, finalUrl, limits, signals) {
@@ -8250,6 +8272,32 @@ index 0000000..cb9ac6c
 +  if (text.length > limits.maxBodyChars) {
 +    text = text.slice(0, limits.maxBodyChars);
 +    truncated = true;
++  }
++  // A JavaScript-rendered page decodes as HTML but carries no text. With the
++  // reader enabled, ask it for the rendered text instead of returning a shell
++  // the model cannot use. Only swap when the reader is clearly richer.
++  if (kind === "html" && readerEnabled && visibleTextLength(text) < SHELL_TEXT_THRESHOLD) {
++    const base = String(readerBase ?? "");
++    if (invalidBaseURL(base) === undefined) {
++      try {
++        const readerSignal = AbortSignal.any([signals.caller, signals.timeout].filter((sig) => sig !== undefined));
++        const extracted = await readThroughProxy(finalUrl.toString(), base, readerSignal, limits);
++        if (extracted.length >= READER_MIN_CHARS) {
++          return {
++            url: finalUrl.toString(),
++            statusCode: response.status,
++            body: {
++              kind: "text",
++              content: `[extracted by reader; the raw HTML carried ${visibleTextLength(text)} characters of text because the page renders with JavaScript]\n${extracted}`,
++            },
++            truncated: extracted.length >= limits.maxBodyChars,
++          };
++        }
++      } catch {
++        // The shell is still a valid result; a failed fallback must not turn a
++        // successful fetch into an error.
++      }
++    }
 +  }
 +  return { url: finalUrl.toString(), statusCode: response.status, body: { kind, content: text }, truncated };
 +}

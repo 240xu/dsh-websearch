@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.32.0 - 2026-11-30
+
+- Fix: a JavaScript-rendered page returned a shell. `web_fetch` decodes HTML but
+  does not run scripts, so a single-page app answered `200 text/html` with
+  thousands of bytes of markup and almost no text (measured: `excalidraw.com`,
+  6,924 bytes of HTML, **79 characters** of visible text) — the fetch looked
+  successful and handed the model something unusable. The existing reader
+  fallback now also covers this case: when the decoded HTML carries fewer than
+  200 characters of visible text (scripts and styles stripped) and the reader is
+  enabled, the rendered text is substituted and labelled
+  `[extracted by reader; the raw HTML carried N characters of text because the
+  page renders with JavaScript]`. A reader answer under 400 characters is not an
+  improvement, so the shell is kept; a reader failure never turns a successful
+  fetch into an error.
+- The fallback is still opt-in (`readerFallback`, off by default) and still sends
+  the target URL to the third-party reader only when the plugin cannot read the
+  page itself. Descriptions and the card hint now name the shell case.
+- Tests: 383 → 387 (shell substitution, text-rich pages cost no second request,
+  thin reader answers are ignored, `visibleTextLength` ignores scripts/styles).
+- Eval: regression run with the reader off (the shipped default) — `balanced`
+  3.67 supported citations per answer with 2 fabricated, `thorough` 1.83 with 2.
+  Four of twelve runs hit the 120 s timeout during an upstream slowdown, so the
+  model-level numbers are inconclusive; the deterministic unit cases carry this
+  release (audit 178).
+
 ## 2.31.0 - 2026-11-30
 
 - Guidance: URLs must be copied character for character from the tool output.

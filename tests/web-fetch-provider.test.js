@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import {
   EGRESS_FETCH_PROVIDER_ID, createEgressFetchProvider, validateFetchUrl, isSameOrigin, classifyContentType,
-  unsupportedContentHint,
+  unsupportedContentHint, visibleTextLength,
 } from "../lib/web-fetch.js";
 
 const ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "DSH_EGRESS_FORWARDER"];
@@ -239,4 +239,64 @@ test("an invalid reader base URL is rejected instead of silently skipped", async
     provider.fetch({ url: `http://127.0.0.1:${port}/doc` }, AbortSignal.timeout(5000)),
     /reader base URL is invalid/,
   );
+});
+
+// --- JavaScript-rendered pages -------------------------------------------------
+//
+// A page rendered by JavaScript decodes as HTML and carries almost no text
+// (excalidraw.com: 6.9 KB of markup, 79 characters of text). With the reader
+// enabled the provider asks for the rendered text instead of returning a shell.
+const shellHtml = `<!doctype html><html><head><title>App</title><script src="/app.js"></script></head><body><div id="root"></div><script>window.__DATA__={}</script></body></html>`;
+const richHtml = `<!doctype html><html><body><h1>Release notes</h1><p>${"The plugin now reads PDFs through an optional reader fallback. ".repeat(12)}</p></body></html>`;
+
+test("a JavaScript shell is replaced by the reader's rendered text", async () => {
+  const port = await start((req, res) => {
+    if (req.url.startsWith("/reader/")) {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("Title: App\n\nMarkdown Content:\n" + "Rendered documentation text that the shell did not contain. ".repeat(20));
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(shellHtml);
+  });
+  const provider = createEgressFetchProvider({
+    resolveReader: () => ({ enabled: true, baseURL: `http://127.0.0.1:${port}/reader` }),
+  });
+  const out = await provider.fetch({ url: `http://127.0.0.1:${port}/app` }, AbortSignal.timeout(5000));
+  assert.equal(out.body.kind, "text", "the shell is replaced, not returned as html");
+  assert.match(out.body.content, /renders with JavaScript/);
+  assert.match(out.body.content, /Rendered documentation text/);
+});
+
+test("a page that already carries text is not sent to the reader", async () => {
+  let readerHits = 0;
+  const port = await start((req, res) => {
+    if (req.url.startsWith("/reader/")) { readerHits += 1; res.writeHead(200); res.end("x"); return; }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(richHtml);
+  });
+  const provider = createEgressFetchProvider({
+    resolveReader: () => ({ enabled: true, baseURL: `http://127.0.0.1:${port}/reader` }),
+  });
+  const out = await provider.fetch({ url: `http://127.0.0.1:${port}/docs` }, AbortSignal.timeout(5000));
+  assert.equal(out.body.kind, "html");
+  assert.equal(readerHits, 0, "a text-rich page must not cost a second request");
+});
+
+test("a reader that answers too little leaves the shell in place", async () => {
+  const port = await start((req, res) => {
+    if (req.url.startsWith("/reader/")) { res.writeHead(200, { "content-type": "text/plain" }); res.end("short"); return; }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(shellHtml);
+  });
+  const provider = createEgressFetchProvider({
+    resolveReader: () => ({ enabled: true, baseURL: `http://127.0.0.1:${port}/reader` }),
+  });
+  const out = await provider.fetch({ url: `http://127.0.0.1:${port}/app` }, AbortSignal.timeout(5000));
+  assert.equal(out.body.kind, "html", "a thin reader answer is not an improvement");
+});
+
+test("visible text ignores scripts and styles", () => {
+  assert.equal(visibleTextLength("<div></div><script>var x = 1</script>"), 0);
+  assert.ok(visibleTextLength("<p>hello world</p><style>p{}</style>") >= 10);
 });
