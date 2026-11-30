@@ -208,6 +208,9 @@ async function runTool(call, providers, signal, counters) {
         counters.searchMs += Date.now() - startedSearch;
         for (const source of result.sources.slice(0, RESULT_CAP)) {
           counters.toolUrls.add(source.url);
+          // Keep the text the result actually gave the model: grounding is about
+          // whether the answer's claim is supported by what the tools returned.
+          counters.toolText.set(source.url, `${source.title ?? ""} ${source.snippet ?? ""}`.trim());
           try { counters.uniqueHosts.add(new URL(source.url).host); } catch { /* malformed URL from a backend */ }
         }
         counters.sources += result.sources.length;
@@ -224,7 +227,15 @@ async function runTool(call, providers, signal, counters) {
     try {
       const out = await providers.fetch.fetch({ url }, signal);
       counters.toolUrls.add(url);
-      return `${out.statusCode} ${out.url}\n${String(out.body?.content ?? "").slice(0, 1800)}`;
+      // The fetch may land on a redirect target; the model cites what it was
+      // shown, so the final URL must count as resolvable too.
+      const landed = String(out.url ?? url);
+      counters.toolUrls.add(landed);
+      const body = String(out.body?.content ?? "").slice(0, 1800);
+      for (const key of new Set([url, landed])) {
+        counters.toolText.set(key, `${counters.toolText.get(key) ?? ""} ${body}`.trim());
+      }
+      return `${out.statusCode} ${out.url}\n${body}`;
     } catch (error) {
       return `fetch failed: ${String(error?.message ?? error).slice(0, 160)}`;
     }
@@ -232,15 +243,77 @@ async function runTool(call, providers, signal, counters) {
   return "unknown tool";
 }
 
+/** Content words of a passage, lowercased, length >= 3, no stopwords. */
+function contentWords(text) {
+  const stop = new Set(["the", "and", "for", "with", "that", "this", "from", "into", "than", "then", "they", "their", "there", "these", "those", "was", "were", "are", "has", "have", "had", "but", "not", "you", "your", "our", "its", "his", "her", "who", "what", "when", "where", "which", "why", "how", "all", "any", "can", "will", "would", "should", "could", "may", "might", "must", "shall", "does", "did", "doing", "done", "been", "being", "also", "just", "only", "very", "more", "most", "some", "such", "each", "other", "than", "then", "now", "new", "use", "used", "using"]);
+  return new Set((String(text).toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter((w) => !stop.has(w)));
+}
+
+/**
+ * Sentence-level citation support (audit 166 E1). A citation is grounded only
+ * when both halves hold: the URL appeared in a tool result, and the sentence
+ * citing it shares enough content words with what that source returned.
+ * URL-prefix matching alone counted a fabricated claim next to a real link as
+ * grounded, which is exactly the failure the guidance warns about.
+ */
+function citationSupport(sentence, sourceText) {
+  // Strip the link targets: their host/path tokens would otherwise dominate the
+  // claim and sink an otherwise well-sourced sentence.
+  const prose = String(sentence).replace(/\]\([^)]*\)/g, "]").replace(URL_RE, " ");
+  const claim = contentWords(prose);
+  const source = contentWords(sourceText);
+  // A bare citation line ("- [v12.25.1](url)") asserts nothing to verify.
+  if (claim.size < 3) return "unjudged";
+  if (source.size === 0) return "unsupported";
+  let hit = 0;
+  for (const word of claim) if (source.has(word)) hit += 1;
+  const ratio = hit / claim.size;
+  if (hit >= 2 && ratio >= 0.2) return "supported";
+  if (hit >= 1) return "partial";
+  return "unsupported";
+}
+
 function runMetrics(run) {
-  const cited = [...new Set(run.finalAnswer.match(URL_RE) ?? [])];
-  const grounded = cited.filter((url) => run.toolUrls.has(url) || [...run.toolUrls].some((toolUrl) => url.startsWith(toolUrl.replace(/\/$/, "")) || toolUrl.startsWith(url.replace(/\/$/, ""))));
+  const answer = run.finalAnswer ?? "";
+  const cited = [...new Set(answer.match(URL_RE) ?? [])];
+  const known = new Map();
+  for (const url of run.toolUrls) known.set(url, run.toolText?.get(url) ?? "");
+  const resolved = (url) => {
+    if (known.has(url)) return url;
+    for (const toolUrl of known.keys()) {
+      const a = toolUrl.replace(/\/$/, "");
+      const b = url.replace(/\/$/, "");
+      if (url.startsWith(a) || toolUrl.startsWith(b)) return toolUrl;
+    }
+    return undefined;
+  };
+  const sentences = answer.split(/(?<=[.!?。！？])\s+|\n+/).filter(Boolean);
+  const verdicts = new Map();
+  for (const url of cited) {
+    const sourceUrl = resolved(url);
+    if (sourceUrl === undefined) { verdicts.set(url, "fabricated"); continue; }
+    const sentence = sentences.find((line) => line.includes(url)) ?? "";
+    verdicts.set(url, citationSupport(sentence, known.get(sourceUrl) ?? ""));
+  }
+  const count = (verdict) => cited.filter((url) => verdicts.get(url) === verdict).length;
+  const supported = count("supported");
+  const partial = count("partial");
+  const unsupported = count("unsupported");
+  const unjudged = count("unjudged");
+  const fabricated = count("fabricated");
   return {
     ...run,
     citedUrls: cited.length,
-    groundedCitations: grounded.length,
-    ungroundedCitations: cited.length - grounded.length,
-    groundedRate: cited.length === 0 ? 0 : grounded.length / cited.length,
+    groundedCitations: supported,
+    // Kept for continuity with earlier recorded runs: URL-resolvable citations.
+    urlResolvableCitations: cited.length - fabricated,
+    partialCitations: partial,
+    unsupportedCitations: unsupported,
+    unjudgedCitations: unjudged,
+    fabricatedCitations: fabricated,
+    ungroundedCitations: cited.length - supported,
+    groundedRate: cited.length === 0 ? 0 : supported / cited.length,
+    fabricatedRate: cited.length === 0 ? 0 : fabricated / cited.length,
   };
 }
 
@@ -250,7 +323,7 @@ async function runOne(task, condition, providers) {
     { role: "system", content: systemPrompt(condition) },
     { role: "user", content: task.prompt },
   ];
-  const counters = { modelCalls: 0, toolCalls: 0, searchCalls: 0, queries: 0, duplicateQueries: 0, fetchCalls: 0, sources: 0, searchMs: 0, uniqueHosts: new Set(), promptTokens: 0, completionTokens: 0, toolUrls: new Set() };
+  const counters = { modelCalls: 0, toolCalls: 0, searchCalls: 0, queries: 0, duplicateQueries: 0, fetchCalls: 0, sources: 0, searchMs: 0, uniqueHosts: new Set(), promptTokens: 0, completionTokens: 0, toolUrls: new Set(), toolText: new Map() };
   const started = Date.now();
   let finalAnswer = "";
   let finished = false;
@@ -301,6 +374,7 @@ async function runOne(task, condition, providers) {
     completionTokens: counters.completionTokens,
     answerChars: finalAnswer.length,
     toolUrls: counters.toolUrls,
+    toolText: counters.toolText,
     finalAnswer,
   });
 }
@@ -321,6 +395,8 @@ function summarise(runs) {
       avgCitedUrls: avg("citedUrls"),
       avgGroundedRate: avg("groundedRate"),
       ungroundedTotal: rows.reduce((sum, run) => sum + run.ungroundedCitations, 0),
+      supportedTotal: rows.reduce((sum, run) => sum + run.groundedCitations, 0),
+      fabricatedTotal: rows.reduce((sum, run) => sum + run.fabricatedCitations, 0),
       duplicateQueries: rows.reduce((sum, run) => sum + run.duplicateQueries, 0),
       avgTokens: avg("promptTokens") + avg("completionTokens"),
       avgSearchMsPerCall: rows.length === 0 ? 0 : Number((rows.reduce((sum, run) => sum + run.searchMs, 0) / Math.max(1, rows.reduce((sum, run) => sum + run.searchCalls, 0))).toFixed(0)),
@@ -332,7 +408,54 @@ function summarise(runs) {
   return byTier;
 }
 
+/**
+ * Synthetic checks for the citation-support metric. `node scripts/research-eval.mjs --selftest`
+ * prints one line per case and exits non-zero when a verdict drifts.
+ */
+function selfTest() {
+  const cases = [
+    {
+      name: "supported: sentence words appear in the source text",
+      sentence: "pnpm 12.25.1 was published on 29 November 2026 by the release bot (https://github.com/pnpm/pnpm/releases/tag/v12.25.1).",
+      source: "pnpm/pnpm v12.25.1 Latest published 29 November 2026 release bot commits assets",
+      want: "supported",
+    },
+    {
+      name: "fabricated claim next to a real-looking link has no source text",
+      sentence: "The release doubles throughput and halves memory (https://example.com/never-returned).",
+      source: "",
+      want: "unsupported",
+    },
+    {
+      name: "bare citation line makes no claim",
+      sentence: "- [v12.25.1](https://github.com/pnpm/pnpm/releases/tag/v12.25.1)",
+      source: "pnpm/pnpm v12.25.1 Latest",
+      want: "unjudged",
+    },
+    {
+      name: "one shared content word is partial, not supported",
+      sentence: "Retrieval latency improved markedly under sustained load (https://a.example/1).",
+      source: "latency numbers",
+      want: "partial",
+    },
+  ];
+  let failed = 0;
+  for (const testCase of cases) {
+    const got = citationSupport(testCase.sentence, testCase.source);
+    const ok = got === testCase.want;
+    if (!ok) failed += 1;
+    console.log(`${ok ? "ok  " : "FAIL"} ${testCase.name}: ${got}${ok ? "" : ` (want ${testCase.want})`}`);
+  }
+  if (failed > 0) {
+    console.error(`${failed} citation-metric case(s) failed`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log(`${cases.length}/${cases.length} citation-metric cases pass`);
+}
+
 async function main() {
+  if (ARGS.selftest === true) { selfTest(); return; }
   if (API_KEY === undefined) throw new Error("AMR_KEY is required");
   const onlyTasks = typeof ARGS.tasks === "string" ? new Set(ARGS.tasks.split(",")) : undefined;
   const onlyTiers = typeof ARGS.conditions === "string" ? new Set(ARGS.conditions.split(",")) : undefined;
@@ -342,7 +465,7 @@ async function main() {
     const record = {
       model: MODEL, at: new Date().toISOString(), maxSteps: MAX_STEPS, maxTokens: MAX_TOKENS, maxResults: RESULT_CAP, partial: true,
       tasks: TASKS.map((task) => task.id), summary: summarise(runs),
-      runs: runs.map(({ finalAnswer, toolUrls, ...rest }) => ({ ...rest, toolUrls: [...toolUrls].length })),
+      runs: runs.map(({ finalAnswer, toolUrls, toolText, ...rest }) => ({ ...rest, toolUrls: [...toolUrls].length })),
       answers: runs.map((run) => ({ task: run.task, tier: run.tier, finalAnswer: run.finalAnswer })),
     };
     mkdirSync(dirname(OUT), { recursive: true });
@@ -359,14 +482,14 @@ async function main() {
       const run = await runOne(task, condition, providers);
       runs.push(run);
       writePartial();
-      console.log(`calls=${run.modelCalls} tools=${run.toolCalls} fetch=${run.fetchCalls} cites=${run.citedUrls} grounded=${run.groundedRate} hosts=${run.uniqueHosts} answer=${run.answerChars} ${run.elapsedMs}ms`);
+      console.log(`calls=${run.modelCalls} tools=${run.toolCalls} fetch=${run.fetchCalls} cites=${run.citedUrls} supported=${run.groundedCitations} fabricated=${run.fabricatedCitations} hosts=${run.uniqueHosts} answer=${run.answerChars} ${run.elapsedMs}ms`);
       }
     }
   }
   const summary = summarise(runs);
   const record = {
     model: MODEL, at: new Date().toISOString(), maxSteps: MAX_STEPS, maxTokens: MAX_TOKENS, maxResults: RESULT_CAP, tasks: TASKS.map((task) => task.id), summary,
-    runs: runs.map(({ finalAnswer, toolUrls, ...rest }) => ({ ...rest, toolUrls: [...toolUrls].length })),
+    runs: runs.map(({ finalAnswer, toolUrls, toolText, ...rest }) => ({ ...rest, toolUrls: [...toolUrls].length })),
     answers: runs.map((run) => ({ task: run.task, tier: run.tier, finalAnswer: run.finalAnswer })),
   };
   mkdirSync(dirname(OUT), { recursive: true });

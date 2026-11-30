@@ -1745,10 +1745,10 @@ index 88dc8c3..9f58ec5 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..7341dcd 100644
+index 783cbe6..af526e2 100644
 --- a/lib/client.js
 +++ b/lib/client.js
-@@ -23,16 +23,38 @@ window.__ModuleLoader__.load({
+@@ -23,16 +23,50 @@ window.__ModuleLoader__.load({
  			{ id: "deepseek", keyEnv: "DEEPSEEK_API_KEY", label: "DeepSeek" },
  			{ id: "anthropic", keyEnv: "ANTHROPIC_API_KEY", label: "Anthropic" },
  			{ id: "openai", keyEnv: "OPENAI_API_KEY", label: "OpenAI" },
@@ -1769,11 +1769,23 @@ index 783cbe6..7341dcd 100644
 +			intervention: ["official", "balanced", "thorough"],
  			recency: ["any", "day", "week", "month", "year"],
  			dedupStrategy: ["url", "url+title"],
++			tavilySearchDepth: ["basic", "advanced"],
  		};
++		/**
++		 * Advanced booleans rendered in the advanced grid. `forcedOff` marks the
++		 * two the official gear overrides, so the checkbox disables instead of
++		 * staging a value the provider would ignore.
++		 */
++		const ADVANCED_FLAGS = [
++			{ field: "breakerEnabled", labelKey: "breakerEnabledLabel", default: "true" },
++			{ field: "historyEnabled", labelKey: "historyEnabledLabel", default: "true" },
++			{ field: "multiQueryEnabled", labelKey: "multiQueryEnabledLabel", hintKey: "multiQueryHint", default: "false", forcedOff: true },
++			{ field: "deepCoverage", labelKey: "deepCoverageLabel", hintKey: "deepCoverageHint", default: "false", forcedOff: true },
++		];
  		/** Boolean settings staged as "true"/"false" strings by the selects. */
 -		const BOOLEAN_FIELDS = ["rerank", "safeSearch", "resultTelemetry"];
 -		const KEYLESS = BACKENDS.filter((b) => !b.keyEnv || b.optionalKey);
-+		const BOOLEAN_FIELDS = ["rerank", "safeSearch", "resultTelemetry", "resultHeader", "cacheEnabled", "researchGuidance"];
++		const BOOLEAN_FIELDS = ["rerank", "safeSearch", "resultTelemetry", "resultHeader", "cacheEnabled", "researchGuidance", "breakerEnabled", "historyEnabled", "multiQueryEnabled", "deepCoverage"];
 +		// resolveOptions forces these under official; a draft left behind would
 +		// be saved while having no runtime effect, and could block Save with an
 +		// invalid value the disabled control cannot correct.
@@ -1790,7 +1802,7 @@ index 783cbe6..7341dcd 100644
  		const KEYED = BACKENDS.filter((b) => b.keyEnv && !b.optionalKey);
  		const OPTIONAL_KEYS = BACKENDS.filter((b) => b.keyEnv && b.optionalKey);
  
-@@ -45,18 +67,41 @@ window.__ModuleLoader__.load({
+@@ -45,18 +79,41 @@ window.__ModuleLoader__.load({
  			deepseek: "https://platform.deepseek.com/api_keys",
  			anthropic: "https://console.anthropic.com/settings/keys",
  			openai: "https://platform.openai.com/api-keys",
@@ -1833,7 +1845,7 @@ index 783cbe6..7341dcd 100644
  			save: "保存",
  			discard: "放弃修改",
  			dirty: "有未保存修改",
-@@ -67,12 +112,22 @@ window.__ModuleLoader__.load({
+@@ -67,12 +124,22 @@ window.__ModuleLoader__.load({
  			overridden: "已自定义",
  			keyLabel: "{id} API Key",
  			getKey: "获取 Key ↗",
@@ -1858,7 +1870,7 @@ index 783cbe6..7341dcd 100644
  			shapingTitle: "结果策略",
  			recencyLabel: "时间范围",
  			langLabel: "搜索语言",
-@@ -90,22 +145,79 @@ window.__ModuleLoader__.load({
+@@ -90,22 +157,96 @@ window.__ModuleLoader__.load({
  			dedupTitle: "链接 + 标题（合并转载）",
  			langPlaceholder: "如 en、zh-CN，留空为默认",
  						envProvided: "环境变量提供",			readOnly: "只读，无需填写",			conflict: "设置已在其他端被修改，请重试",			keyFailed: "该 Key 保存失败",
@@ -1870,6 +1882,23 @@ index 783cbe6..7341dcd 100644
 +			cacheLabel: "结果缓存",
 +			cacheTtlLabel: "缓存有效期（秒）",
 +			timeSensitiveCacheTtlLabel: "时效查询缓存（秒）",
++			advancedTitle: "高级（一般不用改）",
++			advancedHint: "这些开关默认已按档位调好；只有排查问题或自建后端时才需要动。",
++			breakerEnabledLabel: "熔断器",
++			breakerThresholdLabel: "熔断阈值（次）",
++			breakerCooldownLabel: "熔断冷却（毫秒）",
++			historyEnabledLabel: "搜索历史（诊断用）",
++			multiQueryEnabledLabel: "多查询融合（实验）",
++			multiQueryHint: "把对比/并列类查询拆成 2-3 个变体再融合；档位 official 会强制关。",
++			deepCoverageLabel: "深度覆盖（实验）",
++			deepCoverageHint: "对复杂查询追加后台补充查询；档位 official 会强制关。",
++			includeDomainsLabel: "只包含这些域名",
++			includeDomainsHint: "逗号或空格分隔，最多 20 个；仅 OpenAI/Anthropic/Ark 原生后端生效。",
++			excludeDomainsLabel: "排除这些域名",
++			excludeDomainsHint: "逗号或空格分隔，最多 20 个；include 优先。",
++			tavilySearchDepthLabel: "Tavily 搜索深度",
++			tavilyBasic: "basic（快）",
++			tavilyAdvanced: "advanced（更全）",
 +			timeSensitiveCacheTtlHint: "含 latest/newest/today/价格/汇率/天气 等时效词的查询单独用这个有效期（默认 300 秒）；到期即重新搜索，0 = 这类查询完全不缓存。",
 +			cacheTtlHint: "30 秒的整数倍；0 = 不缓存（no-store）",
 +			cacheOffHint: "结果缓存关闭时此项不生效。",
@@ -1941,7 +1970,7 @@ index 783cbe6..7341dcd 100644
  			save: "Save",
  			discard: "Discard",
  			dirty: "Unsaved changes",
-@@ -116,12 +228,22 @@ window.__ModuleLoader__.load({
+@@ -116,12 +257,22 @@ window.__ModuleLoader__.load({
  			overridden: "customized",
  			keyLabel: "{id} API Key",
  			getKey: "Get key ↗",
@@ -1966,7 +1995,7 @@ index 783cbe6..7341dcd 100644
  			shapingTitle: "Result shaping",
  			recencyLabel: "Recency",
  			langLabel: "Language",
-@@ -142,15 +264,52 @@ window.__ModuleLoader__.load({
+@@ -142,15 +293,69 @@ window.__ModuleLoader__.load({
  			readOnly: "read-only, nothing to fill",
  			conflict: "Changed elsewhere - please retry",
  			keyFailed: "failed to save this key",
@@ -1978,6 +2007,23 @@ index 783cbe6..7341dcd 100644
 +			cacheLabel: "Result cache",
 +			cacheTtlLabel: "Cache TTL (s)",
 +			timeSensitiveCacheTtlLabel: "Fresh-query cache (s)",
++			advancedTitle: "Advanced (rarely needed)",
++			advancedHint: "The gear already sets these; touch them when diagnosing or wiring your own backends.",
++			breakerEnabledLabel: "Circuit breaker",
++			breakerThresholdLabel: "Breaker threshold (failures)",
++			breakerCooldownLabel: "Breaker cooldown (ms)",
++			historyEnabledLabel: "Search history (diagnostics)",
++			multiQueryEnabledLabel: "Multi-query fusion (experimental)",
++			multiQueryHint: "Splits comparison/list queries into 2-3 variants before fusing; the official gear forces it off.",
++			deepCoverageLabel: "Deep coverage (experimental)",
++			deepCoverageHint: "Adds background follow-up queries for complex queries; the official gear forces it off.",
++			includeDomainsLabel: "Only these domains",
++			includeDomainsHint: "Comma or space separated, up to 20; only the OpenAI/Anthropic/Ark native backends honour it.",
++			excludeDomainsLabel: "Exclude these domains",
++			excludeDomainsHint: "Comma or space separated, up to 20; include wins.",
++			tavilySearchDepthLabel: "Tavily search depth",
++			tavilyBasic: "basic (fast)",
++			tavilyAdvanced: "advanced (broader)",
 +			timeSensitiveCacheTtlHint: "Queries with recency intent (latest/newest/today/price/exchange rate/weather…) use this shorter TTL (default 300s) so they never replay an older answer; 0 disables caching for them.",
 +			cacheTtlHint: "Multiple of 30 s; 0 disables the cache (no-store).",
 +			cacheOffHint: "Ignored while the result cache is off.",
@@ -2022,7 +2068,7 @@ index 783cbe6..7341dcd 100644
  		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=\"dsh-websearch/card\"]") === null) {
  			const tag = document.createElement("style");
  			tag.dataset.plugin = "@240xu/dsh-websearch";
-@@ -188,17 +347,70 @@ window.__ModuleLoader__.load({
+@@ -188,17 +393,70 @@ window.__ModuleLoader__.load({
  					user: undefined,
  					revision: undefined,
  					mode: "routes",
@@ -2097,7 +2143,7 @@ index 783cbe6..7341dcd 100644
  					return;
  				}
  				this.store.set({
-@@ -209,20 +421,32 @@ window.__ModuleLoader__.load({
+@@ -209,20 +467,32 @@ window.__ModuleLoader__.load({
  					user: payload.user,
  					revision: payload.revision,
  					mode: "routes",
@@ -2135,7 +2181,7 @@ index 783cbe6..7341dcd 100644
  				const expectedRevision = this.store.getSnapshot().revision;
  				const response = await fetch("/api/unified-search/settings", {
  					method: "POST",
-@@ -236,17 +460,27 @@ window.__ModuleLoader__.load({
+@@ -236,17 +506,27 @@ window.__ModuleLoader__.load({
  				if (!response.ok || payload === undefined || payload.ok !== true) {
  					throw new Error(payload !== undefined && payload.error !== undefined ? String(payload.error) : "settings request failed (" + response.status + ")");
  				}
@@ -2163,7 +2209,7 @@ index 783cbe6..7341dcd 100644
  		class UnifiedSearchCardController {
  			constructor(scope, connection, remote) {
  				this.scope = scope;
-@@ -258,11 +492,32 @@ window.__ModuleLoader__.load({
+@@ -258,11 +538,32 @@ window.__ModuleLoader__.load({
  				this.saving = false;
  				this.failed = false;
  				this.conflict = false;
@@ -2197,7 +2243,7 @@ index 783cbe6..7341dcd 100644
  			}
  
  			sectionValue(field) {
-@@ -276,15 +531,34 @@ window.__ModuleLoader__.load({
+@@ -276,15 +577,34 @@ window.__ModuleLoader__.load({
  				return { text: staged.clear ? "" : staged.text, overridden: !staged.clear };
  			}
  
@@ -2232,7 +2278,7 @@ index 783cbe6..7341dcd 100644
  					savedAt: this.savedAt,
  					stagedText: (field) => {
  						const s = this.staged.get(field);
-@@ -292,59 +566,242 @@ window.__ModuleLoader__.load({
+@@ -292,59 +612,242 @@ window.__ModuleLoader__.load({
  					},
  					conflict: this.conflict,
  					failedKeys: [...this.failedKeys].map(([ref, reason]) => ({ ref, reason })),
@@ -2262,16 +2308,16 @@ index 783cbe6..7341dcd 100644
 +				this.dropTierDrafts({ intervention: tier });
 +				this.store.set(this.projection());
 +			}
-+
+ 
+-			edit(field, text) { this.savedAt = 0; this.staged.set(field, { text }); this.republish(); }
+-			reset(field) { this.staged.delete(field); this.republish(); }
+-			editKey(envRef, text) { this.savedAt = 0; this.stagedKeys.set(envRef, { text }); this.republish(); }
 +			/** Detach from the host scope; late responses must not publish. */
 +			dispose() {
 +				this.disposed = true;
 +				if (typeof this.unsubscribe === "function") this.unsubscribe();
 +			}
- 
--			edit(field, text) { this.savedAt = 0; this.staged.set(field, { text }); this.republish(); }
--			reset(field) { this.staged.delete(field); this.republish(); }
--			editKey(envRef, text) { this.savedAt = 0; this.stagedKeys.set(envRef, { text }); this.republish(); }
++
 +			/** Re-read the settings snapshot (used by the unavailable-state retry). */
 +			reload() {
 +				return typeof this.scope.load === "function" ? this.scope.load() : undefined;
@@ -2497,7 +2543,7 @@ index 783cbe6..7341dcd 100644
  					return;
  				}
  				throw new Error("credentials service unavailable");
-@@ -354,73 +811,186 @@ window.__ModuleLoader__.load({
+@@ -354,73 +857,188 @@ window.__ModuleLoader__.load({
  				for (const b of BACKENDS) if (b.keyEnv) this.readCredential(b.keyEnv);
  			}
  
@@ -2578,8 +2624,10 @@ index 783cbe6..7341dcd 100644
  								backendTimeoutMs: [1000, 120000],
 +								cacheTtl: [0, 86400],
 +								timeSensitiveCacheTtl: [0, 86400],
++								breakerThreshold: [1, 20],
++								breakerCooldownMs: [1000, 3600000],
  							};
-+							const STEP = { numResults: 1, concurrency: 1, backendTimeoutMs: 1000, cacheTtl: 30, timeSensitiveCacheTtl: 30 };
++							const STEP = { numResults: 1, concurrency: 1, backendTimeoutMs: 1000, cacheTtl: 30, timeSensitiveCacheTtl: 30, breakerThreshold: 1, breakerCooldownMs: 1000 };
  							const [lo, hi] = BOUNDS[field] ?? [-Infinity, Infinity];
 -							if (!Number.isFinite(num) || num < lo || num > hi) { this.failed = true; this.failedFields.add(field); continue; }
 -							await this.scope.set(field, num);
@@ -2701,7 +2749,7 @@ index 783cbe6..7341dcd 100644
  			inject() {
  				// Slot contract: hooks.{name} must be an observable store; the renderer
  				// converts it into props.use{Name} (observableHook). Actions go top-level.
-@@ -431,12 +1001,15 @@ window.__ModuleLoader__.load({
+@@ -431,12 +1049,15 @@ window.__ModuleLoader__.load({
  					reset: (f) => this.reset(f),
  					editKey: (r, t) => this.editKey(r, t),
  					save: () => this.save(),
@@ -2719,7 +2767,7 @@ index 783cbe6..7341dcd 100644
  		function ToggleRow(props) {
  			const b = props.backend;
  			// The Host serves schema-resolved values, so defaults arrive materialized;
-@@ -444,16 +1017,92 @@ window.__ModuleLoader__.load({
+@@ -444,16 +1065,92 @@ window.__ModuleLoader__.load({
  			const checked = props.value === true;
  			// Status dot: green keyless-or-keyed, amber enabled-but-key-missing.
  			const needsKey = !!b.keyEnv && !b.optionalKey && !props.keyConfigured;
@@ -2820,7 +2868,7 @@ index 783cbe6..7341dcd 100644
  			] });
  		}
  
-@@ -463,6 +1112,9 @@ window.__ModuleLoader__.load({
+@@ -463,6 +1160,9 @@ window.__ModuleLoader__.load({
  				react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: props.label }) }),
  				react_jsx_runtime.jsx("select", {
  					className: "wsc-input",
@@ -2830,7 +2878,7 @@ index 783cbe6..7341dcd 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,181 +1124,486 @@ window.__ModuleLoader__.load({
+@@ -472,171 +1172,497 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -3027,11 +3075,7 @@ index 783cbe6..7341dcd 100644
 +				state.readErrors.length > 0 && react_jsx_runtime.jsxs("div", { role: "status", "aria-live": "polite", className: "wsc-warn", style: { margin: 0, fontSize: 12, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
 +					react_jsx_runtime.jsx("span", { children: t("credentialsReadFailed", { n: state.readErrors.length }) }),
 +					react_jsx_runtime.jsx("button", { type: "button", className: "wsc-btn wsc-btnGhost", style: { height: 26, padding: "0 8px", fontSize: 11 }, onClick: () => onRetryCredentials(), children: t("retryCredentials") }),
- 				] }),
--				react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, opacity: .65 }, children: props.t("description") }),
--				(enabledCount === 0) && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, color: "#e6a700" }, children: props.t("fallbackHint") }),
--				(state.writable === false) && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, color: "#e6a700" }, children: props.t("readOnlyScope") }),
--				react_jsx_runtime.jsx("h5", { className: "wsc-sectionTitle", children: props.t("groupFree") }),
++				] }),
 +				hasOverride && react_jsx_runtime.jsxs("div", { id: "wsc-override-hint", className: "wsc-warn", style: { margin: 0, fontSize: 12, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
 +					react_jsx_runtime.jsx("span", { children: overrideSource === "base" ? t("overrideBaseHint") : t("overrideHint") }),
 +					overrideSource === "user" && react_jsx_runtime.jsx("button", {
@@ -3041,7 +3085,11 @@ index 783cbe6..7341dcd 100644
 +						children: overrideClearing ? t("overrideClearing") : t("clearOverride"),
 +					}),
 +					overrideFailed && react_jsx_runtime.jsx("span", { className: "wsc-error", role: "status", "aria-live": "polite", children: t("overrideFailed") }),
-+				] }),
+ 				] }),
+-				react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, opacity: .65 }, children: props.t("description") }),
+-				(enabledCount === 0) && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, color: "#e6a700" }, children: props.t("fallbackHint") }),
+-				(state.writable === false) && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, color: "#e6a700" }, children: props.t("readOnlyScope") }),
+-				react_jsx_runtime.jsx("h5", { className: "wsc-sectionTitle", children: props.t("groupFree") }),
 +				(!hasOverride && enabledCount === 0) && react_jsx_runtime.jsx("p", { className: "wsc-warn", style: { margin: 0, fontSize: 12 }, children: t("fallbackHint") }),
 +				(state.writable === false) && react_jsx_runtime.jsx("p", { className: "wsc-warn", style: { margin: 0, fontSize: 12 }, children: t("readOnlyScope") }),
 +			] });
@@ -3249,14 +3297,39 @@ index 783cbe6..7341dcd 100644
 -					}),
 +					react_jsx_runtime.jsx(SelectField, { label: t("recencyLabel"), value: selVal("recency", "any"), options: recencyOptions, onChange: (v) => card.edit("recency", v) }),
 +					react_jsx_runtime.jsx(SelectField, { label: t("dedupLabel"), value: selVal("dedupStrategy", "url"), options: dedupOptions, onChange: (v) => card.edit("dedupStrategy", v) }),
+ 				] }),
+-				react_jsx_runtime.jsx("h4", { className: "wsc-sectionTitle", children: props.t("keysTitle") }),
+-				react_jsx_runtime.jsx("div", { className: "wsc-grid", children: BACKENDS.filter((b) => b.keyEnv && !b.optionalKey).map((b) =>
++				react_jsx_runtime.jsx("h4", { className: "wsc-sectionTitle", children: t("advancedTitle") }),
++				react_jsx_runtime.jsx("p", { className: "wsc-hint", children: t("advancedHint") }),
++				react_jsx_runtime.jsxs("div", { className: "wsc-grid", children: [
++					// Advanced knobs used to be config-file only, which is what made
++					// "where is this option?" reports possible. Every Config field the
++					// provider reads is now reachable from the card.
++					react_jsx_runtime.jsxs("div", { children: [
++						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("breakerThresholdLabel") }) }),
++						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-breakerThreshold", "aria-label": t("breakerThresholdLabel"), "aria-invalid": state.failedFields.includes("breakerThreshold") || undefined, value: state.stagedText("breakerThreshold") ?? String(state.value.breakerThreshold ?? ""), onChange: (e) => card.edit("breakerThreshold", e.target.value), inputMode: "numeric" }),
++					] }),
++					react_jsx_runtime.jsxs("div", { children: [
++						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("breakerCooldownLabel") }) }),
++						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-breakerCooldownMs", "aria-label": t("breakerCooldownLabel"), "aria-invalid": state.failedFields.includes("breakerCooldownMs") || undefined, value: state.stagedText("breakerCooldownMs") ?? String(state.value.breakerCooldownMs ?? ""), onChange: (e) => card.edit("breakerCooldownMs", e.target.value), inputMode: "numeric" }),
++					] }),
++					react_jsx_runtime.jsxs("div", { children: [
++						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("includeDomainsLabel") }) }),
++						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-includeDomains", "aria-label": t("includeDomainsLabel"), "aria-describedby": "wsc-includeDomains-hint", value: state.stagedText("includeDomains") ?? String(state.value.includeDomains ?? ""), onChange: (e) => card.edit("includeDomains", e.target.value) }),
++						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-includeDomains-hint", children: t("includeDomainsHint") }),
++					] }),
+ 					react_jsx_runtime.jsxs("div", { children: [
++						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("excludeDomainsLabel") }) }),
++						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-excludeDomains", "aria-label": t("excludeDomainsLabel"), "aria-describedby": "wsc-excludeDomains-hint", value: state.stagedText("excludeDomains") ?? String(state.value.excludeDomains ?? ""), onChange: (e) => card.edit("excludeDomains", e.target.value) }),
++						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-excludeDomains-hint", children: t("excludeDomainsHint") }),
++					] }),
++					react_jsx_runtime.jsx(SelectField, { label: t("tavilySearchDepthLabel"), value: selVal("tavilySearchDepth", "basic"), options: [{ value: "basic", label: t("tavilyBasic") }, { value: "advanced", label: t("tavilyAdvanced") }], onChange: (v) => card.edit("tavilySearchDepth", v) }),
 +					react_jsx_runtime.jsx(SelectField, { label: t("rerankLabel"), value: thorough ? "true" : selVal("rerank", "false"), options: boolOptions, disabled: officialLocked("rerank") || thorough, describedBy: official || thorough ? "wsc-intervention-hint" : undefined, onChange: (v) => card.edit("rerank", v) }),
 +					react_jsx_runtime.jsx(SelectField, { label: t("safeSearchLabel"), value: selVal("safeSearch", "true"), options: boolOptions, onChange: (v) => card.edit("safeSearch", v) }),
 +					react_jsx_runtime.jsx(SelectField, { label: t("telemetryLabel"), value: selVal("resultTelemetry", "true"), options: boolOptions, disabled: officialLocked("resultTelemetry"), describedBy: official ? "wsc-intervention-hint" : undefined, onChange: (v) => card.edit("resultTelemetry", v) }),
 +					react_jsx_runtime.jsx(SelectField, { label: t("resultHeaderLabel"), value: selVal("resultHeader", "true"), options: boolOptions, disabled: officialLocked("resultHeader"), describedBy: official ? "wsc-intervention-hint" : undefined, onChange: (v) => card.edit("resultHeader", v) }),
- 				] }),
--				react_jsx_runtime.jsx("h4", { className: "wsc-sectionTitle", children: props.t("keysTitle") }),
--				react_jsx_runtime.jsx("div", { className: "wsc-grid", children: BACKENDS.filter((b) => b.keyEnv && !b.optionalKey).map((b) =>
--					react_jsx_runtime.jsxs("div", { children: [
++				] }),
 +			] });
 +		}
 +
@@ -3355,15 +3428,15 @@ index 783cbe6..7341dcd 100644
 +						state.partialApplied > 0 && react_jsx_runtime.jsx("span", { className: "wsc-status wsc-error", children: t("savePartial", { n: state.partialApplied }) }),
 +						state.droppedDrafts > 0 && react_jsx_runtime.jsx("span", { className: "wsc-status wsc-warn", children: t("draftsDropped", { n: state.droppedDrafts }) }),
 +						state.toggleFailed && react_jsx_runtime.jsx("span", { className: "wsc-status wsc-error", children: t("toggleFailed") + (state.toggleConflict ? " — " + t("conflict") : "") }),
-+						(state.failedFields.length > 0) && react_jsx_runtime.jsx("span", { className: "wsc-status wsc-warn", children: t("invalidFields") + " " + state.failedFields.map((f) => t({ cacheTtl: "cacheTtlLabel", timeSensitiveCacheTtl: "timeSensitiveCacheTtlLabel", backendTimeoutMs: "timeoutLabel", numResults: "numResultsLabel", concurrency: "concurrencyLabel" }[f] ?? f)).join(", ") }),
++						(state.failedFields.length > 0) && react_jsx_runtime.jsx("span", { className: "wsc-status wsc-warn", children: t("invalidFields") + " " + state.failedFields.map((f) => t({ cacheTtl: "cacheTtlLabel", timeSensitiveCacheTtl: "timeSensitiveCacheTtlLabel", breakerThreshold: "breakerThresholdLabel", breakerCooldownMs: "breakerCooldownLabel", backendTimeoutMs: "timeoutLabel", numResults: "numResultsLabel", concurrency: "concurrencyLabel" }[f] ?? f)).join(", ") }),
 +						state.conflict && react_jsx_runtime.jsx("span", { className: "wsc-status wsc-warn", children: t("conflictHint") }),
 +						!state.failed && !state.saving && state.savedAt > 0 && react_jsx_runtime.jsx("span", { className: "wsc-status", children: t("savedOk") }),
 +					] }),
 +					state.conflict && react_jsx_runtime.jsx("button", { className: "wsc-btn wsc-btnGhost", disabled: state.saving, onClick: () => card.retry(), children: t("retry") }),
- 				] }),
- 			] });
- 		}
- 
++				] }),
++			] });
++		}
++
 +		function UnifiedSearchSection(props) {
 +			const state = props.useUnifiedSearchCard((snapshot) => snapshot);
 +			const card = { edit: props.edit, setToggle: props.setToggle, reset: props.reset, editKey: props.editKey, save: props.save, discard: props.discard, retry: props.retry, clearOverride: props.clearOverride, retryCredentials: props.retryCredentials };
@@ -3425,14 +3498,12 @@ index 783cbe6..7341dcd 100644
 +					react_jsx_runtime.jsx(BackendToggles, { state, card, toggleField, overridden, overrideIds, t: props.t }),
 +					react_jsx_runtime.jsx(CustomBackendsEditor, { state, card, t: props.t }),
 +					react_jsx_runtime.jsx(SettingsFields, { state, card, t: props.t }),
-+				] }),
+ 				] }),
 +				react_jsx_runtime.jsx(OptionalKeysAndActions, { state, card, t: props.t }),
-+			] });
-+		}
-+
- 		/**
- 		 * Plugin entry: register the card into the settings plugins page.
- 		 * Compatibility: the legacy `settingsScope` client service was removed on
+ 			] });
+ 		}
+ 
+@@ -646,7 +1672,12 @@ window.__ModuleLoader__.load({
  		 * the 0.2.x line; the card binds whichever data source the build offers
  		 * (see selectBridge) and registers the section unconditionally.
  		 */
@@ -3446,7 +3517,7 @@ index 783cbe6..7341dcd 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -672,12 +1629,15 @@ window.__ModuleLoader__.load({
+@@ -672,12 +1703,15 @@ window.__ModuleLoader__.load({
  				ctx.get("connection"),
  				ctx.get("remote"),
  			);
@@ -3463,7 +3534,7 @@ index 783cbe6..7341dcd 100644
  				} catch (_noEventFace) { /* this build does not forward that event */ }
  			}
  			// Re-read when another client saves this namespace (settings document
-@@ -705,22 +1665,25 @@ window.__ModuleLoader__.load({
+@@ -705,22 +1739,25 @@ window.__ModuleLoader__.load({
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });

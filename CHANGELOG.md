@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.25.0 - 2026-11-30
+
+- Settings: an **Advanced** section now exposes the nine knobs that were
+  profile-only (`breakerThreshold`, `breakerCooldownMs`, `breakerEnabled`,
+  `historyEnabled`, `multiQueryEnabled`, `deepCoverage`, `includeDomains`,
+  `excludeDomains`, `tavilySearchDepth`). The two experimental flags disable
+  themselves under the `official` gear, matching how the tier already overrides
+  other fields.
+- Tests: `tests/config-coverage.test.js` gates the reverse problem — every
+  `Config` field must have a description and either a card control or a
+  documented profile-only reason, and every per-backend field must resolve to a
+  backend the card renders. Suite 362.
+- Eval: the citation metric now checks sentence-level support against the text
+  the tool actually returned, instead of URL-prefix matching. `--selftest`
+  runs four synthetic cases (supported / unsupported / unjudged / partial).
+- Docs: the README's aggregation claim is corrected. A 24-run re-measurement
+  (2 repetitions per condition, `maxResults: 8`) shows the single keyless
+  backend has the highest supported-citation rate (0.94 vs 0.64–0.75) and zero
+  fabricated citations; aggregation increases source breadth (6.2 → 8.7/11.5
+  unique hosts) but not citation quality. The earlier 3-run conclusion was
+  noise (audit 169).
+
 ## 2.24.0 - 2026-11-30
 
 - Fix: a time-sensitive query ("latest X", "price", "today's weather", 最新/价格/
