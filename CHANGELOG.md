@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.27.0 - 2026-11-30
+
+- Fix: `web_fetch` rejected binary payloads with `unsupported content type
+  "application/pdf; qs=0.001"`, which says what failed but not what to do. The
+  error now strips media-type parameters, names the format, and points at the
+  actionable alternative — for PDFs "look for an HTML version of the same page
+  (blog post, changelog, release notes)", with separate wording for media files
+  and archive downloads.
+- Tests: `tests/config-coverage.test.js` gains a gate that every `Config` field
+  is read outside its own schema declaration, so a declared-but-inert setting
+  (the failure class reported in #7) fails the suite. Suite 366.
+- Eval: the baseline gains the missing 2x2 cell (one backend + guidance).
+  Standard guidance takes supported citations per answer from 2.83 to 4.00 with
+  a single backend, while aggregation does not raise them (2.83 to 2.50 with no
+  guidance, 4.00 to 3.00 with guidance) — the gear is the answer-quality lever,
+  the backend set is the coverage lever. The harness also reports
+  `avgSupportedCitations` because the per-citation rate rewards citing fewer
+  URLs (audit 172).
+
 ## 2.26.0 - 2026-11-30
 
 - Guidance: an answer that used a tool must now carry at least one markdown link

@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import {
   EGRESS_FETCH_PROVIDER_ID, createEgressFetchProvider, validateFetchUrl, isSameOrigin, classifyContentType,
+  unsupportedContentHint,
 } from "../lib/web-fetch.js";
 
 const ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "DSH_EGRESS_FORWARDER"];
@@ -154,4 +155,21 @@ test("a caller abort and a provider timeout use the seam's codes", async () => {
     ),
     /web fetch timed out/,
   );
+});
+
+// A bare MIME string left the caller with no next step: "unsupported content
+// type application/pdf" says what failed, not what to do. The message now names
+// the format and the alternative the caller can act on.
+test("an unsupported content type names the format and the next step", () => {
+  for (const [header, expect] of [
+    ["application/pdf; qs=0.001", /HTML version/],
+    ["application/pdf", /HTML version/],
+    ["image/png", /returns text only/],
+    ["application/octet-stream", /download, not a document/],
+    ["application/vnd.ms-excel", /binary or unknown format/],
+  ]) {
+    const hint = unsupportedContentHint(header);
+    assert.match(hint, expect, header);
+    assert.doesNotMatch(hint, /qs=|charset=/, "the media-type parameters are stripped before the hint");
+  }
 });

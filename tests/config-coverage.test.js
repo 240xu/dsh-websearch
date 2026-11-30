@@ -42,6 +42,29 @@ const CONFIG_ONLY = new Map([
   ["customBackendErrors", "diagnostic output of customBackends validation"],
 ]);
 
+test("every Config field is read outside its own schema declaration", () => {
+  // A field declared in the schema but never read is an inert setting — the
+  // failure class reported in #7, where every value silently fell back to its
+  // default. Strip the z.object({...}) block and require the key to appear in
+  // the rest of the module.
+  const index = readFileSync(new URL("../lib/index.js", import.meta.url), "utf8");
+  const start = index.indexOf("export const Config = z.object({");
+  assert.notEqual(start, -1, "Config declaration moved; update this gate");
+  const end = index.indexOf("\n});", start);
+  assert.notEqual(end, -1, "Config declaration end not found");
+  const outside = index.slice(0, start) + index.slice(end);
+  // The four per-backend families are read through template literals
+  // (`enable${Cap}`, `${id}ApiKeyEnv`, `${id}BaseURL`, `${id}Model`), so a member
+  // counts as read when its family template is present.
+  const FAMILY_TEMPLATES = ["`enable${", "`${id}ApiKeyEnv`", "`${id}BaseURL`", "`${id}Model`"];
+  const inert = KEYS.filter((key) => {
+    if (outside.includes(key)) return false;
+    if (familyBackendId(key) === undefined) return true;
+    return !FAMILY_TEMPLATES.some((tpl) => outside.includes(tpl));
+  });
+  assert.deepEqual(inert, [], `Config fields read nowhere outside the schema: ${inert.join(", ")}`);
+});
+
 test("every Config field is either in the card or explicitly profile-only", () => {
   const unexplained = KEYS.filter((key) => !CLIENT.includes(key)
     && !CONFIG_ONLY.has(key)

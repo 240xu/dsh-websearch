@@ -65,6 +65,14 @@ const CONDITIONS = [
     note: "single backend, no aggregation, official provider semantics (Exa keyless pool is rate-limited on this host)",
   },
   {
+    id: "parallel-guidance",
+    backends: ["parallel"],
+    providerIntervention: "balanced",
+    guidance: STANDARD_GUIDANCE_TEXT,
+    skill: false,
+    note: "single backend + balanced guidance: isolates the guidance variable (audit 169 confound)",
+  },
+  {
     id: "official",
     backends: ["parallel", "tinyfish"],
     providerIntervention: "official",
@@ -394,6 +402,10 @@ function summarise(runs) {
       avgSources: avg("sources"),
       avgCitedUrls: avg("citedUrls"),
       avgGroundedRate: avg("groundedRate"),
+      // Citations per answer that were both resolvable and supported by the
+      // source text. The rate alone rewards citing fewer URLs, so the count is
+      // the metric that shows what guidance buys (audit 172).
+      avgSupportedCitations: avg("groundedCitations"),
       ungroundedTotal: rows.reduce((sum, run) => sum + run.ungroundedCitations, 0),
       supportedTotal: rows.reduce((sum, run) => sum + run.groundedCitations, 0),
       fabricatedTotal: rows.reduce((sum, run) => sum + run.fabricatedCitations, 0),

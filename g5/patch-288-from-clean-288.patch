@@ -7713,10 +7713,10 @@ index 0000000..16d232f
 +}
 diff --git a/lib/web-fetch.js b/lib/web-fetch.js
 new file mode 100644
-index 0000000..bc38b60
+index 0000000..7a64be8
 --- /dev/null
 +++ b/lib/web-fetch.js
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,240 @@
 +// web-fetch.js — an anonymous HTTP(S) `WebFetchProvider` over the plugin's
 +// egress transport (`util/egress-fetch.js`), registered with
 +// `ctx.web.registerFetchProvider`.
@@ -7783,6 +7783,28 @@ index 0000000..bc38b60
 +  if (mime.startsWith("text/")) return "text";
 +  if (mime === "application/json" || mime === "application/xml" || mime.endsWith("+json") || mime.endsWith("+xml")) return "text";
 +  return undefined;
++}
++
++/**
++ * Human-facing advice for a content type the text-only fetcher cannot decode.
++ * The bare MIME string left callers with "unsupported content type
++ * application/pdf" and no next step; name the format and point at the HTML
++ * alternative, which is what the caller can actually act on.
++ * @param {string|undefined|null} contentType - raw Content-Type header.
++ * @returns {string} one clause naming the format and the alternative.
++ */
++export function unsupportedContentHint(contentType) {
++  const mime = String(contentType ?? "").replace(/;.*$/s, "").trim().toLowerCase();
++  if (mime === "application/pdf" || mime.endsWith("+pdf")) {
++    return "web_fetch returns text only; look for an HTML version of the same page (blog post, changelog, release notes) or fetch a documentation page instead of the PDF";
++  }
++  if (mime.startsWith("image/") || mime.startsWith("audio/") || mime.startsWith("video/")) {
++    return "web_fetch returns text only; describe what you need in words and search for it instead of fetching the media file";
++  }
++  if (mime === "application/zip" || mime === "application/gzip" || mime === "application/x-tar" || mime === "application/octet-stream") {
++    return "web_fetch returns text only; this URL is a download, not a document — fetch the page that describes or links it";
++  }
++  return "web_fetch returns text only (HTML, plain text, JSON, XML); the URL points at a binary or unknown format";
 +}
 +
 +/** Extract the lower-cased charset parameter, or undefined when absent. */
@@ -7890,8 +7912,9 @@ index 0000000..bc38b60
 +  const kind = classifyContentType(response.headers.get("content-type"));
 +  if (kind === undefined) {
 +    await response.body?.cancel?.();
++    const rawType = response.headers.get("content-type");
 +    throw new WebError(
-+      `unsupported content type "${response.headers.get("content-type") ?? "unknown"}"`,
++      `unsupported content type "${String(rawType ?? "unknown").replace(/;.*$/s, "")}" — ${unsupportedContentHint(rawType)}`,
 +      "WEB_UNSUPPORTED_CONTENT_TYPE",
 +    );
 +  }
