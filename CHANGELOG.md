@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.23.0 - 2026-11-30
+
+- Fix (P0): relevance rerank scored every query token equally, so a title made
+  of the query's function words outranked the page that answered it
+  ("what is the latest stable version of pnpm" put pnpm's install page last).
+  Scoring is now stopword-suppressed and IDF-weighted over the candidate set;
+  title×3 / snippet×2 / URL×1 weights are unchanged, determinism is preserved,
+  and a query that is only stopwords keeps fan-out order. With `thorough`
+  forcing rerank before the `maxResults` cut, this could drop the real answer.
+- Fix: the standard research guidance told the model to "keep queries short and
+  specific"; it now recommends starting broad (2–5 words), then narrowing —
+  matching the reported failure mode of over-specific first queries.
+- Docs: correct the multi-query citation (the blind-multi-query result is
+  ARAGOG, arXiv:2404.01037, and it is about a fixed corpus; the open-web
+  extrapolation is now marked unproven).
+- Research: audit 166 (30 sources) records the next candidates — time-bucketed
+  cache keys for "latest" queries, the multi-query complexity gate, and an
+  eval-side grounding metric upgrade — plus the rejected reranker integrations.
+- Tests: 348 (5 rerank regressions).
+
 ## 2.22.0 - 2026-11-30
 
 - Add: `ark` backend — 火山方舟 (Volcengine Ark), carrying PR #5 by

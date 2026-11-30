@@ -167,7 +167,7 @@ pnpm install
 | `language` | 空 | 搜索语言，如 en、zh-CN（SearXNG/Brave/Serper 支持） |
 | `safeSearch` | true | 安全搜索开关（SearXNG/Brave 支持） |
 | `dedupStrategy` | url | url 仅按链接去重；url+title 额外合并标题词集 Jaccard ≥ 0.9 的转载镜像 |
-| `rerank` | false | 按查询词相关性重排序（确定性；并列时保持合并顺序；official 强制关、thorough 强制开） |
+| `rerank` | false | 按查询词相关性重排序（确定性；IDF 加权 + 停用词抑制，并列时保持合并顺序；official 强制关、thorough 强制开） |
 
 **v2.1 结果策略**：设置面板新增「结果策略」分区。时间/语言过滤按各后端能力自动映射——Brave `freshness/country/search_lang`、Tavily `time_range`、Serper `tbs/hl/gl`（Google 日期语法）、SearXNG `time_range/language`、DDG `df`；不支持的后端自动忽略对应维度。内部超时以真实原因失败（backend "<id>" timed out after Nms），不再被静默降级为取消；Mojeek 的 API Key 改走 Authorization 头，不再出现在 URL 中。
 

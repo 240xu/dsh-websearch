@@ -85,6 +85,71 @@ index 1bde4ff..e5e2c61 100644
            "WEB_PROVIDER_ERROR",
            { cause: err },
          );
+diff --git a/lib/backends/ark.js b/lib/backends/ark.js
+new file mode 100644
+index 0000000..f0ac5e0
+--- /dev/null
++++ b/lib/backends/ark.js
+@@ -0,0 +1,59 @@
++// ark.js — 火山方舟 (Volcengine Ark) backend (key-gated).
++//
++// Ark's Responses API speaks the same subset openai.js implements: POST
++// {baseURL}/responses with the server-side `tools: [{ type: "web_search" }]`
++// tool, and an `output[]` array whose `message` items carry `url_citation`
++// annotations on their `output_text` blocks. This backend reuses that
++// transport and parser rather than growing a second copy, and pins only Ark's
++// endpoint/model defaults so an Ark key can never be sent to the shared
++// transport's OpenAI fallback.
++//
++// Platform keys use `.../api/v3`; Agent Plan keys use `.../api/plan/v3`
++// (point `arkBaseURL` there). The defaults below mirror DEFAULT_BASE_URLS.ark
++// and DEFAULT_MODELS.ark in lib/index.js.
++
++import { openaiBackend } from "./openai.js";
++
++const ARK_DEFAULT_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3";
++const ARK_DEFAULT_MODEL = "doubao-seed-2.1-pro";
++
++/**
++ * Fill Ark's endpoint/model defaults before delegating. The shared transport
++ * defaults an absent baseURL to OpenAI; filling it here keeps an Ark key on
++ * Ark's endpoint even for callers that bypass resolveOptions().
++ *
++ * @param {object|undefined} options - { apiKey, baseURL?, model? }
++ * @returns {object} options with baseURL/model defaults applied.
++ */
++function withArkDefaults(options) {
++  return {
++    ...options,
++    baseURL: options?.baseURL || ARK_DEFAULT_BASE_URL,
++    model: options?.model || ARK_DEFAULT_MODEL,
++  };
++}
++
++export const arkBackend = {
++  id: "ark",
++  requiresCredential: true,
++
++  /**
++   * options: { apiKey, baseURL?, model? }
++   */
++  available(options) {
++    return openaiBackend.available(withArkDefaults(options));
++  },
++
++  /**
++   * @param {WebSearchRequest} request
++   * @param {AbortSignal} signal
++   * @param {object} options   { apiKey, baseURL?, model? }
++   * @param {{ recordRequest?: Function, recordOutcome?: Function }} [hooks]
++   * @returns {Promise<WebSearchResult>}
++   */
++  async search(request, signal, options, hooks = {}) {
++    return openaiBackend.search(request, signal, withArkDefaults(options), hooks);
++  },
++};
++
++export default arkBackend;
 diff --git a/lib/backends/brave.js b/lib/backends/brave.js
 index d5aff09..ce61987 100644
 --- a/lib/backends/brave.js
@@ -4628,10 +4693,43 @@ index 549b13b..e66ffaa 100644
 +    }, "unified-search: web routes");
    });
  }
+diff --git a/lib/multiquery.js b/lib/multiquery.js
+index 7e22e8d..7a0f05e 100644
+--- a/lib/multiquery.js
++++ b/lib/multiquery.js
+@@ -1,7 +1,8 @@
+ // multiquery.js — v2.8.0 query-variant derivation (pure functions, zero deps).
+ //
+-// Gated multi-query: arXiv:2404.01037 (Wang et al.) shows BLIND multi-query
+-// can degrade retrieval — so variants are only derived for queries that look
++// Gated multi-query: ARAGOG (Eibich, Nagpal, Fred-Ojala; arXiv:2404.01037)
++// reports that BLIND multi-query can degrade retrieval over a fixed corpus; we
++// treat extrapolation to open-web search as unproven, so variants are only derived for queries that look
+ // genuinely multi-faceted, and the original query always participates in the
+ // fusion with full weight. Splitting is purely mechanical (at separator
+ // words/punctuation); entity text is never rewritten.
+@@ -26,7 +27,7 @@ export const MAX_SUB_QUERIES = 3;
+  * Heuristic gate: does this query look multi-faceted enough to justify
+  * multi-query fan-out? Long queries (>60 chars) or queries containing a
+  * separator word qualify. Returns false for anything else — blind
+- * multi-query degrades (arXiv:2404.01037), so the default is NO.
++ * multi-query degrades (ARAGOG (arXiv:2404.01037)), so the default is NO.
+  */
+ export function isComplexQuery(query) {
+   if (typeof query !== "string") return false;
 diff --git a/lib/prompting.js b/lib/prompting.js
-index 105fff8..b1002f2 100644
+index 105fff8..6b5e1f2 100644
 --- a/lib/prompting.js
 +++ b/lib/prompting.js
+@@ -16,7 +16,7 @@
+  *      OpenAI Prompt Engineering（分解 + 持久性指令）
+  *      https://platform.openai.com/docs/guides/prompt-engineering
+  *   3. 多面查询分解指引（导出常量，供宿主/代理层按需使用；不对本插件内
+- *      的单次请求盲目多查询——盲目多查询可能劣化，见 arXiv:2404.01037）。
++ *      的单次请求盲目多查询——盲目多查询可能劣化，见 ARAGOG (arXiv:2404.01037)）。
+  *      依据：RAG-Fusion / 多查询变体 https://github.com/Raudaschl/rag-fusion
+  *      Step-Back Prompting https://arxiv.org/abs/2310.06117
+  *      HyDE https://arxiv.org/abs/2212.10496
 @@ -26,11 +26,20 @@
  /** 查询硬上限（Tavily：agent 查询应简短聚焦；>1500 字符视为跑题长文）。 */
  export const QUERY_MAX_CHARS = 1500;
@@ -4685,7 +4783,7 @@ index 105fff8..b1002f2 100644
  
  /**
 diff --git a/lib/provider.js b/lib/provider.js
-index 744917e..06876c0 100644
+index 744917e..fda7591 100644
 --- a/lib/provider.js
 +++ b/lib/provider.js
 @@ -12,32 +12,42 @@
@@ -5037,7 +5135,8 @@ index 744917e..06876c0 100644
 -      const backendTimeoutMs = opts.backendTimeoutMs ?? 30000;
 +      const backendTimeoutMs = opts.backendTimeoutMs ?? 24000;
  
-       // v2.8.0 coverage / multiQuery gates (both default OFF; arXiv:2404.01037
+-      // v2.8.0 coverage / multiQuery gates (both default OFF; arXiv:2404.01037
++      // v2.8.0 coverage / multiQuery gates (both default OFF; ARAGOG (arXiv:2404.01037)
        // warns blind multi-query degrades, so the gate is deliberately strict).
        const coverage = opts.deepCoverage === true;
        // Per-backend widening: fetch more per backend, dedupe down afterwards.
@@ -5744,10 +5843,10 @@ index 744917e..06876c0 100644
    };
 diff --git a/lib/research-guidance.js b/lib/research-guidance.js
 new file mode 100644
-index 0000000..e38003d
+index 0000000..1db1455
 --- /dev/null
 +++ b/lib/research-guidance.js
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,81 @@
 +// research-guidance.js — the tier-driven model-facing research playbook.
 +//
 +// A provider cannot change how the model searches: `web_search` reaches
@@ -5783,7 +5882,9 @@ index 0000000..e38003d
 +export const STANDARD_GUIDANCE_TEXT =
 +  "Research strategy: for a single fact run one web_search with 1–3 focused queries and at most two follow-up "
 +  + "rounds; for a comparison or multi-part question, load the websearch-deep-research skill with the skill tool "
-+  + "and follow it. Keep queries short and specific, prefer primary sources, read the most promising results in "
++  + "and follow it. Start with a short, broad query (2-5 words), look at what comes back, then narrow with "
++  + "names, versions or site: filters; a long over-specific query on the first attempt usually returns "
++  + "nothing. Prefer primary sources, read the most promising results in "
 +  + "full with web_fetch before relying on a snippet. Cite the URL for every fact you take from a result, and cite "
 +  + "only URLs that appeared in your tool results; never construct, guess, or invent a URL.";
 +
@@ -7404,10 +7505,33 @@ index 0000000..39f42d5
 +    && SHAPE_FIELDS.filter((key) => Object.hasOwn(row.value, key)).length >= 2);
 +}
 diff --git a/lib/util/rank.js b/lib/util/rank.js
-index afbaa0b..bbe3b79 100644
+index afbaa0b..768041b 100644
 --- a/lib/util/rank.js
 +++ b/lib/util/rank.js
-@@ -16,8 +16,12 @@ export function tokenize(text) {
+@@ -10,14 +10,35 @@
+  * so cached/replayed searches stay stable.
+  */
+ 
++/**
++ * English function words that carry no retrieval signal. Without this list,
++ * IDF alone cannot stop a title made only of the query's function words from
++ * outranking a real match: five weak weights still beat two strong ones.
++ * Deliberately small and fixed (no stemming, no language detection) so rerank
++ * stays deterministic and dependency-free; CJK has no stopword list because
++ * its char tokens are already discriminative.
++ */
++const STOPWORDS = new Set([
++  "a", "an", "and", "are", "as", "at", "be", "been", "but", "by", "can", "could",
++  "did", "do", "does", "for", "from", "had", "has", "have", "how", "i", "if", "in",
++  "into", "is", "it", "its", "me", "my", "no", "not", "of", "on", "or", "our",
++  "should", "so", "than", "that", "the", "their", "them", "then", "there", "these",
++  "they", "this", "to", "was", "we", "were", "what", "when", "where", "which",
++  "who", "why", "will", "with", "would", "you", "your",
++]);
++
+ /** Lowercase + tokenize into a Set. ASCII words (len>=2) plus CJK chars singly,
+  * so Chinese/Japanese titles still produce meaningful overlap signals. */
+ export function tokenize(text) {
    const tokens = new Set();
    if (typeof text !== "string" || text.length === 0) return tokens;
    const lower = text.toLowerCase();
@@ -7422,7 +7546,7 @@ index afbaa0b..bbe3b79 100644
    // ... plus individual CJK chars (U+3400-U+9FFF common range covers CJK).
    for (const ch of lower.match(/[\u3400-\u9fff]/g) ?? []) tokens.add(ch);
    return tokens;
-@@ -39,9 +43,9 @@ const TITLE_DUP_THRESHOLD = 0.9;
+@@ -39,9 +60,9 @@ const TITLE_DUP_THRESHOLD = 0.9;
  /**
   * Dedupe an ordered source list.
   *
@@ -7435,7 +7559,7 @@ index afbaa0b..bbe3b79 100644
   * strategy "url+title" — additionally drop later entries whose TITLE overlaps
   *                        an already-kept entry's title at >=0.9 Jaccard (both
   *                        titles non-empty). Different URLs reporting the same
-@@ -49,6 +53,24 @@ const TITLE_DUP_THRESHOLD = 0.9;
+@@ -49,6 +70,24 @@ const TITLE_DUP_THRESHOLD = 0.9;
   *
   * The input array is not mutated; returns a fresh array.
   */
@@ -7460,7 +7584,7 @@ index afbaa0b..bbe3b79 100644
  export function dedupeSources(sources, strategy) {
    const out = [];
    const byUrl = new Map(); // urlKey -> kept source
-@@ -56,7 +78,7 @@ export function dedupeSources(sources, strategy) {
+@@ -56,7 +95,7 @@ export function dedupeSources(sources, strategy) {
  
    for (const s of sources ?? []) {
      if (!s || typeof s.url !== "string" || s.url.length === 0) continue;
@@ -7469,6 +7593,91 @@ index afbaa0b..bbe3b79 100644
      const existing = byUrl.get(key);
      if (existing) {
        if (!existing.title && s.title) existing.title = s.title;
+@@ -90,32 +129,72 @@ export function dedupeSources(sources, strategy) {
+ }
+ 
+ /**
+- * Score one source against the query tokens:
+- *   title match ×3, snippet match ×2, URL match ×1.
++ * Inverse document frequency of one query token over the candidate set.
++ * `log((N + 1) / (df + 0.5))` keeps a clear gap between "in every candidate"
++ * (≈0.13 at N=3) and "in one candidate" (≈0.98 at N=3), which is what stops a
++ * title made of the query's function words from outranking a real match.
++ * @param {number} total - candidate count.
++ * @param {number} df - candidates containing the token.
++ * @returns {number} positive weight; tokens absent everywhere still score > 0.
+  */
+-function scoreSource(source, queryTokens) {
++function idf(total, df) {
++  return Math.log((total + 1) / (df + 0.5));
++}
++
++/** One candidate's token sets, computed once per rerank. */
++function candidateTokenSets(source) {
++  return {
++    title: tokenize(source.title ?? ""),
++    snippet: tokenize(source.snippet ?? ""),
++    url: tokenize(String(source.url ?? "")),
++  };
++}
++
++/**
++ * Score one source against the query tokens, weighted by field and by how
++ * discriminative each token is across the candidates:
++ *   title match ×3, snippet match ×2, URL match ×1, each × idf(token).
++ * Unweighted counting made function words ("what", "is", "the") dominate:
++ * a title that was only the query's stopwords outscored the real answer.
++ */
++function scoreSource(tokens, queryTokens, weights) {
+   let score = 0;
+-  const titleTokens = tokenize(source.title ?? "");
+-  const snippetTokens = tokenize(source.snippet ?? "");
+-  const urlTokens = tokenize(String(source.url ?? ""));
+   for (const q of queryTokens) {
+-    if (titleTokens.has(q)) score += 3;
+-    if (snippetTokens.has(q)) score += 2;
+-    if (urlTokens.has(q)) score += 1;
++    const w = weights.get(q) ?? 0;
++    if (tokens.title.has(q)) score += 3 * w;
++    if (tokens.snippet.has(q)) score += 2 * w;
++    if (tokens.url.has(q)) score += 1 * w;
+   }
+   return score;
+ }
+ 
+ /**
+- * Deterministic relevance rerank. Stable sort by descending score; equal
+- * scores keep their original relative order (fan-out priority wins ties).
++ * Deterministic relevance rerank. Scores are field-weighted and IDF-weighted
++ * over the candidate set; stable sort by descending score, so equal scores
++ * keep their original relative order (fan-out priority wins ties).
+  * Returns a fresh array; input untouched.
+  */
+ export function rerankSources(sources, query) {
+   const queryTokens = tokenize(query);
+   if (queryTokens.size === 0 || !Array.isArray(sources)) return [...(sources ?? [])];
++  const total = sources.length;
++  const tokenSets = sources.map(candidateTokenSets);
++  const weights = new Map();
++  // Stopwords carry no signal; scoring them let a title built from the
++  // query's function words win. If the query is only stopwords there is no
++  // relevance signal at all, so keep the incoming (fan-out) order.
++  const signalTokens = [...queryTokens].filter((q) => !STOPWORDS.has(q));
++  if (signalTokens.length === 0) return [...sources];
++  for (const q of signalTokens) {
++    let df = 0;
++    for (const set of tokenSets) {
++      if (set.title.has(q) || set.snippet.has(q) || set.url.has(q)) df++;
++    }
++    weights.set(q, idf(total, df));
++  }
++  const weighted = new Set(signalTokens);
+   return sources
+-    .map((s, index) => ({ s, index, score: scoreSource(s, queryTokens) }))
++    .map((s, index) => ({ s, index, score: scoreSource(tokenSets[index], weighted, weights) }))
+     .sort((a, b) => (b.score - a.score) || (a.index - b.index))
+     .map((e) => e.s);
+ }
 diff --git a/lib/util/redact.js b/lib/util/redact.js
 new file mode 100644
 index 0000000..058102d
