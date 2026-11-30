@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.37.0 - 2026-11-30
+
+- Fix: `cacheTtl: 0` ("no-store") still wrote result files. The provider consulted
+  only `cacheEnabled` and the recency window; the zero TTL reached the cache object
+  as an entry lifetime and did not stop `set()`. A probe showed 2 backend calls and
+  **2 cache writes** with caching supposedly off — and a later settings change that
+  raised the TTL would have served those entries as if they had been cached on
+  purpose. The provider now treats `cacheTtl <= 0` as a bypass (no read, no write)
+  and `cache.set()` refuses to store anything under a zero TTL.
+- Tests: 396 → 401. New `tests/cache-window-matrix.test.js` pins the two TTL
+  settings as a matrix: no-store is a bypass; a zero recency window bypasses only
+  recency queries; ordinary entries live exactly `cacheTtl`; a recency entry never
+  outlives its window even with a 24 h TTL; and the shorter of the two bounds wins.
+  It runs against the real disk cache with a clock aligned to each window boundary.
+- Eval: no model-facing change (the shipped default `cacheTtl: 900` behaves
+  identically); the 30-cell gate from 2.34.0 remains the reference run and this
+  release records the invariant measurements instead — audit 183.
+
 ## 2.36.0 - 2026-11-30
 
 - Fix: the reader fallback had **no control in the settings card**. 2.29.0 added

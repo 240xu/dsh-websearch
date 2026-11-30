@@ -1417,7 +1417,7 @@ index 7218312..8c9caa1 100644
  
  /**
 diff --git a/lib/cache.js b/lib/cache.js
-index 88dc8c3..9f58ec5 100644
+index 88dc8c3..f8f71ad 100644
 --- a/lib/cache.js
 +++ b/lib/cache.js
 @@ -1,7 +1,7 @@
@@ -1562,7 +1562,7 @@ index 88dc8c3..9f58ec5 100644
        try { unlinkSync(entries[i].file); } catch { /* raced */ }
      }
    }
-@@ -110,25 +171,32 @@ export function createSearchCache({ dir, ttlMs = CACHE_DEFAULTS.ttlMs, maxEntrie
+@@ -110,25 +171,35 @@ export function createSearchCache({ dir, ttlMs = CACHE_DEFAULTS.ttlMs, maxEntrie
       * @returns {{ value: object, age: number } | null} age in seconds; null on miss/expiry
       */
      get(key, nowMs = Date.now()) {
@@ -1601,11 +1601,14 @@ index 88dc8c3..9f58ec5 100644
  
      /** Store a result (best-effort; fs errors are swallowed). */
      set(key, value, nowMs = Date.now()) {
++      // A zero TTL is "no-store": keep nothing, so a later settings change cannot
++      // resurrect an entry that was never meant to be kept.
++      if (ttlOf() <= 0) return false;
 +      if (noStore()) return;
        try {
          ensureDir();
          atomicWrite(fileFor(key), JSON.stringify({ key, time: nowMs, value }));
-@@ -141,6 +209,7 @@ export function createSearchCache({ dir, ttlMs = CACHE_DEFAULTS.ttlMs, maxEntrie
+@@ -141,6 +212,7 @@ export function createSearchCache({ dir, ttlMs = CACHE_DEFAULTS.ttlMs, maxEntrie
      /** Drop every cached entry (best-effort). */
      clear() {
        try {
@@ -4960,7 +4963,7 @@ index 105fff8..6b5e1f2 100644
  
  /**
 diff --git a/lib/provider.js b/lib/provider.js
-index 7242a56..8deed6d 100644
+index 7242a56..a440144 100644
 --- a/lib/provider.js
 +++ b/lib/provider.js
 @@ -12,38 +12,42 @@
@@ -5238,7 +5241,7 @@ index 7242a56..8deed6d 100644
        }
        return false;
      },
-@@ -198,69 +336,134 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -198,69 +336,139 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
      async search(request, signal) {
        throwIfSearchAborted(signal);
        const opts = resolveOptions();
@@ -5345,8 +5348,13 @@ index 7242a56..8deed6d 100644
 +      // the previous window can never be replayed, and a configured window of 0
 +      // bypasses the cache entirely for them.
 +      const freshnessWindowS = Number(opts.timeSensitiveCacheTtlS ?? 300);
++      // `cacheTtl: 0` means no-store, so it must skip the cache instead of relying
++      // on a zero lifetime: with a zero TTL the entry still got written, and a
++      // later settings change would serve it as if it had been cached deliberately.
++      const cacheTtlS = Number(opts.cacheTtlS ?? 900);
 +      const timeSensitive = isTimeSensitiveQuery(effReq.query);
-+      const cacheEnabled = opts.cacheEnabled === true && cache && !(timeSensitive && freshnessWindowS === 0);
++      const cacheEnabled = opts.cacheEnabled === true && cache && cacheTtlS > 0
++        && !(timeSensitive && freshnessWindowS === 0);
        let cacheKey = null;
        if (cacheEnabled) {
 -        cacheKey = cacheKeyFor({ query: effReq.query, filters, maxResults, backends: opts.enabledBackends, mode: cacheMode });
@@ -5408,7 +5416,7 @@ index 7242a56..8deed6d 100644
            return {
              sources: safeSources,
              ...(hitContent !== undefined ? { content: hitContent } : {}),
-@@ -290,22 +493,66 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -290,22 +498,66 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          candidates.push({ id, backend: be, beOpts });
        }
        const cooled = new Map();
@@ -5480,7 +5488,7 @@ index 7242a56..8deed6d 100644
            "WEB_PROVIDER_UNAVAILABLE",
          );
        }
-@@ -313,8 +560,12 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -313,8 +565,12 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        // Run ONE query variant through the full fan-out: breaker-aware backend
        // execution under the per-variant limiter, then PHASE 1 collect. The
        // internal abort/timeout semantics are unchanged from v2.7.
@@ -5494,7 +5502,7 @@ index 7242a56..8deed6d 100644
          const limit = createLimiter(concurrency);
          const runBackend = ({ id, backend, beOpts, hooks }) => {
            const startedAtMs = Date.now();
-@@ -322,29 +573,84 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -322,29 +578,84 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            // Enforce http(s); plain http only for private hosts (self-hosted SearXNG).
            // Reject embedded credentials. Failure is a per-backend soft error.
            if (beOpts.baseURL !== undefined) {
@@ -5590,7 +5598,7 @@ index 7242a56..8deed6d 100644
                  // Timeout classification happens BEFORE telemetry/health are
                  // recorded (route6 P6): backends surface an internal timeout
                  // as their own abort-flavored error ("unified search aborted",
-@@ -353,22 +659,50 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -353,22 +664,50 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
                  // thrown error said "timed out after Nms" — the two disagreed
                  // and "(unified search aborted)" read as if the USER cancelled.
                  const timedOut = controller.signal.aborted && !(signal && signal.aborted);
@@ -5649,7 +5657,7 @@ index 7242a56..8deed6d 100644
              const hooks = {
                recordRequest: (req) => recordBackendRequest(ctx, id, req),
                recordOutcome: (out) => recordBackendOutcome(ctx, id, out),
-@@ -377,8 +711,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -377,8 +716,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            }),
          );
          throwIfSearchAborted(signal);
@@ -5660,7 +5668,7 @@ index 7242a56..8deed6d 100644
        };
  
        // Fan out per variant (sequential — the limiter already parallelizes
-@@ -386,22 +720,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -386,22 +725,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        const perVariant = [];
        const allTelemetry = [];
        const allFailures = [];
@@ -5760,7 +5768,7 @@ index 7242a56..8deed6d 100644
          // PHASE 2 dedupe / PHASE 3 rerank (per variant list, pre-fusion).
          const strategy = opts.dedupStrategy === "url+title" ? "url+title" : "url";
          const deduped = dedupeSources(fold.collected, strategy);
-@@ -409,43 +816,119 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -409,43 +821,119 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          perVariant.push({ query: variantQuery, ordered, mergedContent: fold.mergedContent });
        }
  
@@ -5899,7 +5907,7 @@ index 7242a56..8deed6d 100644
            }
            // Multi-query fans every variant through every backend; cap the line
            // so the telemetry note cannot dwarf the results themselves.
-@@ -453,23 +936,15 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -453,23 +941,15 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            // labels (route6 P2); the raw text remains the fallback, and a
            // backend that just crossed the breaker threshold is annotated as
            // cooled on this same line.
@@ -5927,7 +5935,7 @@ index 7242a56..8deed6d 100644
          };
        }
  
-@@ -477,20 +952,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -477,20 +957,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        // 过滤后为空）时，原实现无条件落入下面的 throw，模型端拿到
        // `all enabled backends failed (0) - `（detail 空、计数自相矛盾），且丢弃已
        // 拿到的 mergedContent（如 Tavily 直答）。成功即空 → 正常返回空结果。
@@ -5962,7 +5970,7 @@ index 7242a56..8deed6d 100644
          return {
            sources: [],
            ...(emptyContent !== undefined ? { content: emptyContent } : {}),
-@@ -500,25 +980,49 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -500,25 +985,49 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
  
        // All attempted backends failed - synthesize one meaningful error that
        // names each backend's own reason so the caller (model or user) can act.
