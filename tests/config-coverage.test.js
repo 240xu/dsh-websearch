@@ -91,6 +91,9 @@ test("every per-backend Config field belongs to a backend the card renders", () 
  * @returns {string|undefined} backend id, or undefined when the key is not per-backend.
  */
 function familyBackendId(key) {
+  // `readerBaseURL` matches the `<id>BaseURL` family by shape but configures the
+  // fetch reader, not a search backend.
+  if (key === "readerBaseURL") return undefined;
   if (key.startsWith("enable") && key.length > 6) return key.slice(6).toLowerCase();
   if (key.endsWith("ApiKeyEnv")) return key.slice(0, -"ApiKeyEnv".length);
   if (key.endsWith("BaseURL")) return key.slice(0, -"BaseURL".length);

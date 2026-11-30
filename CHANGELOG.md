@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.29.0 - 2026-11-30
+
+- Feature: optional **reader fallback** for pages `web_fetch` cannot decode (PDF
+  and other binaries). With `readerFallback` on, the URL is handed to a reader
+  service (default `https://r.jina.ai`, overridable via `readerBaseURL`) and the
+  extracted text comes back as `kind: "text"`, prefixed with
+  `[extracted by reader from application/pdf; layout, tables and images are
+  omitted]`. Off by default because the target URL goes to a third party; the
+  reader base passes the same `invalidBaseURL` trust gate as every endpoint, and
+  the setting is read per request so a change applies without a restart.
+- Failure handling: a failing reader keeps the original unsupported-content error
+  and appends `(reader fallback also failed: …)`; an invalid reader base fails
+  loud instead of silently acting as if the fallback were off.
+- Settings: both fields are in the card's Advanced section with the reader URL
+  disabled until the toggle is on.
+- Tests: 375 (four reader-endpoint cases plus three option-default cases). Live
+  check against the public reader returned the dummy PDF's text.
+- Eval: no-regression run for `balanced` and `thorough` (reader off) —
+  supported citations moved 3.67→4.67 and 2.50→3.00 with fabricated counts moving
+  in both directions (2→0, 0→1), i.e. inside the measured spread.
+
 ## 2.28.0 - 2026-11-30
 
 - Fix: a mistyped `customBackends[].tool` failed with only `MCP error -32602:

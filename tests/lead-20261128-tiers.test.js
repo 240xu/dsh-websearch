@@ -742,6 +742,8 @@ test("resolveOptions classifies every option as result-affecting or explicitly n
     "customBackends", "customBackendErrors",
     // Cache freshness window for time-sensitive queries (audit 167 backlog T1).
     "timeSensitiveCacheTtlS",
+    // Fetch-provider reader fallback: affects web_fetch, which is not cached.
+    "readerFallback", "readerBaseURL",
     // Model-facing prompt text: not part of the search result.
     "researchGuidance",
   ]);

@@ -173,3 +173,70 @@ test("an unsupported content type names the format and the next step", () => {
     assert.doesNotMatch(hint, /qs=|charset=/, "the media-type parameters are stripped before the hint");
   }
 });
+
+// --- reader fallback (PDF and other undecodable formats) ---------------------
+//
+// web_fetch cannot decode PDFs. With `readerFallback` enabled it asks a reader
+// service for plain text instead of failing; the text is labelled as extracted
+// so the model does not treat it as the page itself. One server serves both
+// sides: /doc is the PDF, /reader/<encoded target> is the extraction.
+const readerHandler = (extracted) => (req, res) => {
+  if (req.url.startsWith("/reader/")) {
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end(extracted);
+    return;
+  }
+  res.writeHead(200, { "content-type": "application/pdf" });
+  res.end("%PDF-1.4 binary");
+};
+
+test("reader fallback extracts text for a PDF and labels it", async () => {
+  const port = await start(readerHandler("Extracted page text about releases."));
+  const provider = createEgressFetchProvider({
+    resolveReader: () => ({ enabled: true, baseURL: `http://127.0.0.1:${port}/reader` }),
+  });
+  const out = await provider.fetch({ url: `http://127.0.0.1:${port}/doc` }, AbortSignal.timeout(5000));
+  assert.equal(out.body.kind, "text");
+  assert.match(out.body.content, /\[extracted by reader from application\/pdf/);
+  assert.match(out.body.content, /Extracted page text/);
+});
+
+test("reader fallback is off by default and off when the setting is false", async () => {
+  const port = await start(readerHandler("should not be fetched"));
+  const plain = createEgressFetchProvider();
+  await assert.rejects(plain.fetch({ url: `http://127.0.0.1:${port}/doc` }, AbortSignal.timeout(5000)), /unsupported content type/);
+  const disabled = createEgressFetchProvider({
+    resolveReader: () => ({ enabled: false, baseURL: `http://127.0.0.1:${port}/reader` }),
+  });
+  await assert.rejects(disabled.fetch({ url: `http://127.0.0.1:${port}/doc` }, AbortSignal.timeout(5000)), /unsupported content type/);
+});
+
+test("a failing reader keeps the original error and names the fallback", async () => {
+  const port = await start((req, res) => {
+    if (req.url.startsWith("/reader/")) {
+      res.writeHead(503, { "content-type": "text/plain" });
+      res.end("service unavailable");
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/pdf" });
+    res.end("%PDF-1.4");
+  });
+  const provider = createEgressFetchProvider({
+    resolveReader: () => ({ enabled: true, baseURL: `http://127.0.0.1:${port}/reader` }),
+  });
+  await assert.rejects(
+    provider.fetch({ url: `http://127.0.0.1:${port}/doc` }, AbortSignal.timeout(5000)),
+    /unsupported content type[\s\S]*reader fallback also failed/,
+  );
+});
+
+test("an invalid reader base URL is rejected instead of silently skipped", async () => {
+  const port = await start(readerHandler("nope"));
+  const provider = createEgressFetchProvider({
+    resolveReader: () => ({ enabled: true, baseURL: "http://reader.example" }),
+  });
+  await assert.rejects(
+    provider.fetch({ url: `http://127.0.0.1:${port}/doc` }, AbortSignal.timeout(5000)),
+    /reader base URL is invalid/,
+  );
+});

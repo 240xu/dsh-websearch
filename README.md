@@ -280,6 +280,7 @@ pnpm install
 - 相同 **(整形后查询 + filters + 生效 maxResults + 有序后端集合 + 所有结果整形开关 + 档位/域名过滤/宿主上限 + 后端 baseURL/model/searchDepth)** 在 TTL 内直接命中缓存，不打任何后端；`sources` 与首次搜索完全一致。
 - 命中时 `content` 追加一行 `[websearch cache] cache hit, age Ns`；`official` 档或关闭遥测时不追加（命中仍生效）。
 - 存储位置：`$DSH_HOME/cache/websearch/results/`，单条目一个 JSON 文件，tmp+rename 原子写，超出上限按最旧淘汰；任何 fs 错误都被吞掉，缓存坏了绝不影响搜索。
+- PDF/二进制页面：默认 `web_fetch` 会拒绝；开启 `readerFallback` 后可把 URL 交给 reader 服务（默认 `https://r.jina.ai`）取纯文本，返回内容首行会标注「由 reader 抽取，表格与图片已省略」。默认关，因为会把目标 URL 发给第三方；`readerBaseURL` 必须是 https 公网域名。
 - 自建 MCP 后端：`tool` 名写错时错误会附上服务端实际暴露的工具名（`available tools: search, fetch, …`），探测结果缓存 10 分钟，一个笔误只多一次请求。
 - 设置：`cacheEnabled`（默认 true）、`cacheTtl`（秒，默认 900；**0 = no-store**，不读也不写）、`timeSensitiveCacheTtl`（秒，默认 300；只作用于含 latest/today/价格/汇率/天气 等时效词的查询，窗口序号进缓存键，**0 = 这类查询不读也不写**）。
 - 上限 200 条，超出按 mtime 最旧淘汰；缓存目录 0700、文件 0600（查询与结果属于用户数据）。
