@@ -740,6 +740,8 @@ test("resolveOptions classifies every option as result-affecting or explicitly n
     "breakerThreshold", "breakerCooldownMs", "historyEnabled", "domainFilterError",
     "filters", "cacheKeyFields", "backendCacheKeyFields", "backends", "ctx",
     "customBackends", "customBackendErrors",
+    // Cache freshness window for time-sensitive queries (audit 167 backlog T1).
+    "timeSensitiveCacheTtlS",
     // Model-facing prompt text: not part of the search result.
     "researchGuidance",
   ]);

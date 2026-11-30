@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.24.0 - 2026-11-30
+
+- Fix: a time-sensitive query ("latest X", "price", "today's weather", 最新/价格/
+  汇率/天气…) could be answered from a cached result up to a full `cacheTtl`
+  (24 h) old. Such queries now carry a freshness window of their own: the window
+  index enters the cache key, so an answer from the previous window is never
+  replayed, while ordinary queries keep their existing keys. New Config field
+  `timeSensitiveCacheTtl` (seconds, default 300, 0 = never cache these) with a
+  Settings input beside the main cache TTL. No cache-format bump needed.
+- Fix: `deriveSubQueries` split any `and`, so "research and development spending
+  at Apple" produced a bare `research` variant that only diluted the rank fusion.
+  Comparison separators (`vs` / 比较 / 对比) are trusted first; a conjunction split
+  now requires every piece to stand alone (phrase, proper noun, digits, or a 2+
+  character CJK term) or a symmetric single-word disjunction, otherwise the query
+  stays one compound subject. "vite vs webpack build speed and config" and
+  "cats and dogs vs ferrets and birds" still derive three variants.
+- Docs: audit 168 (both fixes, trade-offs, verification).
+- Tests: 359 (11 new: freshness window and multi-query gate).
+
 ## 2.23.0 - 2026-11-30
 
 - Fix (P0): relevance rerank scored every query token equally, so a title made

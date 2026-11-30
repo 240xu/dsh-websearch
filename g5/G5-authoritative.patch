@@ -1745,7 +1745,7 @@ index 88dc8c3..9f58ec5 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..69cf982 100644
+index 783cbe6..7341dcd 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -23,16 +23,38 @@ window.__ModuleLoader__.load({
@@ -1763,7 +1763,7 @@ index 783cbe6..69cf982 100644
 +			{ id: "perplexity", keyEnv: "PERPLEXITY_API_KEY", label: "Perplexity Search" },
  		];
 -		const GLOBAL_FIELDS = ["numResults", "concurrency", "backendTimeoutMs"];
-+		const GLOBAL_FIELDS = ["numResults", "concurrency", "backendTimeoutMs", "cacheTtl"];
++		const GLOBAL_FIELDS = ["numResults", "concurrency", "backendTimeoutMs", "cacheTtl", "timeSensitiveCacheTtl"];
  		/** Enum-valued settings (validated client-side, saved as strings). */
  		const SELECT_FIELDS = {
 +			intervention: ["official", "balanced", "thorough"],
@@ -1858,7 +1858,7 @@ index 783cbe6..69cf982 100644
  			shapingTitle: "结果策略",
  			recencyLabel: "时间范围",
  			langLabel: "搜索语言",
-@@ -90,22 +145,77 @@ window.__ModuleLoader__.load({
+@@ -90,22 +145,79 @@ window.__ModuleLoader__.load({
  			dedupTitle: "链接 + 标题（合并转载）",
  			langPlaceholder: "如 en、zh-CN，留空为默认",
  						envProvided: "环境变量提供",			readOnly: "只读，无需填写",			conflict: "设置已在其他端被修改，请重试",			keyFailed: "该 Key 保存失败",
@@ -1869,6 +1869,8 @@ index 783cbe6..69cf982 100644
 +			resultHeaderLabel: "结果引用提示头",
 +			cacheLabel: "结果缓存",
 +			cacheTtlLabel: "缓存有效期（秒）",
++			timeSensitiveCacheTtlLabel: "时效查询缓存（秒）",
++			timeSensitiveCacheTtlHint: "含 latest/newest/today/价格/汇率/天气 等时效词的查询单独用这个有效期（默认 300 秒）；到期即重新搜索，0 = 这类查询完全不缓存。",
 +			cacheTtlHint: "30 秒的整数倍；0 = 不缓存（no-store）",
 +			cacheOffHint: "结果缓存关闭时此项不生效。",
 +			fallbackHint: "全部后端已关闭：搜索将回退到默认免 Key 后端（计量型仍保持关闭）",
@@ -1939,7 +1941,7 @@ index 783cbe6..69cf982 100644
  			save: "Save",
  			discard: "Discard",
  			dirty: "Unsaved changes",
-@@ -116,12 +226,22 @@ window.__ModuleLoader__.load({
+@@ -116,12 +228,22 @@ window.__ModuleLoader__.load({
  			overridden: "customized",
  			keyLabel: "{id} API Key",
  			getKey: "Get key ↗",
@@ -1964,7 +1966,7 @@ index 783cbe6..69cf982 100644
  			shapingTitle: "Result shaping",
  			recencyLabel: "Recency",
  			langLabel: "Language",
-@@ -142,15 +262,50 @@ window.__ModuleLoader__.load({
+@@ -142,15 +264,52 @@ window.__ModuleLoader__.load({
  			readOnly: "read-only, nothing to fill",
  			conflict: "Changed elsewhere - please retry",
  			keyFailed: "failed to save this key",
@@ -1975,6 +1977,8 @@ index 783cbe6..69cf982 100644
 +			resultHeaderLabel: "Citation header",
 +			cacheLabel: "Result cache",
 +			cacheTtlLabel: "Cache TTL (s)",
++			timeSensitiveCacheTtlLabel: "Fresh-query cache (s)",
++			timeSensitiveCacheTtlHint: "Queries with recency intent (latest/newest/today/price/exchange rate/weather…) use this shorter TTL (default 300s) so they never replay an older answer; 0 disables caching for them.",
 +			cacheTtlHint: "Multiple of 30 s; 0 disables the cache (no-store).",
 +			cacheOffHint: "Ignored while the result cache is off.",
 +			fallbackHint: "All backends off: search falls back to the default keyless four (metered backends stay off).",
@@ -2018,7 +2022,7 @@ index 783cbe6..69cf982 100644
  		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=\"dsh-websearch/card\"]") === null) {
  			const tag = document.createElement("style");
  			tag.dataset.plugin = "@240xu/dsh-websearch";
-@@ -188,17 +343,70 @@ window.__ModuleLoader__.load({
+@@ -188,17 +347,70 @@ window.__ModuleLoader__.load({
  					user: undefined,
  					revision: undefined,
  					mode: "routes",
@@ -2093,7 +2097,7 @@ index 783cbe6..69cf982 100644
  					return;
  				}
  				this.store.set({
-@@ -209,20 +417,32 @@ window.__ModuleLoader__.load({
+@@ -209,20 +421,32 @@ window.__ModuleLoader__.load({
  					user: payload.user,
  					revision: payload.revision,
  					mode: "routes",
@@ -2131,7 +2135,7 @@ index 783cbe6..69cf982 100644
  				const expectedRevision = this.store.getSnapshot().revision;
  				const response = await fetch("/api/unified-search/settings", {
  					method: "POST",
-@@ -236,17 +456,27 @@ window.__ModuleLoader__.load({
+@@ -236,17 +460,27 @@ window.__ModuleLoader__.load({
  				if (!response.ok || payload === undefined || payload.ok !== true) {
  					throw new Error(payload !== undefined && payload.error !== undefined ? String(payload.error) : "settings request failed (" + response.status + ")");
  				}
@@ -2159,7 +2163,7 @@ index 783cbe6..69cf982 100644
  		class UnifiedSearchCardController {
  			constructor(scope, connection, remote) {
  				this.scope = scope;
-@@ -258,11 +488,32 @@ window.__ModuleLoader__.load({
+@@ -258,11 +492,32 @@ window.__ModuleLoader__.load({
  				this.saving = false;
  				this.failed = false;
  				this.conflict = false;
@@ -2193,7 +2197,7 @@ index 783cbe6..69cf982 100644
  			}
  
  			sectionValue(field) {
-@@ -276,15 +527,34 @@ window.__ModuleLoader__.load({
+@@ -276,15 +531,34 @@ window.__ModuleLoader__.load({
  				return { text: staged.clear ? "" : staged.text, overridden: !staged.clear };
  			}
  
@@ -2228,7 +2232,7 @@ index 783cbe6..69cf982 100644
  					savedAt: this.savedAt,
  					stagedText: (field) => {
  						const s = this.staged.get(field);
-@@ -292,59 +562,242 @@ window.__ModuleLoader__.load({
+@@ -292,59 +566,242 @@ window.__ModuleLoader__.load({
  					},
  					conflict: this.conflict,
  					failedKeys: [...this.failedKeys].map(([ref, reason]) => ({ ref, reason })),
@@ -2493,7 +2497,7 @@ index 783cbe6..69cf982 100644
  					return;
  				}
  				throw new Error("credentials service unavailable");
-@@ -354,73 +807,185 @@ window.__ModuleLoader__.load({
+@@ -354,73 +811,186 @@ window.__ModuleLoader__.load({
  				for (const b of BACKENDS) if (b.keyEnv) this.readCredential(b.keyEnv);
  			}
  
@@ -2573,20 +2577,19 @@ index 783cbe6..69cf982 100644
  								concurrency: [1, 10],
  								backendTimeoutMs: [1000, 120000],
 +								cacheTtl: [0, 86400],
++								timeSensitiveCacheTtl: [0, 86400],
  							};
-+							const STEP = { numResults: 1, concurrency: 1, backendTimeoutMs: 1000, cacheTtl: 30 };
++							const STEP = { numResults: 1, concurrency: 1, backendTimeoutMs: 1000, cacheTtl: 30, timeSensitiveCacheTtl: 30 };
  							const [lo, hi] = BOUNDS[field] ?? [-Infinity, Infinity];
 -							if (!Number.isFinite(num) || num < lo || num > hi) { this.failed = true; this.failedFields.add(field); continue; }
 -							await this.scope.set(field, num);
 -							doneFields.push(field);
 +							if (!Number.isInteger(num) || num < lo || num > hi || num % (STEP[field] ?? 1) !== 0) { this.failed = true; this.failedFields.add(field); continue; }
 +							fieldOps.push({ op: "set", path: [field], value: num }); fieldOpNames.push(field);
- 						} else {
--							await this.scope.set(field, staged.text);
--							doneFields.push(field);
++						} else {
 +							fieldOps.push({ op: "set", path: [field], value: staged.text }); fieldOpNames.push(field);
- 						}
- 					}
++						}
++					}
 +					if (this.failedFields.size > 0) {
 +						// All-or-nothing: never half-commit a Save the card reports as failed.
 +						this.focusRequest += 1;
@@ -2595,7 +2598,9 @@ index 783cbe6..69cf982 100644
 +					if (fieldOps.length > 0) {
 +						if (typeof this.scope.setMany === "function") {
 +							await this.scope.setMany(fieldOps);
-+						} else {
+ 						} else {
+-							await this.scope.set(field, staged.text);
+-							doneFields.push(field);
 +							let applied = 0;
 +							try {
 +								for (const op of fieldOps) {
@@ -2613,9 +2618,9 @@ index 783cbe6..69cf982 100644
 +								}
 +								throw err;
 +							}
-+						}
+ 						}
 +						doneFields.push(...fieldOpNames);
-+					}
+ 					}
  					for (const [ref, staged] of this.stagedKeys) {
 +						// Snapshot before any await, same reason as the field loop.
 +						savedKeyRefs.set(ref, staged);
@@ -2696,7 +2701,7 @@ index 783cbe6..69cf982 100644
  			inject() {
  				// Slot contract: hooks.{name} must be an observable store; the renderer
  				// converts it into props.use{Name} (observableHook). Actions go top-level.
-@@ -431,12 +996,15 @@ window.__ModuleLoader__.load({
+@@ -431,12 +1001,15 @@ window.__ModuleLoader__.load({
  					reset: (f) => this.reset(f),
  					editKey: (r, t) => this.editKey(r, t),
  					save: () => this.save(),
@@ -2714,7 +2719,7 @@ index 783cbe6..69cf982 100644
  		function ToggleRow(props) {
  			const b = props.backend;
  			// The Host serves schema-resolved values, so defaults arrive materialized;
-@@ -444,16 +1012,92 @@ window.__ModuleLoader__.load({
+@@ -444,16 +1017,92 @@ window.__ModuleLoader__.load({
  			const checked = props.value === true;
  			// Status dot: green keyless-or-keyed, amber enabled-but-key-missing.
  			const needsKey = !!b.keyEnv && !b.optionalKey && !props.keyConfigured;
@@ -2815,7 +2820,7 @@ index 783cbe6..69cf982 100644
  			] });
  		}
  
-@@ -463,6 +1107,9 @@ window.__ModuleLoader__.load({
+@@ -463,6 +1112,9 @@ window.__ModuleLoader__.load({
  				react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: props.label }) }),
  				react_jsx_runtime.jsx("select", {
  					className: "wsc-input",
@@ -2825,7 +2830,7 @@ index 783cbe6..69cf982 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,181 +1119,481 @@ window.__ModuleLoader__.load({
+@@ -472,181 +1124,486 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -3022,7 +3027,11 @@ index 783cbe6..69cf982 100644
 +				state.readErrors.length > 0 && react_jsx_runtime.jsxs("div", { role: "status", "aria-live": "polite", className: "wsc-warn", style: { margin: 0, fontSize: 12, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
 +					react_jsx_runtime.jsx("span", { children: t("credentialsReadFailed", { n: state.readErrors.length }) }),
 +					react_jsx_runtime.jsx("button", { type: "button", className: "wsc-btn wsc-btnGhost", style: { height: 26, padding: "0 8px", fontSize: 11 }, onClick: () => onRetryCredentials(), children: t("retryCredentials") }),
-+				] }),
+ 				] }),
+-				react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, opacity: .65 }, children: props.t("description") }),
+-				(enabledCount === 0) && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, color: "#e6a700" }, children: props.t("fallbackHint") }),
+-				(state.writable === false) && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, color: "#e6a700" }, children: props.t("readOnlyScope") }),
+-				react_jsx_runtime.jsx("h5", { className: "wsc-sectionTitle", children: props.t("groupFree") }),
 +				hasOverride && react_jsx_runtime.jsxs("div", { id: "wsc-override-hint", className: "wsc-warn", style: { margin: 0, fontSize: 12, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
 +					react_jsx_runtime.jsx("span", { children: overrideSource === "base" ? t("overrideBaseHint") : t("overrideHint") }),
 +					overrideSource === "user" && react_jsx_runtime.jsx("button", {
@@ -3032,11 +3041,7 @@ index 783cbe6..69cf982 100644
 +						children: overrideClearing ? t("overrideClearing") : t("clearOverride"),
 +					}),
 +					overrideFailed && react_jsx_runtime.jsx("span", { className: "wsc-error", role: "status", "aria-live": "polite", children: t("overrideFailed") }),
- 				] }),
--				react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, opacity: .65 }, children: props.t("description") }),
--				(enabledCount === 0) && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, color: "#e6a700" }, children: props.t("fallbackHint") }),
--				(state.writable === false) && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, color: "#e6a700" }, children: props.t("readOnlyScope") }),
--				react_jsx_runtime.jsx("h5", { className: "wsc-sectionTitle", children: props.t("groupFree") }),
++				] }),
 +				(!hasOverride && enabledCount === 0) && react_jsx_runtime.jsx("p", { className: "wsc-warn", style: { margin: 0, fontSize: 12 }, children: t("fallbackHint") }),
 +				(state.writable === false) && react_jsx_runtime.jsx("p", { className: "wsc-warn", style: { margin: 0, fontSize: 12 }, children: t("readOnlyScope") }),
 +			] });
@@ -3172,20 +3177,25 @@ index 783cbe6..69cf982 100644
 +					react_jsx_runtime.jsxs("div", { children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("concurrencyLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", "aria-label": t("concurrencyLabel"), "aria-invalid": state.failedFields.includes("concurrency") || undefined, value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: (e) => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
- 					] }),
- 					react_jsx_runtime.jsxs("div", { children: [
--						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: "concurrency" }) }),
--						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: e => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
++					] }),
++					react_jsx_runtime.jsxs("div", { children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("timeoutLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", "aria-label": t("timeoutLabel"), "aria-invalid": state.failedFields.includes("backendTimeoutMs") || undefined, value: state.stagedText("backendTimeoutMs") ?? String(state.value.backendTimeoutMs ?? ""), onChange: (e) => card.edit("backendTimeoutMs", e.target.value), inputMode: "numeric" }),
  					] }),
 +					react_jsx_runtime.jsx(SelectField, { label: t("cacheLabel"), value: selVal("cacheEnabled", "true"), options: boolOptions, onChange: (v) => card.edit("cacheEnabled", v) }),
  					react_jsx_runtime.jsxs("div", { children: [
--						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: "backendTimeoutMs" }) }),
--						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("backendTimeoutMs") ?? String(state.value.backendTimeoutMs ?? ""), onChange: e => card.edit("backendTimeoutMs", e.target.value), inputMode: "numeric" }),
+-						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: "concurrency" }) }),
+-						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: e => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("cacheTtlLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-cacheTtl", "aria-label": t("cacheTtlLabel"), "aria-describedby": "wsc-cacheTtl-hint", "aria-invalid": state.failedFields.includes("cacheTtl") || undefined, disabled: ttlLocked, value: state.stagedText("cacheTtl") ?? String(state.value.cacheTtl ?? ""), onChange: (e) => card.edit("cacheTtl", e.target.value), inputMode: "numeric" }),
 +						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-cacheTtl-hint", children: cacheOn ? t("cacheTtlHint") : t("cacheTtlHint") + " " + t("cacheOffHint") }),
+ 					] }),
+ 					react_jsx_runtime.jsxs("div", { children: [
+-						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: "backendTimeoutMs" }) }),
+-						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("backendTimeoutMs") ?? String(state.value.backendTimeoutMs ?? ""), onChange: e => card.edit("backendTimeoutMs", e.target.value), inputMode: "numeric" }),
++						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("timeSensitiveCacheTtlLabel") }) }),
++						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-timeSensitiveCacheTtl", "aria-label": t("timeSensitiveCacheTtlLabel"), "aria-describedby": "wsc-timeSensitiveCacheTtl-hint", "aria-invalid": state.failedFields.includes("timeSensitiveCacheTtl") || undefined, disabled: !cacheOn && !hasDraft("timeSensitiveCacheTtl"), value: state.stagedText("timeSensitiveCacheTtl") ?? String(state.value.timeSensitiveCacheTtl ?? ""), onChange: (e) => card.edit("timeSensitiveCacheTtl", e.target.value), inputMode: "numeric" }),
++						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-timeSensitiveCacheTtl-hint", children: t("timeSensitiveCacheTtlHint") }),
  					] }),
  				] }),
 -				react_jsx_runtime.jsx("h4", { className: "wsc-sectionTitle", children: props.t("shapingTitle") }),
@@ -3302,12 +3312,9 @@ index 783cbe6..69cf982 100644
  							className: "wsc-keyInput", type: "password", autoComplete: "off",
 -							disabled: state.keyState[b.keyEnv]?.configured && state.keyState[b.keyEnv]?.writable === false,
 -							placeholder: (state.keyState[b.keyEnv]?.configured && state.keyState[b.keyEnv]?.writable === false) ? props.t("readOnly") : b.keyEnv,
-+							"aria-label": t("keyLabel", { id: t("backend" + b.id.charAt(0).toUpperCase() + b.id.slice(1)) }),
-+							disabled: state.writable === false || (state.keyState[b.keyEnv]?.configured && state.keyState[b.keyEnv]?.writable === false),
-+							placeholder: state.writable === false ? t("readOnly") : b.keyEnv,
- 							value: state.stagedKeys[b.keyEnv] ?? "",
- 							onChange: (e) => card.editKey(b.keyEnv, e.target.value),
- 						}),
+-							value: state.stagedKeys[b.keyEnv] ?? "",
+-							onChange: (e) => card.editKey(b.keyEnv, e.target.value),
+-						}),
 -						react_jsx_runtime.jsx("p", { className: "wsc-hint", children: props.t("keyHint") }),
 -						state.failedKeys.includes(b.keyEnv) && react_jsx_runtime.jsx("p", { className: "wsc-hint", style: { color: "#e5534b" }, children: props.t("keyFailed") }),
 -					] }, b.id)
@@ -3319,9 +3326,12 @@ index 783cbe6..69cf982 100644
 -						react_jsx_runtime.jsx("input", {
 -							className: "wsc-keyInput", type: "password", autoComplete: "off",
 -							placeholder: b.keyEnv,
--							value: state.stagedKeys[b.keyEnv] ?? "",
--							onChange: (e) => card.editKey(b.keyEnv, e.target.value),
--						}),
++							"aria-label": t("keyLabel", { id: t("backend" + b.id.charAt(0).toUpperCase() + b.id.slice(1)) }),
++							disabled: state.writable === false || (state.keyState[b.keyEnv]?.configured && state.keyState[b.keyEnv]?.writable === false),
++							placeholder: state.writable === false ? t("readOnly") : b.keyEnv,
+ 							value: state.stagedKeys[b.keyEnv] ?? "",
+ 							onChange: (e) => card.editKey(b.keyEnv, e.target.value),
+ 						}),
 -					] }, b.id),
 -				) }),
 -				state.stagedCount > 0 && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, opacity: .6 }, children: props.t("unsavedHint") }),
@@ -3345,7 +3355,7 @@ index 783cbe6..69cf982 100644
 +						state.partialApplied > 0 && react_jsx_runtime.jsx("span", { className: "wsc-status wsc-error", children: t("savePartial", { n: state.partialApplied }) }),
 +						state.droppedDrafts > 0 && react_jsx_runtime.jsx("span", { className: "wsc-status wsc-warn", children: t("draftsDropped", { n: state.droppedDrafts }) }),
 +						state.toggleFailed && react_jsx_runtime.jsx("span", { className: "wsc-status wsc-error", children: t("toggleFailed") + (state.toggleConflict ? " — " + t("conflict") : "") }),
-+						(state.failedFields.length > 0) && react_jsx_runtime.jsx("span", { className: "wsc-status wsc-warn", children: t("invalidFields") + " " + state.failedFields.map((f) => t({ cacheTtl: "cacheTtlLabel", backendTimeoutMs: "timeoutLabel", numResults: "numResultsLabel", concurrency: "concurrencyLabel" }[f] ?? f)).join(", ") }),
++						(state.failedFields.length > 0) && react_jsx_runtime.jsx("span", { className: "wsc-status wsc-warn", children: t("invalidFields") + " " + state.failedFields.map((f) => t({ cacheTtl: "cacheTtlLabel", timeSensitiveCacheTtl: "timeSensitiveCacheTtlLabel", backendTimeoutMs: "timeoutLabel", numResults: "numResultsLabel", concurrency: "concurrencyLabel" }[f] ?? f)).join(", ") }),
 +						state.conflict && react_jsx_runtime.jsx("span", { className: "wsc-status wsc-warn", children: t("conflictHint") }),
 +						!state.failed && !state.saving && state.savedAt > 0 && react_jsx_runtime.jsx("span", { className: "wsc-status", children: t("savedOk") }),
 +					] }),
@@ -3436,7 +3446,7 @@ index 783cbe6..69cf982 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -672,12 +1619,15 @@ window.__ModuleLoader__.load({
+@@ -672,12 +1629,15 @@ window.__ModuleLoader__.load({
  				ctx.get("connection"),
  				ctx.get("remote"),
  			);
@@ -3453,7 +3463,7 @@ index 783cbe6..69cf982 100644
  				} catch (_noEventFace) { /* this build does not forward that event */ }
  			}
  			// Re-read when another client saves this namespace (settings document
-@@ -705,22 +1655,25 @@ window.__ModuleLoader__.load({
+@@ -705,22 +1665,25 @@ window.__ModuleLoader__.load({
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });
@@ -3984,7 +3994,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 549b13b..e66ffaa 100644
+index 549b13b..d91ffea 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -4154,7 +4164,7 @@ index 549b13b..e66ffaa 100644
  
    // v2.7.0 disk cache / circuit breaker / search history
    // W1 (fe-ui review): labels speak user language with a group prefix
-@@ -159,22 +215,22 @@ export const Config = z.object({
+@@ -159,22 +215,26 @@ export const Config = z.object({
    // spelled out (秒 / 毫秒) and grouping follows the field order below.
    cacheEnabled: z.boolean().default(true)
      .description("启用搜索结果缓存【缓存】：相同查询+过滤+条数在有效期内直接命中，不再请求后端"),
@@ -4162,6 +4172,10 @@ index 549b13b..e66ffaa 100644
 -    .description("缓存有效期【缓存】（单位：秒）：默认 900 秒；不想用缓存请直接关闭上一项"),
 +  cacheTtl: z.number().step(30).min(0).max(86400).default(900)
 +    .description("缓存有效期【缓存】（单位：秒）：默认 900；0 = 不缓存（no-store）"),
++  // Time-sensitive queries ("latest X", "price", "today") must not replay a
++  // result from the previous cache window; 0 disables caching for them.
++  timeSensitiveCacheTtl: z.number().step(30).min(0).max(86400).default(300)
++    .description("时间敏感查询（latest/newest/today/价格/汇率/天气 等）的缓存有效期（秒，步长 30）；到期后重新搜索。0 = 这类查询完全不缓存。普通查询仍用 cacheTtl"),
    breakerEnabled: z.boolean().default(true)
      .description("后端熔断器【熔断】：连续失败达阈值后暂停该后端一段时间；全部暂停时自动放行，不会让搜索更差"),
    breakerThreshold: z.number().step(1).min(1).max(20).default(BREAKER_DEFAULTS.threshold)
@@ -4182,7 +4196,7 @@ index 549b13b..e66ffaa 100644
  
    // Enable toggles (one per backend)
    enableExa: z.boolean().default(true).description(DEFAULT_LABELS.exa),
-@@ -188,24 +244,39 @@ export const Config = z.object({
+@@ -188,24 +248,39 @@ export const Config = z.object({
    enableDeepseek: z.boolean().default(false).description(DEFAULT_LABELS.deepseek),
    enableAnthropic: z.boolean().default(false).description(DEFAULT_LABELS.anthropic),
    enableOpenai: z.boolean().default(false).description(DEFAULT_LABELS.openai),
@@ -4230,7 +4244,7 @@ index 549b13b..e66ffaa 100644
  
    // Base URLs (defaults from built-in registry)
    braveBaseURL: z.string().default(DEFAULT_BASE_URLS.brave)
-@@ -218,12 +289,24 @@ export const Config = z.object({
+@@ -218,12 +293,24 @@ export const Config = z.object({
      .description("Mojeek API 端点（默认官方；自托管/代理实例改此项）"),
    searxngBaseURL: z.string().default(DEFAULT_BASE_URLS.searxng)
      .description("SearXNG API 端点（默认官方；自托管/代理实例改此项）"),
@@ -4255,7 +4269,7 @@ index 549b13b..e66ffaa 100644
  
    // Models
    deepseekModel: z.string().default(DEFAULT_MODELS.deepseek)
-@@ -232,9 +315,32 @@ export const Config = z.object({
+@@ -232,9 +319,32 @@ export const Config = z.object({
      .description("Anthropic 后端使用的模型名"),
    openaiModel: z.string().default(DEFAULT_MODELS.openai)
      .description("OpenAI 后端使用的模型名"),
@@ -4288,7 +4302,7 @@ index 549b13b..e66ffaa 100644
    // Legacy compatibility: explicit enabled-backend list overrides toggles
    enabledBackends: z.array(z.string())
      .description("显式启用后端列表（优先于上方开关；留空则用开关）"),
-@@ -258,8 +364,9 @@ Config.meta = { ...Config.meta, volatile: true };
+@@ -258,8 +368,9 @@ Config.meta = { ...Config.meta, volatile: true };
   * provides the field regardless.
   */
  const FIELD_LABELS = {
@@ -4299,7 +4313,7 @@ index 549b13b..e66ffaa 100644
    breakerEnabled: "后端熔断器",
    breakerThreshold: "熔断阈值（连续失败次数）",
    breakerCooldownMs: "熔断冷却时长（毫秒）",
-@@ -278,8 +385,35 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
+@@ -278,8 +389,35 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
   * serves its NEXT search with. Key resolution: credentialRef -> credentials
   * service -> env.
   */
@@ -4336,7 +4350,7 @@ index 549b13b..e66ffaa 100644
    let enabledBackends = [];
  
    if (config?.enabledBackends && config.enabledBackends.length > 0) {
-@@ -287,20 +421,9 @@ export function resolveOptions(ctx, config) {
+@@ -287,20 +425,9 @@ export function resolveOptions(ctx, config) {
    }
  
    if (enabledBackends.length === 0) {
@@ -4360,7 +4374,7 @@ index 549b13b..e66ffaa 100644
    }
  
    if (enabledBackends.length === 0) {
-@@ -316,8 +439,22 @@ export function resolveOptions(ctx, config) {
+@@ -316,8 +443,22 @@ export function resolveOptions(ctx, config) {
    if (enabledBackends.length === 0) {
      enabledBackends = [...DEFAULT_ENABLED];
    }
@@ -4383,7 +4397,7 @@ index 549b13b..e66ffaa 100644
    const backends = {};
    for (const id of ALL_BACKENDS) {
      const keyEnvName = config?.[`${id}ApiKeyEnv`] ?? DEFAULT_KEY_ENV[id];
-@@ -328,9 +465,18 @@ export function resolveOptions(ctx, config) {
+@@ -328,9 +469,18 @@ export function resolveOptions(ctx, config) {
        baseURL: config?.[`${id}BaseURL`] ?? DEFAULT_BASE_URLS[id],
        model: config?.[`${id}Model`] ?? DEFAULT_MODELS[id],
        ...(id === "tavily" ? { searchDepth: config?.tavilySearchDepth ?? "basic" } : {}),
@@ -4403,7 +4417,7 @@ index 549b13b..e66ffaa 100644
        resolveApiKey: async () => {
          const credentials = ctx.get("credentials");
          if (credentials !== undefined) return (await credentials.resolve(ref))?.value;
-@@ -340,33 +486,113 @@ export function resolveOptions(ctx, config) {
+@@ -340,33 +490,116 @@ export function resolveOptions(ctx, config) {
      };
    }
  
@@ -4514,6 +4528,9 @@ index 549b13b..e66ffaa 100644
 -    cacheTtlS: Math.max(30, Math.floor(Number(config?.cacheTtl) || CACHE_DEFAULTS.ttlMs / 1000)),
 +    cacheEnabled: config?.cacheEnabled !== false,
 +    cacheTtlS: config?.cacheTtl == null ? CACHE_DEFAULTS.ttlMs / 1000 : Math.max(0, Math.floor(Number(config.cacheTtl))),
++    timeSensitiveCacheTtlS: config?.timeSensitiveCacheTtl == null
++      ? 300
++      : Math.max(0, Math.floor(Number(config.timeSensitiveCacheTtl) || 0)),
      breakerEnabled: config?.breakerEnabled !== false,
      breakerThreshold: Math.max(1, Math.floor(Number(config?.breakerThreshold) || BREAKER_DEFAULTS.threshold)),
      breakerCooldownMs: config?.breakerCooldownMs != null
@@ -4534,7 +4551,7 @@ index 549b13b..e66ffaa 100644
      backends,
      ctx,
    };
-@@ -407,11 +633,28 @@ export function apply(ctx, config) {
+@@ -407,11 +640,28 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -4568,7 +4585,7 @@ index 549b13b..e66ffaa 100644
    });
  
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -433,10 +676,9 @@ export function apply(ctx, config) {
+@@ -433,10 +683,9 @@ export function apply(ctx, config) {
      ctx,
      resolveOptions: () => resolveOptions(ctx, current()),
      backends: BACKENDS,
@@ -4582,7 +4599,7 @@ index 549b13b..e66ffaa 100644
      history: {
        record: (entry) => {
          if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -447,6 +689,40 @@ export function apply(ctx, config) {
+@@ -447,6 +696,40 @@ export function apply(ctx, config) {
  
    ctx.web.registerSearchProvider(provider);
  
@@ -4623,7 +4640,7 @@ index 549b13b..e66ffaa 100644
    // Read-only health route: webServer is an optional, late-mounted host
    // service (same pattern as dsh-chat-import's panel routes). Headless / CI
    // profiles never mount it and the callback simply never runs. The route
-@@ -460,26 +736,48 @@ export function apply(ctx, config) {
+@@ -460,26 +743,48 @@ export function apply(ctx, config) {
          return undefined;
        }
      };
@@ -4694,7 +4711,7 @@ index 549b13b..e66ffaa 100644
    });
  }
 diff --git a/lib/multiquery.js b/lib/multiquery.js
-index 7e22e8d..7a0f05e 100644
+index 7e22e8d..cbe486e 100644
 --- a/lib/multiquery.js
 +++ b/lib/multiquery.js
 @@ -1,7 +1,8 @@
@@ -4717,6 +4734,101 @@ index 7e22e8d..7a0f05e 100644
   */
  export function isComplexQuery(query) {
    if (typeof query !== "string") return false;
+@@ -36,19 +37,90 @@ export function isComplexQuery(query) {
+   return COMPLEX_MARK_RE.test(q);
+ }
+ 
++/**
++ * Separators that join two different things (a comparison) versus separators
++ * that can also join the two halves of one compound term.
++ *
++ * "A vs B" and "A 对比 B" are always two subjects, so a single-word side is
++ * legitimate ("pnpm vs npm"). "A and B" is ambiguous: "research and
++ * development spending at Apple" is one subject, and splitting it produced a
++ * bare "research" variant that only diluted the fusion.
++ */
++const COMPARISON_SPLIT_SOURCE = "\\s+(?:vs\\.?|比较|对比)\\s+|(?:比较|对比)\\s+|\\s+(?:比较|对比)";
++const CONJUNCTION_SPLIT_SOURCE = "\\s+(?:and)\\s+|\\s+(?:和)|(?:和)\\s+";
++const COMPARISON_SPLIT_RE = new RegExp(COMPARISON_SPLIT_SOURCE, "i");
++const CONJUNCTION_SPLIT_RE = new RegExp(CONJUNCTION_SPLIT_SOURCE, "i");
++// Global twins for .replace(): without /g only the first separator is removed,
++// which left "cats and dogs vs ferrets and birds" with an unsplittable tail.
++const COMPARISON_REPLACE_RE = new RegExp(COMPARISON_SPLIT_SOURCE, "gi");
++const CONJUNCTION_REPLACE_RE = new RegExp(CONJUNCTION_SPLIT_SOURCE, "gi");
++
++/**
++ * Whether one split segment can stand alone as a search variant. A single
++ * lowercase word with no digit is usually a fragment of a compound term
++ * ("research" out of "research and development"); phrase, proper-noun, digit
++ * and multi-character CJK segments carry their own subject.
++ * @param {string} segment - trimmed split part.
++ * @returns {boolean} true when the segment is a usable standalone query.
++ */
++function isSubstantiveSegment(segment) {
++  const words = segment.split(/\s+/).filter(Boolean);
++  if (words.length >= 2) return true;
++  if (/\d/.test(segment)) return true;
++  if (/^[A-Z]/.test(segment)) return true;
++  // A CJK term of two or more characters is a word, not a fragment.
++  return (segment.match(/[\u3400-\u9fff]/g) ?? []).length >= 2;
++}
++
++/**
++ * Split a query into variant parts.
++ *
++ * Comparison separators are tried first and trusted: "A vs B" names two
++ * subjects, so a single word on either side is fine ("vite vs webpack build
++ * speed and config"). Only when there is no comparison does the conjunction
++ * separator apply, and then every piece must be able to stand alone — "research
++ * and development spending at Apple" is one subject, and splitting it yields a
++ * bare "research" variant that only dilutes the fusion.
++ *
++ * @param {string} query - trimmed query.
++ * @returns {string[]} parts worth searching (length >= 2), or [] for no split.
++ */
++function splitForVariants(query) {
++  const comparison = query
++    .replace(COMPARISON_REPLACE_RE, "\u0000")
++    .split(/\u0000/)
++    .map((p) => p.trim())
++    .filter((p) => p.length >= 2);
++  if (comparison.length >= 2) return comparison;
++
++  const conjunction = query
++    .replace(CONJUNCTION_REPLACE_RE, "\u0000")
++    .split(/\u0000|\s*[、；;。！？!?|]+\s*/)
++    .map((p) => p.trim())
++    .filter((p) => p.length >= 2);
++  if (conjunction.length < 2) return [];
++  // Symmetric single-word disjunctions ("a and b") are two subjects; an
++  // asymmetric one ("research" and a phrase) usually splits a compound noun.
++  const allSingleWord = conjunction.every((part) => part.split(/\s+/).filter(Boolean).length === 1);
++  if (allSingleWord || conjunction.every((part) => isSubstantiveSegment(part))) return conjunction;
++  return [];
++}
++
+ /**
+  * Derive 2-3 sub-query variants from a complex query: the original query
+  * (always first, full weight in fusion) plus up to two mechanical splits at
+  * separator boundaries. Never rewrites entity text; returns [query] when no
+  * usable split exists.
++ *
++ * A conjunction split ("A and B") is only used when every piece is
++ * substantive; otherwise the query is treated as one compound subject. That
++ * keeps "research and development spending at Apple" intact while
++ * "pnpm vs npm" still produces two variants.
+  */
+ export function deriveSubQueries(query) {
+   const base = typeof query === "string" ? query.trim() : "";
+   if (base.length === 0) return [];
+-  const parts = base
+-    .split(SEPARATOR_SPLIT_RE)
+-    .map((p) => p.trim())
+-    .filter((p) => p.length >= 2);
++  const parts = splitForVariants(base);
+   if (parts.length < 2) return [base];
+   const variants = [base, parts[0], parts.slice(1).join(" ")];
+   return [...new Set(variants.map((v) => v.trim()).filter(Boolean))].slice(0, MAX_SUB_QUERIES);
 diff --git a/lib/prompting.js b/lib/prompting.js
 index 105fff8..6b5e1f2 100644
 --- a/lib/prompting.js
@@ -4783,7 +4895,7 @@ index 105fff8..6b5e1f2 100644
  
  /**
 diff --git a/lib/provider.js b/lib/provider.js
-index 744917e..fda7591 100644
+index 744917e..8deed6d 100644
 --- a/lib/provider.js
 +++ b/lib/provider.js
 @@ -12,32 +12,42 @@
@@ -4802,7 +4914,7 @@ index 744917e..fda7591 100644
    recordBackendOutcome,
  } from "./util/log.js";
  import { dedupeSources, rerankSources } from "./util/rank.js";
-+import { isoPublishedAt } from "./util/time.js";
++import { freshnessBucketFor, isTimeSensitiveQuery, isoPublishedAt } from "./util/time.js";
  import { normalizeFilters } from "./util/filters.js";
  import { shapeQuery, resultHeader, TELEMETRY_TAG } from "./prompting.js";
  import { cacheKeyFor } from "./cache.js";
@@ -5069,7 +5181,7 @@ index 744917e..fda7591 100644
        }
        return false;
      },
-@@ -187,69 +336,121 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -187,69 +336,134 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
      async search(request, signal) {
        throwIfSearchAborted(signal);
        const opts = resolveOptions();
@@ -5163,13 +5275,21 @@ index 744917e..fda7591 100644
 -      // backends + mode). A hit short-circuits the fan-out entirely; sources
 -      // are byte-identical to the first search and content carries a
 -      // "cache hit, age Ns" note. Cache failures never break the search.
+-      const cacheEnabled = opts.cacheEnabled === true && cache;
 +      // v2.7.0 disk cache: keyed on the shaped query, filters, effective
 +      // maxResults, ordered backends, mode and every result-affecting option
 +      // (tier, domains, host bound, per-backend URL/model). A hit
 +      // short-circuits the fan-out; sources are byte-identical and content
 +      // carries an age note unless resultTelemetry is off. Cache failures
 +      // never break the search.
-       const cacheEnabled = opts.cacheEnabled === true && cache;
++      //
++      // Time-sensitive queries ("latest X", "price", "today") get a freshness
++      // window of their own: the window index enters the key, so an answer from
++      // the previous window can never be replayed, and a configured window of 0
++      // bypasses the cache entirely for them.
++      const freshnessWindowS = Number(opts.timeSensitiveCacheTtlS ?? 300);
++      const timeSensitive = isTimeSensitiveQuery(effReq.query);
++      const cacheEnabled = opts.cacheEnabled === true && cache && !(timeSensitive && freshnessWindowS === 0);
        let cacheKey = null;
        if (cacheEnabled) {
 -        cacheKey = cacheKeyFor({ query: effReq.query, filters, maxResults, backends: opts.enabledBackends, mode: cacheMode });
@@ -5186,6 +5306,12 @@ index 744917e..fda7591 100644
 +        // The same min(host,user) can come from different host bounds; the
 +        // truncated flag is relative to the host bound, so key it too.
 +        resultOptions.hostMaxResults = Number.isFinite(hostCap) && hostCap > 0 ? hostCap : null;
++        // Time bucket for time-sensitive queries only; ordinary keys keep their
++        // existing shape, and the clock is read only when it matters.
++        if (timeSensitive) {
++          const freshness = freshnessBucketFor(effReq.query, Date.now(), freshnessWindowS * 1000);
++          if (freshness !== null) resultOptions.freshnessBucket = freshness.bucket;
++        }
 +        cacheKey = cacheKeyFor({ query: effReq.query, filters, maxResults, backends: opts.enabledBackends, mode: cacheMode, resultOptions });
          const hit = cache.get(cacheKey);
          if (hit && Array.isArray(hit.value?.sources) && hit.value.sources.length > 0) {
@@ -5225,7 +5351,7 @@ index 744917e..fda7591 100644
            return {
              sources: safeSources,
              ...(hitContent !== undefined ? { content: hitContent } : {}),
-@@ -279,22 +480,66 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -279,22 +493,66 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          candidates.push({ id, backend: be, beOpts });
        }
        const cooled = new Map();
@@ -5297,7 +5423,7 @@ index 744917e..fda7591 100644
            "WEB_PROVIDER_UNAVAILABLE",
          );
        }
-@@ -302,8 +547,12 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -302,8 +560,12 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        // Run ONE query variant through the full fan-out: breaker-aware backend
        // execution under the per-variant limiter, then PHASE 1 collect. The
        // internal abort/timeout semantics are unchanged from v2.7.
@@ -5311,7 +5437,7 @@ index 744917e..fda7591 100644
          const limit = createLimiter(concurrency);
          const runBackend = ({ id, backend, beOpts, hooks }) => {
            const startedAtMs = Date.now();
-@@ -311,50 +560,136 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -311,50 +573,136 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            // Enforce http(s); plain http only for private hosts (self-hosted SearXNG).
            // Reject embedded credentials. Failure is a per-backend soft error.
            if (beOpts.baseURL !== undefined) {
@@ -5473,7 +5599,7 @@ index 744917e..fda7591 100644
              const hooks = {
                recordRequest: (req) => recordBackendRequest(ctx, id, req),
                recordOutcome: (out) => recordBackendOutcome(ctx, id, out),
-@@ -363,8 +698,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -363,8 +711,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            }),
          );
          throwIfSearchAborted(signal);
@@ -5484,7 +5610,7 @@ index 744917e..fda7591 100644
        };
  
        // Fan out per variant (sequential — the limiter already parallelizes
-@@ -372,22 +707,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -372,22 +720,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        const perVariant = [];
        const allTelemetry = [];
        const allFailures = [];
@@ -5584,7 +5710,7 @@ index 744917e..fda7591 100644
          // PHASE 2 dedupe / PHASE 3 rerank (per variant list, pre-fusion).
          const strategy = opts.dedupStrategy === "url+title" ? "url+title" : "url";
          const deduped = dedupeSources(fold.collected, strategy);
-@@ -395,58 +803,135 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -395,58 +816,135 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          perVariant.push({ query: variantQuery, ordered, mergedContent: fold.mergedContent });
        }
  
@@ -5746,7 +5872,7 @@ index 744917e..fda7591 100644
          };
        }
  
-@@ -454,20 +939,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -454,20 +952,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        // 过滤后为空）时，原实现无条件落入下面的 throw，模型端拿到
        // `all enabled backends failed (0) - `（detail 空、计数自相矛盾），且丢弃已
        // 拿到的 mergedContent（如 Tavily 直答）。成功即空 → 正常返回空结果。
@@ -5781,7 +5907,7 @@ index 744917e..fda7591 100644
          return {
            sources: [],
            ...(emptyContent !== undefined ? { content: emptyContent } : {}),
-@@ -475,21 +965,51 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -475,21 +978,51 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          };
        }
  
@@ -7739,10 +7865,10 @@ index 0000000..058102d
 +}
 diff --git a/lib/util/time.js b/lib/util/time.js
 new file mode 100644
-index 0000000..6c928f5
+index 0000000..6f379e3
 --- /dev/null
 +++ b/lib/util/time.js
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,71 @@
 +// util/time.js — normalize publisher dates to the ISO-8601 the web seam declares.
 +
 +/**
@@ -7763,6 +7889,56 @@ index 0000000..6c928f5
 +  } catch {
 +    return undefined;
 +  }
++}
++
++/**
++ * Query intents whose answers change on a scale shorter than a normal result
++ * cache, so their cached results must not outlive one freshness window.
++ * Deliberately a fixed keyword list (no NLP, no locale detection): the point is
++ * a deterministic, conservative trigger, and a false positive only costs one
++ * extra fan-out while a false negative replays a stale answer.
++ *
++ * The list is English + Chinese because those are the two prompt languages the
++ * provider shapes for; other languages fall through to the normal TTL.
++ */
++const TIME_SENSITIVE_PATTERNS = [
++  /\blatest\b/i, /\bnewest\b/i, /\bmost recent\b/i, /\bup[- ]to[- ]date\b/i,
++  /\btoday\b/i, /\btonight\b/i, /\byesterday\b/i, /\bthis (?:week|month|year)\b/i,
++  /\bcurrent(?:ly)?\b/i, /\bright now\b/i, /\bas of (?:now|today)\b/i,
++  /\bbreaking\b/i, /\blive\b/i, /\brelease(?:d)? (?:date|notes?)\b/i,
++  /\bchangelog\b/i, /\bversion history\b/i, /\bprice[sd]?\b/i, /\bpricing\b/i,
++  /\bexchange rate\b/i, /\bstock price\b/i, /\bweather\b/i, /\bscore\b/i,
++  /最新/, /最近/, /今天/, /今日/, /现在/, /目前/, /本周/, /本月/, /今年/,
++  /实时/, /当前/, /价格/, /发布(?:日期|说明)/, /更新(?:日志|记录)/, /股价/, /汇率/, /天气/,
++];
++
++/**
++ * Whether a query asks for information whose value expires quickly.
++ * @param {unknown} query - raw query text.
++ * @returns {boolean} true when the cache must be bucketed by time.
++ */
++export function isTimeSensitiveQuery(query) {
++  if (typeof query !== "string" || query.length === 0) return false;
++  return TIME_SENSITIVE_PATTERNS.some((re) => re.test(query));
++}
++
++/**
++ * Cache-key bucket for a time-sensitive query.
++ *
++ * Within one bucket a cached result is at most `ttlMs` old; across buckets the
++ * key differs so the previous answer is never replayed. A ttl of 0 means
++ * "never cache this query" and yields `null`.
++ *
++ * @param {unknown} query - shaped query text.
++ * @param {number} nowMs - current time in ms.
++ * @param {number} ttlMs - freshness window for time-sensitive queries.
++ * @returns {{bucket: number, ttlMs: number} | null} key fragment, or null to skip the cache.
++ */
++export function freshnessBucketFor(query, nowMs, ttlMs) {
++  if (!isTimeSensitiveQuery(query)) return null;
++  const window = Math.max(0, Math.floor(Number(ttlMs) || 0));
++  if (window === 0) return null;
++  return { bucket: Math.floor(Math.max(0, Number(nowMs) || 0) / window), ttlMs: window };
 +}
 diff --git a/lib/util/web-error.js b/lib/util/web-error.js
 new file mode 100644
