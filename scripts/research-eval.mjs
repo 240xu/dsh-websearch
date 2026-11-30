@@ -26,6 +26,8 @@ const BASE_URL = process.env.AMR_BASE ?? "https://amr-link.open-design.ai/v1";
 const API_KEY = process.env.AMR_KEY;
 const MODEL = process.env.AMR_MODEL ?? "deepseek-v4.1-flash-eco";
 const MAX_STEPS = Number(ARGS["max-steps"] ?? 5);
+const RESULT_CAP = Number(ARGS["max-results"] ?? 4);
+const NUM_RESULTS = Number(ARGS["num-results"] ?? 5);
 const MAX_TOKENS = Number(ARGS["max-tokens"] ?? 500);
 const RUN_TIMEOUT_MS = Number(ARGS["run-timeout"] ?? 90_000);
 const CALL_TIMEOUT_MS = Number(ARGS["call-timeout"] ?? 25_000);
@@ -145,7 +147,7 @@ async function bootProviders(condition) {
   apply(ctx, {
     enabledBackends: condition.backends,
     intervention: condition.providerIntervention,
-    numResults: 5,
+    numResults: NUM_RESULTS,
     cacheEnabled: false,
     breakerEnabled: false,
     resultTelemetry: false,
@@ -202,14 +204,14 @@ async function runTool(call, providers, signal, counters) {
       seen.add(query);
       try {
         const startedSearch = Date.now();
-        const result = await providers.search.search({ query, maxResults: 4 }, signal);
+        const result = await providers.search.search({ query, maxResults: RESULT_CAP }, signal);
         counters.searchMs += Date.now() - startedSearch;
-        for (const source of result.sources.slice(0, 4)) {
+        for (const source of result.sources.slice(0, RESULT_CAP)) {
           counters.toolUrls.add(source.url);
           try { counters.uniqueHosts.add(new URL(source.url).host); } catch { /* malformed URL from a backend */ }
         }
         counters.sources += result.sources.length;
-        blocks.push(`### ${query}\n` + result.sources.slice(0, 4).map((s, i) => `[${i + 1}] ${s.title ?? "(no title)"} — ${s.url}${s.snippet ? `\n${String(s.snippet).slice(0, 120)}` : ""}`).join("\n"));
+        blocks.push(`### ${query}\n` + result.sources.slice(0, RESULT_CAP).map((s, i) => `[${i + 1}] ${s.title ?? "(no title)"} — ${s.url}${s.snippet ? `\n${String(s.snippet).slice(0, 120)}` : ""}`).join("\n"));
       } catch (error) {
         blocks.push(`### ${query}\nsearch failed: ${String(error?.message ?? error).slice(0, 160)}`);
       }
@@ -338,7 +340,7 @@ async function main() {
   const runs = [];
   const writePartial = () => {
     const record = {
-      model: MODEL, at: new Date().toISOString(), maxSteps: MAX_STEPS, maxTokens: MAX_TOKENS, partial: true,
+      model: MODEL, at: new Date().toISOString(), maxSteps: MAX_STEPS, maxTokens: MAX_TOKENS, maxResults: RESULT_CAP, partial: true,
       tasks: TASKS.map((task) => task.id), summary: summarise(runs),
       runs: runs.map(({ finalAnswer, toolUrls, ...rest }) => ({ ...rest, toolUrls: [...toolUrls].length })),
       answers: runs.map((run) => ({ task: run.task, tier: run.tier, finalAnswer: run.finalAnswer })),
@@ -363,7 +365,7 @@ async function main() {
   }
   const summary = summarise(runs);
   const record = {
-    model: MODEL, at: new Date().toISOString(), maxSteps: MAX_STEPS, maxTokens: MAX_TOKENS, tasks: TASKS.map((task) => task.id), summary,
+    model: MODEL, at: new Date().toISOString(), maxSteps: MAX_STEPS, maxTokens: MAX_TOKENS, maxResults: RESULT_CAP, tasks: TASKS.map((task) => task.id), summary,
     runs: runs.map(({ finalAnswer, toolUrls, ...rest }) => ({ ...rest, toolUrls: [...toolUrls].length })),
     answers: runs.map((run) => ({ task: run.task, tier: run.tier, finalAnswer: run.finalAnswer })),
   };

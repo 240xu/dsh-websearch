@@ -1,5 +1,50 @@
 # Changelog
 
+## 2.22.0 - 2026-11-30
+
+- Add: `ark` backend — 火山方舟 (Volcengine Ark), carrying PR #5 by
+  @agassiyzh. Ark's Responses API accepts the request/response subset this
+  plugin already speaks for OpenAI (`POST {baseURL}/responses`,
+  `tools: [{type: "web_search"}]`, `output[]` with `web_search_call` +
+  `url_citation` annotations), so `lib/backends/ark.js` delegates transport and
+  parsing to `openai.js` and pins only Ark's defaults
+  (`https://ark.cn-beijing.volces.com/api/v3` + `doubao-seed-2.1-pro`; Agent
+  Plan keys use the `/api/plan/v3` prefix). Config: `enableArk`,
+  `arkApiKeyEnv` (`ARK_API_KEY`), `arkBaseURL`, `arkModel`. The Settings card
+  gains an Ark toggle, an `ARK_API_KEY` field and a console shortcut link.
+- Security: an Ark key cannot fall through to the shared transport's OpenAI
+  endpoint — the wrapper fills Ark's endpoint/model before delegating; the
+  resolved baseURL still goes through the existing `invalidBaseURL` trust gate,
+  and `backendCacheKeyFields.ark` carries baseURL/model/apiKeyEnv so endpoint or
+  model changes cannot serve each other's cached rows. Ark counts as a
+  Responses domain-filter consumer like OpenAI/Anthropic.
+- Tests: `tests/ark.test.js` pins the registry id, availability delegation,
+  config defaults/descriptions/credential-ref role, `resolveOptions` toggles and
+  overrides, cache-key fields, the baseURL trust gate and the outbound request
+  shape through a fake fetch. Existing backend-count assertions move with the
+  new backend: keyed cards 8 → 9, key badges 11 → 12, toggles 14 → 15.
+  Suite: 343 (was 329).
+- Docs: README backend table/counts and audit 165. No live Ark request was
+  made (this host has no `ARK_API_KEY`); Ark's response details beyond the
+  documented Responses subset remain unverified.
+- Triage: the four open issues (#8 credentials inject, #4 `settingsScope`
+  deadlock, #3 `installSettingsSection` import, #6 invisible Save button) and
+  PR #7 (settings inert + RFC1918 baseURL) were re-verified against this
+  release: every reported defect is already fixed in a published version
+  (2.7.2 / 2.8.4 / 2.8.9). Audit 163 records the PR #7 equivalence check and the
+  two `git apply` conflicts that make the original patch unmergeable; audit 164
+  records the issue-by-issue evidence, including the design-token root cause
+  behind #6. PR #7 and issues #3/#4/#8 are answered and closed; #6 asks the
+  reporter to confirm on the current release.
+- Evaluation: the baseline comparison was repeated at `maxResults: 8`
+  (`eval/baseline-cap8-20261130.json`, `eval/baseline-cap8-num8-20261130.json`).
+  Raising the cap doubles raw sources as expected; aggregation's host-diversity
+  benefit appears only when the cap is loose (7.33 → 10.33 hosts at cap 8,
+  versus the reverse at cap 4), and `thorough` is the only condition that keeps
+  scaling (37.3 sources / 14 hosts / 18.2k tokens). Three tasks with one
+  repetition cannot separate effect from variance, so these stay directional
+  (audit 162).
+
 ## 2.21.1 - 2026-11-30
 
 - Baseline comparison (alternative baseline; the official DeepSeek provider is
@@ -834,4 +879,3 @@ Multi-judge review round: 5 independent reviewers; findings cross-validated befo
 
 - Five new backends (Brave, Tavily, Serper, SearXNG, Mojeek) on the unified
   fan-out architecture; GUI metadata config schema.
-

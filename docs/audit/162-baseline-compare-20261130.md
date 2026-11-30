@@ -74,6 +74,50 @@ keyless backend":
   follow-up should repeat the comparison at `maxResults: 8` to see whether
   host diversity scales, and add repetitions for stability.
 
+## Follow-up: the per-request cap was the ceiling
+
+The caveat above predicted that `maxResults: 4` suppressed the aggregation
+benefit. Re-running at a looser cap confirms the direction and also shows how
+noisy a three-task single repetition is.
+
+Run A: cap 8, all four conditions (`eval/baseline-cap8-20261130.json`).
+
+| Condition | sources | unique hosts | cited | grounded | tokens | search ms/call |
+|---|---|---|---|---|---|---|
+| `parallel-only` | 29.3 | 7.33 | 3.0 | 0.67 | 12817 | 9963 |
+| `official` | 29.3 | **10.33** | 4.67 | 1.00 | 11774 | 7918 |
+| `balanced` | 10.0* | 4.0* | 4.0 | 1.00 | 9967 | 8827 |
+| `thorough` | 26.7 | 9.67 | 4.0 | 0.93 | 17166 | 10717 |
+
+`*` `balanced` honours the user's `numResults` (5 in the harness), while
+`official` defers to the host cap; at cap 8 that makes the two conditions
+incomparable, so Run B repeats the tiered conditions with `numResults: 8`.
+
+Run B: cap 8, `numResults: 8` (`eval/baseline-cap8-num8-20261130.json`).
+
+| Condition | sources | unique hosts | cited | grounded | tokens | search ms/call |
+|---|---|---|---|---|---|---|
+| `official` | 24.0 | 6.67 | 3.0 | 0.67 | 11077 | 7795 |
+| `balanced` | 24.0 | 8.0 | 3.67 | 0.67 | 12141 | 7128 |
+| `thorough` | **37.3** | **14.0** | 5.0 | 1.00 | 18155 | 9735 |
+
+What changed versus cap 4:
+
+- Raising the cap doubles the raw source count (`official` 14.7 → 29.3 sources)
+  as expected — that is the cap, not aggregation.
+- Aggregation's host-diversity benefit appears when the cap is loose:
+  `official` 10.33 hosts vs `parallel-only` 7.33 at cap 8, where cap 4 showed
+  the reverse (4.33 vs 6.00). At a tight cap, dedupe compresses the merged set
+  below the single backend's.
+- `thorough` is the only condition that keeps scaling (37.3 sources, 14 hosts,
+  18.2k tokens) and it is the only one that reached 1.00 grounding in both
+  runs; `balanced` was cheaper and faster but its grounding dropped to 0.67 in
+  Run B — two of the three tasks cited nothing.
+- **Noise**: `official` measured 10.33 hosts in Run A and 6.67 in Run B with the
+  same task set. Three tasks with one repetition per cell cannot separate a
+  real effect from run variance. Treat every number above as directional; a
+  defensible claim needs `--reps 3` and ideally a second model.
+
 ## What this means for defaults
 
 Keep `balanced` as the default. Treat `thorough` as an explicit gear for

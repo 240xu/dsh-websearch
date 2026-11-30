@@ -3,15 +3,15 @@
 [![npm version](https://img.shields.io/npm/v/@240xu/dsh-websearch.svg)](https://www.npmjs.com/package/@240xu/dsh-websearch)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-> Aggregated web search provider for [DeepSeek Harness](https://github.com/deepseek-ai/dsh) — one plugin id `unified` that fans out to thirteen backends concurrently, merges + URL-dedups results, and stays usable even when some backends go down.
+> Aggregated web search provider for [DeepSeek Harness](https://github.com/deepseek-ai/dsh) — one plugin id `unified` that fans out to fifteen backends concurrently, merges + URL-dedups results, and stays usable even when some backends go down.
 
-A pure-Cordis drop-in: registers one provider id at `ctx.web`; with `searchProvider: unified` pinned (see Install), the `dsh-web` selection rule never has to choose between it and the host's DeepSeek search providers. Zero-config search out of the box (Exa + Parallel + DuckDuckGo + SearXNG are keyless); API-key backends (DeepSeek / Anthropic / OpenAI / Brave / Tavily / Serper / Mojeek / Perplexity) auto-activate once their key is supplied via the credentials service or env.
+A pure-Cordis drop-in: registers one provider id at `ctx.web`; with `searchProvider: unified` pinned (see Install), the `dsh-web` selection rule never has to choose between it and the host's DeepSeek search providers. Zero-config search out of the box (Exa + Parallel + DuckDuckGo + SearXNG are keyless); API-key backends (DeepSeek / Anthropic / OpenAI / Ark / Brave / Tavily / Serper / Mojeek / Perplexity) auto-activate once their key is supplied via the credentials service or env.
 
 ---
 
-DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：向 `ctx.web` 注册**唯一**的聚合搜索 provider `unified`，内置十四后端并发 fan-out，合并 + URL 去重后返回——即使部分后端宕机仍可用。
+DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：向 `ctx.web` 注册**唯一**的聚合搜索 provider `unified`，内置十五后端并发 fan-out，合并 + URL 去重后返回——即使部分后端宕机仍可用。
 
-纯 Cordis 直插：只注册一个 provider，所以 `dsh-web` 的选择规则永远不会触发 `WEB_PROVIDER_AMBIGUOUS`。**零配置即可搜索**——Exa + Parallel + DuckDuckGo + SearXNG 四者皆无 key、开箱即用；DeepSeek / Anthropic / OpenAI / Brave / Tavily / Serper / Mojeek / Perplexity 在提供 API key 后自动激活。
+纯 Cordis 直插：只注册一个 provider，所以 `dsh-web` 的选择规则永远不会触发 `WEB_PROVIDER_AMBIGUOUS`。**零配置即可搜索**——Exa + Parallel + DuckDuckGo + SearXNG 四者皆无 key、开箱即用；DeepSeek / Anthropic / OpenAI / 火山方舟 Ark / Brave / Tavily / Serper / Mojeek / Perplexity 在提供 API key 后自动激活。
 
 ## Backends | 后端
 
@@ -28,6 +28,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 | `deepseek` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com/anthropic/v1/messages` | Anthropic Messages API + native `web_search_20250305` server tool, model `deepseek-v4-flash` | 与 dav web-search-deepseek 同机制 |
 | `anthropic` | `ANTHROPIC_API_KEY` | `https://api.anthropic.com/v1/messages` | Anthropic Messages + `web_search_20250305`, model `claude-sonnet-4-6` | Claude Code 同机制 |
 | `openai` | `OPENAI_API_KEY` | `https://api.openai.com/v1/responses` | Responses API native `web_search` tool, parse `url_citation` annotations | Codex 同机制 |
+| `ark` | `ARK_API_KEY` | `https://ark.cn-beijing.volces.com/api/v3/responses` | 同上：Responses API native `web_search`（火山方舟兼容同一请求/响应子集），委托 `openai.js` 解析 `url_citation` | Agent Plan Key 把 base URL 换成 `/api/plan/v3` |
 | `firecrawl` | none/optional | `https://mcp.firecrawl.dev/v2/mcp` | streamable-http MCP, hosted keyless tier (metered), optional key raises limits | 默认关,计量型 |
 | `tinyfish` | none/optional | `https://agent.tinyfish.ai/mcp` | streamable-http MCP, keyless 30/min · 50/day, optional key raises limits | 默认关,计量型 |
 | `perplexity` | `PERPLEXITY_API_KEY` | `https://api.perplexity.ai/search` | REST JSON `results[] {title,url,snippet,date,last_updated}`, ranked pages (no generated answer), 1-20 web results | 默认关;官方 Search API |
@@ -158,8 +159,8 @@ pnpm install
 | `intervention` | balanced | **档位（结果加工 + 调研指导）**：`official` / `balanced` / `thorough`（见下表）。official 只做 provider 契约、不注入指导；balanced 标准调研指引；thorough 深度调研剧本 |
 | `researchGuidance` | true | **调研策略提示（跟随档位）**：official 不注入；balanced 注入标准调研指引；thorough 注入深度指引并指向随包 skill `websearch-deep-research`。关闭则任何档位都不注入 |
 | `numResults` | 10 | 每次搜索返回结果数（1-100；Exa 上限 100，Brave/Tavily/Serper/Mojeek 各上限 20，official 档沿用宿主工具的条数上限） |
-| `includeDomains` | 空 | 仅约束 OpenAI/Anthropic 原生后端（最多 20；其余后端不支持，合并结果仍可能来自其他域名） |
-| `excludeDomains` | 空 | 排除这些域名（最多 20；OpenAI/Anthropic 均只发一个列表，include 优先） |
+| `includeDomains` | 空 | 仅约束 OpenAI/Anthropic/Ark 原生后端（最多 20；其余后端不支持，合并结果仍可能来自其他域名） |
+| `excludeDomains` | 空 | 排除这些域名（最多 20；OpenAI/Anthropic/Ark 均只发一个列表，include 优先） |
 | `concurrency` | 6 | 并发后端数（1-10） |
 | `backendTimeoutMs` | 24000 | 单后端超时毫秒，同时是整次搜索总预算（多查询变体共享；必须小于宿主 `searchTimeoutMs`，默认 30s） |
 | `recency` | any | 时间范围过滤：day / week / month / year（映射到各后端原生参数） |
@@ -197,7 +198,7 @@ pnpm install
 **结果健康遥测（默认开）**：每次搜索的 `content` 尾部附一行 `[websearch backends] exa ✓5ms/3 · ddg ✗30000ms`，
 模型可据此自诊断并建议用户调整设置；设置面板「结果策略」可关闭（`resultTelemetry`），`official` 档始终关闭。
 
-**14 个后端开关**：`enableExa` / `enableParallel` / `enableDdg` / `enableSearxng`（默认开）；`enableBrave` / `enableTavily` / `enableSerper` / `enableMojeek` / `enableDeepseek` / `enableAnthropic` / `enableOpenai` / `enableFirecrawl` / `enableTinyfish` / `enablePerplexity`（默认关，Firecrawl/TinyFish 为计量型免 Key 后端）
+**15 个后端开关**：`enableExa` / `enableParallel` / `enableDdg` / `enableSearxng`（默认开）；`enableBrave` / `enableTavily` / `enableSerper` / `enableMojeek` / `enableDeepseek` / `enableAnthropic` / `enableOpenai` / `enableArk` / `enableFirecrawl` / `enableTinyfish` / `enablePerplexity`（默认关，Firecrawl/TinyFish 为计量型免 Key 后端）
 
 **API Key 授权**（credential-ref，填环境变量名，实际 key 存于 credentials 服务或环境变量）：
 
@@ -210,9 +211,10 @@ pnpm install
 | `deepseekApiKeyEnv` | `DEEPSEEK_API_KEY` |
 | `anthropicApiKeyEnv` | `ANTHROPIC_API_KEY` |
 | `openaiApiKeyEnv` | `OPENAI_API_KEY` |
+| `arkApiKeyEnv` | `ARK_API_KEY` |
 | `searxngApiKeyEnv` | `SEARXNG_API_KEY`（私有实例可选） |
 
-**Base URL / Model**：每个 key-gated 后端都有对应 `${id}BaseURL`；DeepSeek/Anthropic/OpenAI 另有 `${id}Model`；Tavily 有 `tavilySearchDepth`（basic/advanced）。
+**Base URL / Model**：每个 key-gated 后端都有对应 `${id}BaseURL`；DeepSeek/Anthropic/OpenAI/Ark 另有 `${id}Model`；Tavily 有 `tavilySearchDepth`（basic/advanced）。
 
 环境变量兜底：未在 credentials 配置时回退读同名环境变量。`DSH_UNIFIED_SEARCH_BACKENDS` 可逗号分隔指定启用集合，但优先级低于 `enabledBackends` 与 `enableXxx` 开关；由于四个免 Key 后端开关默认均为 `true`，该环境变量仅在所有开关被显式关闭时生效（Known Limitation）。
 
@@ -229,7 +231,7 @@ pnpm install
 ### 1. multiQuery 多查询 RRF 融合（`multiQueryEnabled`，默认关）
 
 - 门控启发式（刻意从严）：查询长度 > 60 字符，或含 `vs / and / 比较 / 对比 / 和` 分隔词，才触发；简单查询单扇出，行为与旧版完全一致（arXiv:2404.01037：盲目多查询会劣化）。
-- 触发后派生 ≤3 个子查询（原查询永远参与融合且保持全权重），各自走完整 13 后端扇出，再用 RRF（k=60）融合：出现在多个子查询结果里的条目被提升，单列表独占条目按位次衰减；URL 去重、首见元数据保留。
+- 触发后派生 ≤3 个子查询（原查询永远参与融合且保持全权重），各自走完整 15 后端扇出，再用 RRF（k=60）融合：出现在多个子查询结果里的条目被提升，单列表独占条目按位次衰减；URL 去重、首见元数据保留。
 - 遥测行合并各变体并截断至 12 条，避免淹没结果。
 
 ### 2. deepCoverage 深度覆盖（`deepCoverage`，默认关）
@@ -330,6 +332,7 @@ lib/
     mojeek.js              # Mojeek REST (key-gated)
     anthropic-like.js      # shared: DeepSeek + Anthropic (Messages API + web_search_* server tool)
     openai.js              # OpenAI /responses + web_search tool (url_citation parsing)
+    ark.js                 # 火山方舟 /responses (薄委托 openai.js，仅默认端点/模型不同)
     index.js               # unified registry + individual exports
 tests/
   parse.test.js            # 28 unit tests for each backend's pure parse fn

@@ -106,6 +106,71 @@ index 1bde4ff..e5e2c61 100644
            "WEB_PROVIDER_ERROR",
            { cause: err },
          );
+diff --git a/lib/backends/ark.js b/lib/backends/ark.js
+new file mode 100644
+index 0000000..f0ac5e0
+--- /dev/null
++++ b/lib/backends/ark.js
+@@ -0,0 +1,59 @@
++// ark.js — 火山方舟 (Volcengine Ark) backend (key-gated).
++//
++// Ark's Responses API speaks the same subset openai.js implements: POST
++// {baseURL}/responses with the server-side `tools: [{ type: "web_search" }]`
++// tool, and an `output[]` array whose `message` items carry `url_citation`
++// annotations on their `output_text` blocks. This backend reuses that
++// transport and parser rather than growing a second copy, and pins only Ark's
++// endpoint/model defaults so an Ark key can never be sent to the shared
++// transport's OpenAI fallback.
++//
++// Platform keys use `.../api/v3`; Agent Plan keys use `.../api/plan/v3`
++// (point `arkBaseURL` there). The defaults below mirror DEFAULT_BASE_URLS.ark
++// and DEFAULT_MODELS.ark in lib/index.js.
++
++import { openaiBackend } from "./openai.js";
++
++const ARK_DEFAULT_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3";
++const ARK_DEFAULT_MODEL = "doubao-seed-2.1-pro";
++
++/**
++ * Fill Ark's endpoint/model defaults before delegating. The shared transport
++ * defaults an absent baseURL to OpenAI; filling it here keeps an Ark key on
++ * Ark's endpoint even for callers that bypass resolveOptions().
++ *
++ * @param {object|undefined} options - { apiKey, baseURL?, model? }
++ * @returns {object} options with baseURL/model defaults applied.
++ */
++function withArkDefaults(options) {
++  return {
++    ...options,
++    baseURL: options?.baseURL || ARK_DEFAULT_BASE_URL,
++    model: options?.model || ARK_DEFAULT_MODEL,
++  };
++}
++
++export const arkBackend = {
++  id: "ark",
++  requiresCredential: true,
++
++  /**
++   * options: { apiKey, baseURL?, model? }
++   */
++  available(options) {
++    return openaiBackend.available(withArkDefaults(options));
++  },
++
++  /**
++   * @param {WebSearchRequest} request
++   * @param {AbortSignal} signal
++   * @param {object} options   { apiKey, baseURL?, model? }
++   * @param {{ recordRequest?: Function, recordOutcome?: Function }} [hooks]
++   * @returns {Promise<WebSearchResult>}
++   */
++  async search(request, signal, options, hooks = {}) {
++    return openaiBackend.search(request, signal, withArkDefaults(options), hooks);
++  },
++};
++
++export default arkBackend;
 diff --git a/lib/backends/brave.js b/lib/backends/brave.js
 index d5aff09..ce61987 100644
 --- a/lib/backends/brave.js
@@ -1549,13 +1614,14 @@ index 88dc8c3..9f58ec5 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..0619792 100644
+index 783cbe6..69cf982 100644
 --- a/lib/client.js
 +++ b/lib/client.js
-@@ -23,16 +23,37 @@ window.__ModuleLoader__.load({
+@@ -23,16 +23,38 @@ window.__ModuleLoader__.load({
  			{ id: "deepseek", keyEnv: "DEEPSEEK_API_KEY", label: "DeepSeek" },
  			{ id: "anthropic", keyEnv: "ANTHROPIC_API_KEY", label: "Anthropic" },
  			{ id: "openai", keyEnv: "OPENAI_API_KEY", label: "OpenAI" },
++			{ id: "ark", keyEnv: "ARK_API_KEY", label: "火山方舟 Ark" },
 +			// these two are metered, opt-in backends. They are
 +			// deliberately NOT in KEYLESS: listing them under "keyless, ready to
 +			// use" would imply zero cost / zero limits, while the hosted keyless
@@ -1593,10 +1659,11 @@ index 783cbe6..0619792 100644
  		const KEYED = BACKENDS.filter((b) => b.keyEnv && !b.optionalKey);
  		const OPTIONAL_KEYS = BACKENDS.filter((b) => b.keyEnv && b.optionalKey);
  
-@@ -45,18 +66,39 @@ window.__ModuleLoader__.load({
+@@ -45,18 +67,41 @@ window.__ModuleLoader__.load({
  			deepseek: "https://platform.deepseek.com/api_keys",
  			anthropic: "https://console.anthropic.com/settings/keys",
  			openai: "https://platform.openai.com/api-keys",
++			ark: "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey",
 +			perplexity: "https://www.perplexity.ai/settings/api",
  		};
  
@@ -1612,6 +1679,7 @@ index 783cbe6..0619792 100644
 +			backendDeepseek: "DeepSeek",
 +			backendAnthropic: "Anthropic",
 +			backendOpenai: "OpenAI",
++			backendArk: "火山方舟 Ark",
 +			backendFirecrawl: "Firecrawl (免 Key · 有额度 · 默认关)",
 +			backendTinyfish: "TinyFish (免 Key · 30/分·50/日 · 默认关)",
 +			backendPerplexity: "Perplexity Search",
@@ -1634,7 +1702,7 @@ index 783cbe6..0619792 100644
  			save: "保存",
  			discard: "放弃修改",
  			dirty: "有未保存修改",
-@@ -67,12 +109,22 @@ window.__ModuleLoader__.load({
+@@ -67,12 +112,22 @@ window.__ModuleLoader__.load({
  			overridden: "已自定义",
  			keyLabel: "{id} API Key",
  			getKey: "获取 Key ↗",
@@ -1659,7 +1727,7 @@ index 783cbe6..0619792 100644
  			shapingTitle: "结果策略",
  			recencyLabel: "时间范围",
  			langLabel: "搜索语言",
-@@ -90,22 +142,76 @@ window.__ModuleLoader__.load({
+@@ -90,22 +145,77 @@ window.__ModuleLoader__.load({
  			dedupTitle: "链接 + 标题（合并转载）",
  			langPlaceholder: "如 en、zh-CN，留空为默认",
  						envProvided: "环境变量提供",			readOnly: "只读，无需填写",			conflict: "设置已在其他端被修改，请重试",			keyFailed: "该 Key 保存失败",
@@ -1718,6 +1786,7 @@ index 783cbe6..0619792 100644
 +			backendDeepseek: "DeepSeek",
 +			backendAnthropic: "Anthropic",
 +			backendOpenai: "OpenAI",
++			backendArk: "Volcengine Ark",
 +			backendFirecrawl: "Firecrawl (keyless, metered, off by default)",
 +			backendTinyfish: "TinyFish (keyless, 30/min · 50/day, off by default)",
  			nav: "Web Search",
@@ -1739,7 +1808,7 @@ index 783cbe6..0619792 100644
  			save: "Save",
  			discard: "Discard",
  			dirty: "Unsaved changes",
-@@ -116,12 +222,22 @@ window.__ModuleLoader__.load({
+@@ -116,12 +226,22 @@ window.__ModuleLoader__.load({
  			overridden: "customized",
  			keyLabel: "{id} API Key",
  			getKey: "Get key ↗",
@@ -1764,7 +1833,7 @@ index 783cbe6..0619792 100644
  			shapingTitle: "Result shaping",
  			recencyLabel: "Recency",
  			langLabel: "Language",
-@@ -142,15 +258,50 @@ window.__ModuleLoader__.load({
+@@ -142,15 +262,50 @@ window.__ModuleLoader__.load({
  			readOnly: "read-only, nothing to fill",
  			conflict: "Changed elsewhere - please retry",
  			keyFailed: "failed to save this key",
@@ -1818,7 +1887,7 @@ index 783cbe6..0619792 100644
  		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=\"dsh-websearch/card\"]") === null) {
  			const tag = document.createElement("style");
  			tag.dataset.plugin = "@240xu/dsh-websearch";
-@@ -188,17 +339,70 @@ window.__ModuleLoader__.load({
+@@ -188,17 +343,70 @@ window.__ModuleLoader__.load({
  					user: undefined,
  					revision: undefined,
  					mode: "routes",
@@ -1893,7 +1962,7 @@ index 783cbe6..0619792 100644
  					return;
  				}
  				this.store.set({
-@@ -209,20 +413,32 @@ window.__ModuleLoader__.load({
+@@ -209,20 +417,32 @@ window.__ModuleLoader__.load({
  					user: payload.user,
  					revision: payload.revision,
  					mode: "routes",
@@ -1931,7 +2000,7 @@ index 783cbe6..0619792 100644
  				const expectedRevision = this.store.getSnapshot().revision;
  				const response = await fetch("/api/unified-search/settings", {
  					method: "POST",
-@@ -236,17 +452,27 @@ window.__ModuleLoader__.load({
+@@ -236,17 +456,27 @@ window.__ModuleLoader__.load({
  				if (!response.ok || payload === undefined || payload.ok !== true) {
  					throw new Error(payload !== undefined && payload.error !== undefined ? String(payload.error) : "settings request failed (" + response.status + ")");
  				}
@@ -1959,7 +2028,7 @@ index 783cbe6..0619792 100644
  		class UnifiedSearchCardController {
  			constructor(scope, connection, remote) {
  				this.scope = scope;
-@@ -258,11 +484,32 @@ window.__ModuleLoader__.load({
+@@ -258,11 +488,32 @@ window.__ModuleLoader__.load({
  				this.saving = false;
  				this.failed = false;
  				this.conflict = false;
@@ -1993,7 +2062,7 @@ index 783cbe6..0619792 100644
  			}
  
  			sectionValue(field) {
-@@ -276,15 +523,34 @@ window.__ModuleLoader__.load({
+@@ -276,15 +527,34 @@ window.__ModuleLoader__.load({
  				return { text: staged.clear ? "" : staged.text, overridden: !staged.clear };
  			}
  
@@ -2028,7 +2097,7 @@ index 783cbe6..0619792 100644
  					savedAt: this.savedAt,
  					stagedText: (field) => {
  						const s = this.staged.get(field);
-@@ -292,59 +558,242 @@ window.__ModuleLoader__.load({
+@@ -292,59 +562,242 @@ window.__ModuleLoader__.load({
  					},
  					conflict: this.conflict,
  					failedKeys: [...this.failedKeys].map(([ref, reason]) => ({ ref, reason })),
@@ -2293,7 +2362,7 @@ index 783cbe6..0619792 100644
  					return;
  				}
  				throw new Error("credentials service unavailable");
-@@ -354,73 +803,185 @@ window.__ModuleLoader__.load({
+@@ -354,73 +807,185 @@ window.__ModuleLoader__.load({
  				for (const b of BACKENDS) if (b.keyEnv) this.readCredential(b.keyEnv);
  			}
  
@@ -2496,7 +2565,7 @@ index 783cbe6..0619792 100644
  			inject() {
  				// Slot contract: hooks.{name} must be an observable store; the renderer
  				// converts it into props.use{Name} (observableHook). Actions go top-level.
-@@ -431,12 +992,15 @@ window.__ModuleLoader__.load({
+@@ -431,12 +996,15 @@ window.__ModuleLoader__.load({
  					reset: (f) => this.reset(f),
  					editKey: (r, t) => this.editKey(r, t),
  					save: () => this.save(),
@@ -2514,7 +2583,7 @@ index 783cbe6..0619792 100644
  		function ToggleRow(props) {
  			const b = props.backend;
  			// The Host serves schema-resolved values, so defaults arrive materialized;
-@@ -444,16 +1008,92 @@ window.__ModuleLoader__.load({
+@@ -444,16 +1012,92 @@ window.__ModuleLoader__.load({
  			const checked = props.value === true;
  			// Status dot: green keyless-or-keyed, amber enabled-but-key-missing.
  			const needsKey = !!b.keyEnv && !b.optionalKey && !props.keyConfigured;
@@ -2615,7 +2684,7 @@ index 783cbe6..0619792 100644
  			] });
  		}
  
-@@ -463,6 +1103,9 @@ window.__ModuleLoader__.load({
+@@ -463,6 +1107,9 @@ window.__ModuleLoader__.load({
  				react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: props.label }) }),
  				react_jsx_runtime.jsx("select", {
  					className: "wsc-input",
@@ -2625,7 +2694,7 @@ index 783cbe6..0619792 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,181 +1115,481 @@ window.__ModuleLoader__.load({
+@@ -472,181 +1119,481 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -3236,7 +3305,7 @@ index 783cbe6..0619792 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -672,12 +1615,15 @@ window.__ModuleLoader__.load({
+@@ -672,12 +1619,15 @@ window.__ModuleLoader__.load({
  				ctx.get("connection"),
  				ctx.get("remote"),
  			);
@@ -3253,7 +3322,7 @@ index 783cbe6..0619792 100644
  				} catch (_noEventFace) { /* this build does not forward that event */ }
  			}
  			// Re-read when another client saves this namespace (settings document
-@@ -705,22 +1651,25 @@ window.__ModuleLoader__.load({
+@@ -705,22 +1655,25 @@ window.__ModuleLoader__.load({
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });
@@ -3784,9 +3853,20 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 99230ce..8b88edc 100644
+index 99230ce..e66ffaa 100644
 --- a/lib/index.js
 +++ b/lib/index.js
+@@ -3,8 +3,8 @@
+  * Registers ONE provider under id "unified" that fans out to multiple backends
+  * concurrently and merges (URL-deduped) results. Keyless backends (Exa, Parallel,
+  * DuckDuckGo, SearXNG) give zero-config search; key-gated backends (DeepSeek/
+- * Anthropic/OpenAI/Brave/Tavily/Serper/Mojeek) activate when their API key is
+- * stored via the credentials service or the launching environment.
++ * Anthropic/OpenAI/Ark/Brave/Tavily/Serper/Mojeek) activate when their API key
++ * is stored via the credentials service or the launching environment.
+  *
+  * @module dsh-websearch
+  */
 @@ -18,6 +18,8 @@ import { credentialRef } from "@deepseek-ai/dsh-credentials";
  // plain string "unified-search". No import needed anymore.
  import { launchEnvironmentOf } from "@deepseek-ai/dsh-launch-environment";
@@ -3796,7 +3876,13 @@ index 99230ce..8b88edc 100644
  
  // Import all backends
  import { exaBackend } from "./backends/exa.js";
-@@ -33,6 +35,14 @@ import { tavilyBackend } from "./backends/tavily.js";
+@@ -28,11 +30,20 @@ import {
+   anthropicBackend,
+ } from "./backends/anthropic-like.js";
+ import { openaiBackend } from "./backends/openai.js";
++import { arkBackend } from "./backends/ark.js";
+ import { braveBackend } from "./backends/brave.js";
+ import { tavilyBackend } from "./backends/tavily.js";
  import { serperBackend } from "./backends/serper.js";
  import { searxngBackend } from "./backends/searxng.js";
  import { mojeekBackend } from "./backends/mojeek.js";
@@ -3811,10 +3897,11 @@ index 99230ce..8b88edc 100644
  import { createUnifiedSearchProvider, getLatestBackendHealth } from "./provider.js";
  import { registerHealthRoute } from "./health.js";
  import { createSearchCache, CACHE_DEFAULTS } from "./cache.js";
-@@ -63,12 +73,20 @@ const BACKENDS = {
+@@ -63,12 +74,21 @@ const BACKENDS = {
    deepseek: deepseekBackend,
    anthropic: anthropicBackend,
    openai: openaiBackend,
++  ark: arkBackend,
 +  // Appended last so default fan-out order is unchanged.
 +  // Both are opt-in (not in DEFAULT_ENABLED): their keyless tiers are metered
 +  // and Firecrawl's exact daily ceiling is not published by the vendor.
@@ -3832,7 +3919,12 @@ index 99230ce..8b88edc 100644
  const DEFAULT_ENABLED = ["exa", "parallel", "ddg", "searxng"];
  
  /** Environment-variable names each key-gated backend reads. */
-@@ -80,8 +98,17 @@ const DEFAULT_KEY_ENV = {
+@@ -76,12 +96,22 @@ const DEFAULT_KEY_ENV = {
+   deepseek: "DEEPSEEK_API_KEY",
+   anthropic: "ANTHROPIC_API_KEY",
+   openai: "OPENAI_API_KEY",
++  ark: "ARK_API_KEY",
+   brave: "BRAVE_API_KEY",
    tavily: "TAVILY_API_KEY",
    serper: "SERPER_API_KEY",
    mojeek: "MOJEEK_API_KEY",
@@ -3850,10 +3942,11 @@ index 99230ce..8b88edc 100644
  /** Default base URLs. */
  const DEFAULT_BASE_URLS = {
    exa: "https://mcp.exa.ai/mcp",
-@@ -95,6 +122,11 @@ const DEFAULT_BASE_URLS = {
+@@ -95,6 +125,12 @@ const DEFAULT_BASE_URLS = {
    deepseek: "https://api.deepseek.com/anthropic/v1",
    anthropic: "https://api.anthropic.com/v1",
    openai: "https://api.openai.com/v1",
++  ark: "https://ark.cn-beijing.volces.com/api/v3",
 +  // OpenCode v2 source endpoints; overridable via the
 +  // matching *BaseURL settings so a TLS-fingerprint sidecar can be pointed at.
 +  firecrawl: "https://mcp.firecrawl.dev/v2/mcp",
@@ -3862,10 +3955,19 @@ index 99230ce..8b88edc 100644
  };
  
  /** Env var that overrides the default backend sweep order / enabled set. */
-@@ -122,6 +154,11 @@ const DEFAULT_LABELS = {
+@@ -105,6 +141,7 @@ const DEFAULT_MODELS = {
+   deepseek: "deepseek-v4-flash",
+   anthropic: "claude-sonnet-4-6",
+   openai: "gpt-4o",
++  ark: "doubao-seed-2.1-pro",
+ };
+ 
+ /**
+@@ -122,6 +159,12 @@ const DEFAULT_LABELS = {
    deepseek: "DeepSeek (原生 web_search, 需 Key)",
    anthropic: "Anthropic (Claude 原生 web_search, 需 Key)",
    openai: "OpenAI (Responses API web_search, 需 Key)",
++  ark: "火山方舟 Ark (Responses API web_search, 需 Key)",
 +  // Labels surfaced in the Settings panel; the keyless tier is rate limited,
 +  // which is why both toggles default to off.
 +  firecrawl: "Firecrawl (MCP, keyless with quota, off by default)",
@@ -3874,7 +3976,7 @@ index 99230ce..8b88edc 100644
  };
  
  /**
-@@ -132,13 +169,20 @@ const DEFAULT_LABELS = {
+@@ -132,13 +175,20 @@ const DEFAULT_LABELS = {
   */
  export const Config = z.object({
    // Global
@@ -3900,14 +4002,14 @@ index 99230ce..8b88edc 100644
    // v2.1 result shaping
    recency: z.union(["any", "day", "week", "month", "year"]).default("any")
      .description("时间范围过滤（映射到各后端原生参数；any=不过滤）"),
-@@ -146,12 +190,18 @@ export const Config = z.object({
+@@ -146,12 +196,18 @@ export const Config = z.object({
      .description("搜索语言（如 en、zh-CN；留空用各后端默认）"),
    safeSearch: z.boolean().default(true)
      .description("安全搜索（SearXNG / Brave 支持开关，其余后端忽略）"),
 +  includeDomains: z.string().default("")
-+    .description("只约束 OpenAI/Anthropic 原生后端的允许域名（逗号/空格分隔，最多 20 个）；其余后端不支持，合并结果仍可能来自其他域名"),
++    .description("只约束 OpenAI/Anthropic/Ark 原生后端的允许域名（逗号/空格分隔，最多 20 个）；其余后端不支持，合并结果仍可能来自其他域名"),
 +  excludeDomains: z.string().default("")
-+    .description("排除这些域名（逗号/空格分隔，最多 20 个）；OpenAI 与 Anthropic 均只发一个列表（include 优先）"),
++    .description("排除这些域名（逗号/空格分隔，最多 20 个）；OpenAI/Anthropic/Ark 均只发一个列表（include 优先）"),
    dedupStrategy: z.union(["url", "url+title"]).default("url")
      .description("去重策略：url 仅按链接；url+title 额外合并同标题的转载镜像"),
    rerank: z.boolean().default(false)
@@ -3921,7 +4023,7 @@ index 99230ce..8b88edc 100644
  
    // v2.7.0 disk cache / circuit breaker / search history
    // W1 (fe-ui review): labels speak user language with a group prefix
-@@ -159,22 +209,22 @@ export const Config = z.object({
+@@ -159,22 +215,22 @@ export const Config = z.object({
    // spelled out (秒 / 毫秒) and grouping follows the field order below.
    cacheEnabled: z.boolean().default(true)
      .description("启用搜索结果缓存【缓存】：相同查询+过滤+条数在有效期内直接命中，不再请求后端"),
@@ -3949,10 +4051,11 @@ index 99230ce..8b88edc 100644
  
    // Enable toggles (one per backend)
    enableExa: z.boolean().default(true).description(DEFAULT_LABELS.exa),
-@@ -188,24 +238,36 @@ export const Config = z.object({
+@@ -188,24 +244,39 @@ export const Config = z.object({
    enableDeepseek: z.boolean().default(false).description(DEFAULT_LABELS.deepseek),
    enableAnthropic: z.boolean().default(false).description(DEFAULT_LABELS.anthropic),
    enableOpenai: z.boolean().default(false).description(DEFAULT_LABELS.openai),
++  enableArk: z.boolean().default(false).description(DEFAULT_LABELS.ark),
 +  // Opt-in by default; see DEFAULT_ENABLED comment.
 +  enableFirecrawl: z.boolean().default(false).description(DEFAULT_LABELS.firecrawl),
 +  enableTinyfish: z.boolean().default(false).description(DEFAULT_LABELS.tinyfish),
@@ -3981,6 +4084,8 @@ index 99230ce..8b88edc 100644
 +  openaiApiKeyEnv: z.string().role("credential-ref").pattern(/^[A-Za-z_][A-Za-z0-9_]*$/).min(1).default(DEFAULT_KEY_ENV.openai)
      .description("Openai API Key 的凭证引用（填环境变量名，实际密钥存凭证库）"),
 -  searxngApiKeyEnv: z.string().role("credential-ref").default("SEARXNG_API_KEY")
++  arkApiKeyEnv: z.string().role("credential-ref").pattern(/^[A-Za-z_][A-Za-z0-9_]*$/).min(1).default(DEFAULT_KEY_ENV.ark)
++    .description("火山方舟 API Key 的凭证引用（填环境变量名，实际密钥存凭证库）"),
 +  searxngApiKeyEnv: z.string().role("credential-ref").pattern(/^[A-Za-z_][A-Za-z0-9_]*$/).min(1).default("SEARXNG_API_KEY")
      .description("SearXNG 私有实例的 API Key 凭证引用（公共实例留空）"),
 +  // Optional: both backends work keyless. Supplying a key only raises the
@@ -3994,10 +4099,12 @@ index 99230ce..8b88edc 100644
  
    // Base URLs (defaults from built-in registry)
    braveBaseURL: z.string().default(DEFAULT_BASE_URLS.brave)
-@@ -226,6 +288,14 @@ export const Config = z.object({
+@@ -226,6 +297,16 @@ export const Config = z.object({
      .description("Anthropic API 端点（默认官方；自托管/代理实例改此项）"),
    openaiBaseURL: z.string().default(DEFAULT_BASE_URLS.openai)
      .description("OpenAI API 端点（默认官方；自托管/代理实例改此项）"),
++  arkBaseURL: z.string().default(DEFAULT_BASE_URLS.ark)
++    .description("火山方舟 API 端点（平台 Key 用 /api/v3，Agent Plan Key 用 /api/plan/v3）"),
 +  // resolveOptions() derives `${id}BaseURL` for every id, so these two fields
 +  // are required for the sidecar/proxy path.
 +  firecrawlBaseURL: z.string().default(DEFAULT_BASE_URLS.firecrawl)
@@ -4009,7 +4116,12 @@ index 99230ce..8b88edc 100644
  
    // Models
    deepseekModel: z.string().default(DEFAULT_MODELS.deepseek)
-@@ -237,6 +307,27 @@ export const Config = z.object({
+@@ -234,9 +315,32 @@ export const Config = z.object({
+     .description("Anthropic 后端使用的模型名"),
+   openaiModel: z.string().default(DEFAULT_MODELS.openai)
+     .description("OpenAI 后端使用的模型名"),
++  arkModel: z.string().default(DEFAULT_MODELS.ark)
++    .description("火山方舟后端使用的模型名或推理接入点 ID（ep-...）"),
    tavilySearchDepth: z.union(["basic", "advanced"]).default("basic")
      .description("Tavily 搜索深度"),
  
@@ -4037,7 +4149,7 @@ index 99230ce..8b88edc 100644
    // Legacy compatibility: explicit enabled-backend list overrides toggles
    enabledBackends: z.array(z.string())
      .description("显式启用后端列表（优先于上方开关；留空则用开关）"),
-@@ -260,8 +351,9 @@ Config.meta = { ...Config.meta, volatile: true };
+@@ -260,8 +364,9 @@ Config.meta = { ...Config.meta, volatile: true };
   * provides the field regardless.
   */
  const FIELD_LABELS = {
@@ -4048,7 +4160,7 @@ index 99230ce..8b88edc 100644
    breakerEnabled: "后端熔断器",
    breakerThreshold: "熔断阈值（连续失败次数）",
    breakerCooldownMs: "熔断冷却时长（毫秒）",
-@@ -280,8 +372,35 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
+@@ -280,8 +385,35 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
   * serves its NEXT search with. Key resolution: credentialRef -> credentials
   * service -> env.
   */
@@ -4085,7 +4197,7 @@ index 99230ce..8b88edc 100644
    let enabledBackends = [];
  
    if (config?.enabledBackends && config.enabledBackends.length > 0) {
-@@ -289,20 +408,9 @@ export function resolveOptions(ctx, config) {
+@@ -289,20 +421,9 @@ export function resolveOptions(ctx, config) {
    }
  
    if (enabledBackends.length === 0) {
@@ -4109,7 +4221,7 @@ index 99230ce..8b88edc 100644
    }
  
    if (enabledBackends.length === 0) {
-@@ -318,8 +426,20 @@ export function resolveOptions(ctx, config) {
+@@ -318,8 +439,22 @@ export function resolveOptions(ctx, config) {
    if (enabledBackends.length === 0) {
      enabledBackends = [...DEFAULT_ENABLED];
    }
@@ -4122,7 +4234,9 @@ index 99230ce..8b88edc 100644
 +  const excludeDomains = normalizeDomainList(config?.excludeDomains);
 +  // A non-empty setting that normalizes to nothing must not silently disable
 +  // the restriction; the provider turns this into a clear search error.
-+  const domainConsumers = enabledBackends.some((id) => id === "openai" || id === "anthropic");
++  // Ark delegates to the same Responses transport, so its request carries the
++  // same domain filters: a malformed setting must fail loudly for it too.
++  const domainConsumers = enabledBackends.some((id) => id === "openai" || id === "anthropic" || id === "ark");
 +  const domainFilterError = domainConsumers && (
 +    (typeof config?.includeDomains === "string" && config.includeDomains.trim() !== "" && includeDomains.length === 0)
 +    || (typeof config?.excludeDomains === "string" && config.excludeDomains.trim() !== "" && excludeDomains.length === 0)
@@ -4130,7 +4244,7 @@ index 99230ce..8b88edc 100644
    const backends = {};
    for (const id of ALL_BACKENDS) {
      const keyEnvName = config?.[`${id}ApiKeyEnv`] ?? DEFAULT_KEY_ENV[id];
-@@ -336,8 +456,12 @@ export function resolveOptions(ctx, config) {
+@@ -336,8 +471,12 @@ export function resolveOptions(ctx, config) {
            : [],
        } : {}),
        safeSearch: config?.safeSearch !== false,
@@ -4144,7 +4258,7 @@ index 99230ce..8b88edc 100644
        resolveApiKey: async () => {
          const credentials = ctx.get("credentials");
          if (credentials !== undefined) return (await credentials.resolve(ref))?.value;
-@@ -347,33 +471,113 @@ export function resolveOptions(ctx, config) {
+@@ -347,33 +486,113 @@ export function resolveOptions(ctx, config) {
      };
    }
  
@@ -4275,7 +4389,7 @@ index 99230ce..8b88edc 100644
      backends,
      ctx,
    };
-@@ -414,11 +618,28 @@ export function apply(ctx, config) {
+@@ -414,11 +633,28 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -4309,7 +4423,7 @@ index 99230ce..8b88edc 100644
    });
  
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -440,10 +661,9 @@ export function apply(ctx, config) {
+@@ -440,10 +676,9 @@ export function apply(ctx, config) {
      ctx,
      resolveOptions: () => resolveOptions(ctx, current()),
      backends: BACKENDS,
@@ -4323,7 +4437,7 @@ index 99230ce..8b88edc 100644
      history: {
        record: (entry) => {
          if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -454,6 +674,40 @@ export function apply(ctx, config) {
+@@ -454,6 +689,40 @@ export function apply(ctx, config) {
  
    ctx.web.registerSearchProvider(provider);
  
@@ -4364,7 +4478,7 @@ index 99230ce..8b88edc 100644
    // Read-only health route: webServer is an optional, late-mounted host
    // service (same pattern as dsh-chat-import's panel routes). Headless / CI
    // profiles never mount it and the callback simply never runs. The route
-@@ -467,26 +721,48 @@ export function apply(ctx, config) {
+@@ -467,26 +736,48 @@ export function apply(ctx, config) {
          return undefined;
        }
      };
