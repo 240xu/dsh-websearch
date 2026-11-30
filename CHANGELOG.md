@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.36.0 - 2026-11-30
+
+- Fix: the reader fallback had **no control in the settings card**. 2.29.0 added
+  `readerFallback` and `readerBaseURL`; the endpoint input landed in the Advanced
+  section, the on/off toggle did not — it was appended to an `ADVANCED_FLAGS` list
+  that nothing renders. Because the endpoint is disabled unless the toggle is on,
+  the whole feature was unreachable from the UI for three releases. It is now a
+  real select with its hint, next to the field it gates.
+- Fix: 42 of 49 form controls had no `id` or `name` (all 15 backend checkboxes, all
+  12 credential inputs, every select, the intervention slider, the custom-backend
+  editor and four text fields). They now carry stable ids, and credential inputs use
+  the env name as `name` so password managers can file them.
+- Fix: one diagnostics row passed `key` inside the props object; React 19 rejects
+  that (`A props object containing a key prop is being spread into JSX`). The key is
+  now the third argument.
+- The card-coverage gate now requires a field to be **read and written** rather than
+  merely mentioned: under the old rule the missing reader toggle passed, because the
+  field name appeared in the `disabled` expression of the input below it.
+- Browser regression: the shipped `lib/client.js` now renders in Chrome against a
+  harness with production React 19.1.2 and a stubbed settings route
+  (`webcheck/`). Verified: 50 controls, 0 missing id/name; the reader toggle flips
+  and its endpoint input disables in the same repaint; invalid JSON blocks the save
+  (0 POSTs, `aria-invalid`), valid JSON saves
+  `[["set","readerFallback",false],["set","customBackends",[…]]]`.
+- Tests: 396 (one select-count assertion updated; the coverage gate is stricter).
+  Audit 182 records the method and corrects the earlier release notes that claimed
+  both reader fields were in the card.
+
 ## 2.35.1 - 2026-11-30
 
 - Fix (harness): the runner now exits once the record is written. A run that hits

@@ -611,7 +611,7 @@ test("R3-1 the language field stays free text, not a select", async () => {
   assert.ok(langInput, "language must render as an input with the langPlaceholder hint");
   assert.equal(String(langInput.props.value), "zh-CN", "the input shows the stored language");
   const selects = nodes.filter((n) => n.type === "select");
-  assert.equal(selects.length, 9, "nine enum selects (intervention is a slider; research guidance and Tavily depth are the newer ones)");
+  assert.equal(selects.length, 10, "ten enum selects (intervention is a slider; the reader fallback toggle is the newest)");
 });
 
 test("R3-2 the save button is disabled while the scope is read-only", async () => {
