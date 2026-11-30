@@ -42,11 +42,6 @@ const TASKS = [
     prompt: "Which Node.js versions are currently in Active LTS and Maintenance LTS? Name the version numbers and their support milestones, and cite the official Node.js release page.",
   },
   {
-    id: "search-api-pricing",
-    kind: "comparison",
-    prompt: "Compare the free-tier limits of the Exa, Tavily, and Brave Search APIs for a small open-source project. Cite each vendor's official pricing or documentation page.",
-  },
-  {
     id: "mcp-firebase-tools",
     kind: "domain-mcp",
     prompt: "List the tools exposed by the official Firebase MCP server and what each does. Cite the Firebase documentation or the server's repository.",
@@ -58,21 +53,38 @@ const TASKS = [
   },
 ];
 
-const TIERS = [
+const CONDITIONS = [
   {
-    id: "official",
+    id: "parallel-only",
+    backends: ["parallel"],
+    providerIntervention: "official",
     guidance: "",
     skill: false,
+    note: "single backend, no aggregation, official provider semantics (Exa keyless pool is rate-limited on this host)",
+  },
+  {
+    id: "official",
+    backends: ["parallel", "tinyfish"],
+    providerIntervention: "official",
+    guidance: "",
+    skill: false,
+    note: "two-backend aggregation, official tier semantics",
   },
   {
     id: "balanced",
+    backends: ["parallel", "tinyfish"],
+    providerIntervention: "balanced",
     guidance: STANDARD_GUIDANCE_TEXT,
     skill: false,
+    note: "two-backend aggregation, balanced tier semantics + standard guidance",
   },
   {
     id: "thorough",
+    backends: ["parallel", "tinyfish"],
+    providerIntervention: "thorough",
     guidance: DEEP_GUIDANCE_TEXT,
     skill: true,
+    note: "two-backend aggregation, thorough tier semantics + deep pointer and skill body",
   },
 ];
 
@@ -118,7 +130,7 @@ function parseArgs(argv) {
 }
 
 /** Boot the plugin against a fake host and return its two providers. */
-async function bootProviders() {
+async function bootProviders(condition) {
   let search;
   let fetch;
   const ctx = {
@@ -131,13 +143,12 @@ async function bootProviders() {
     },
   };
   apply(ctx, {
-    enabledBackends: ["exa", "parallel"],
-    intervention: "balanced",
+    enabledBackends: condition.backends,
+    intervention: condition.providerIntervention,
     numResults: 5,
-    resultHeader: true,
-    resultTelemetry: false,
     cacheEnabled: false,
     breakerEnabled: false,
+    resultTelemetry: false,
   });
   if (!search || !fetch) throw new Error("providers did not register");
   return { search, fetch };
@@ -166,14 +177,14 @@ async function chat(messages, signal, forceTool = false) {
   throw lastError;
 }
 
-function systemPrompt(tier) {
+function systemPrompt(condition) {
   const parts = [
     "You are a careful research assistant. Use the web tools when the answer needs current information.",
     "You have a hard budget of 4 tool rounds. After that, answer the user with what you have and cite the URLs you used.",
     HOST_SEARCH_GUIDANCE,
   ];
-  if (tier.guidance !== "") parts.push(tier.guidance);
-  if (tier.skill) parts.push(`\n\n<skill_content name="websearch-deep-research">\n${DEEP_RESEARCH_SKILL}\n</skill_content>`);
+  if (condition.guidance !== "") parts.push(condition.guidance);
+  if (condition.skill) parts.push(`\n\n<skill_content name="websearch-deep-research">\n${DEEP_RESEARCH_SKILL}\n</skill_content>`);
   return parts.join("\n\n");
 }
 
@@ -190,8 +201,13 @@ async function runTool(call, providers, signal, counters) {
       if (seen.has(query)) { counters.duplicateQueries += 1; continue; }
       seen.add(query);
       try {
+        const startedSearch = Date.now();
         const result = await providers.search.search({ query, maxResults: 4 }, signal);
-        for (const source of result.sources.slice(0, 4)) counters.toolUrls.add(source.url);
+        counters.searchMs += Date.now() - startedSearch;
+        for (const source of result.sources.slice(0, 4)) {
+          counters.toolUrls.add(source.url);
+          try { counters.uniqueHosts.add(new URL(source.url).host); } catch { /* malformed URL from a backend */ }
+        }
         counters.sources += result.sources.length;
         blocks.push(`### ${query}\n` + result.sources.slice(0, 4).map((s, i) => `[${i + 1}] ${s.title ?? "(no title)"} — ${s.url}${s.snippet ? `\n${String(s.snippet).slice(0, 120)}` : ""}`).join("\n"));
       } catch (error) {
@@ -226,13 +242,13 @@ function runMetrics(run) {
   };
 }
 
-async function runOne(task, tier, providers) {
+async function runOne(task, condition, providers) {
   const signal = AbortSignal.timeout(RUN_TIMEOUT_MS);
   const messages = [
-    { role: "system", content: systemPrompt(tier) },
+    { role: "system", content: systemPrompt(condition) },
     { role: "user", content: task.prompt },
   ];
-  const counters = { modelCalls: 0, toolCalls: 0, searchCalls: 0, queries: 0, duplicateQueries: 0, fetchCalls: 0, sources: 0, promptTokens: 0, completionTokens: 0, toolUrls: new Set() };
+  const counters = { modelCalls: 0, toolCalls: 0, searchCalls: 0, queries: 0, duplicateQueries: 0, fetchCalls: 0, sources: 0, searchMs: 0, uniqueHosts: new Set(), promptTokens: 0, completionTokens: 0, toolUrls: new Set() };
   const started = Date.now();
   let finalAnswer = "";
   let finished = false;
@@ -267,7 +283,7 @@ async function runOne(task, tier, providers) {
   return runMetrics({
     task: task.id,
     kind: task.kind,
-    tier: tier.id,
+    tier: condition.id, kind2: condition.note,
     finished,
     elapsedMs: Date.now() - started,
     modelCalls: counters.modelCalls,
@@ -277,6 +293,8 @@ async function runOne(task, tier, providers) {
     duplicateQueries: counters.duplicateQueries,
     fetchCalls: counters.fetchCalls,
     sources: counters.sources,
+    searchMs: counters.searchMs,
+    uniqueHosts: counters.uniqueHosts.size,
     promptTokens: counters.promptTokens,
     completionTokens: counters.completionTokens,
     answerChars: finalAnswer.length,
@@ -287,7 +305,7 @@ async function runOne(task, tier, providers) {
 
 function summarise(runs) {
   const byTier = {};
-  for (const tier of TIERS) {
+  for (const tier of CONDITIONS) {
     const rows = runs.filter((run) => run.tier === tier.id);
     const avg = (key) => rows.length === 0 ? 0 : Number((rows.reduce((sum, run) => sum + run[key], 0) / rows.length).toFixed(2));
     byTier[tier.id] = {
@@ -303,6 +321,8 @@ function summarise(runs) {
       ungroundedTotal: rows.reduce((sum, run) => sum + run.ungroundedCitations, 0),
       duplicateQueries: rows.reduce((sum, run) => sum + run.duplicateQueries, 0),
       avgTokens: avg("promptTokens") + avg("completionTokens"),
+      avgSearchMsPerCall: rows.length === 0 ? 0 : Number((rows.reduce((sum, run) => sum + run.searchMs, 0) / Math.max(1, rows.reduce((sum, run) => sum + run.searchCalls, 0))).toFixed(0)),
+      avgUniqueHosts: avg("uniqueHosts"),
       avgElapsedMs: avg("elapsedMs"),
       unfinished: rows.filter((run) => !run.finished).length,
     };
@@ -312,11 +332,9 @@ function summarise(runs) {
 
 async function main() {
   if (API_KEY === undefined) throw new Error("AMR_KEY is required");
-  const providers = await bootProviders();
-  const fetchProvider = createEgressFetchProvider({ timeoutMs: 8_000, maxBodyChars: 600 });
-  providers.fetch = fetchProvider;
   const onlyTasks = typeof ARGS.tasks === "string" ? new Set(ARGS.tasks.split(",")) : undefined;
-  const onlyTiers = typeof ARGS.tiers === "string" ? new Set(ARGS.tiers.split(",")) : undefined;
+  const onlyTiers = typeof ARGS.conditions === "string" ? new Set(ARGS.conditions.split(",")) : undefined;
+  const reps = Number(ARGS.reps ?? 2);
   const runs = [];
   const writePartial = () => {
     const record = {
@@ -330,13 +348,17 @@ async function main() {
   };
   for (const task of TASKS) {
     if (onlyTasks !== undefined && !onlyTasks.has(task.id)) continue;
-    for (const tier of TIERS) {
-      if (onlyTiers !== undefined && !onlyTiers.has(tier.id)) continue;
-      process.stdout.write(`${task.id.padEnd(22)} ${tier.id.padEnd(10)} ... `);
-      const run = await runOne(task, tier, providers);
+    for (const condition of CONDITIONS) {
+      if (onlyTiers !== undefined && !onlyTiers.has(condition.id)) continue;
+      const providers = await bootProviders(condition);
+      providers.fetch = createEgressFetchProvider({ timeoutMs: 8_000, maxBodyChars: 600 });
+      for (let rep = 1; rep <= reps; rep += 1) {
+      process.stdout.write(`${task.id.padEnd(22)} ${condition.id.padEnd(10)} r${rep} ... `);
+      const run = await runOne(task, condition, providers);
       runs.push(run);
       writePartial();
-      console.log(`calls=${run.modelCalls} tools=${run.toolCalls} fetch=${run.fetchCalls} cites=${run.citedUrls} grounded=${run.groundedRate} answer=${run.answerChars} ${run.elapsedMs}ms`);
+      console.log(`calls=${run.modelCalls} tools=${run.toolCalls} fetch=${run.fetchCalls} cites=${run.citedUrls} grounded=${run.groundedRate} hosts=${run.uniqueHosts} answer=${run.answerChars} ${run.elapsedMs}ms`);
+      }
     }
   }
   const summary = summarise(runs);

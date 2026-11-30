@@ -190,6 +190,8 @@ pnpm install
 
 **引用落地规则**：标准/深度指引与 skill 都要求「只引用工具结果里出现过的 URL，绝不构造/猜测 URL」，无法落地的论断要标注。这条规则来自一次真实模型评估（WorkBuddy DS4.1、4 任务×3 档位）：`balanced` 在无此规则时产生 2 条虚构 URL，`official` 引用偏少但全部落地，`thorough` 引用更多、token 约 2×、耗时更长。完整数据见 [audit 161](docs/audit/161-tier-eval-20261129.md)。
 
+**相对基线的价值**（2026-11-30，WorkBuddy DS4.1，3 任务 × 1 次）：单后端（Parallel）→ `official`（Parallel+TinyFish）搜索延迟相当（9.5s vs 9.7s/次）、引用落地率从 0.67 升到 1.00，但 `maxResults:4` 下合并去重后唯一域名反而更少（6.0→4.33）——聚合主要买“容错与引用质量”；`balanced` 最快（7.1s/次）、引用最多且全部落地、token 与 `official` 持平；`thorough` 多跑一轮、来源与唯一域名接近翻倍（17.3 / 9.33），但 token 约 2×，且唯一一条未落地引用出现在该档。默认保持 `balanced`，深度档留给确实多部分的调研。完整数据见 [audit 162](docs/audit/162-baseline-compare-20261130.md)。官方 DeepSeek 搜索因本机无凭据（`deepseek-search-api` 缺 key、`deepseek-official` 缺账号授权、网关 `/v1/tools/search` 无该模型）未实测；DeepSeek 官方 Search API 计价为每 1000 次成功请求 $0.75。
+
 **随包 skill（`websearch-deep-research`）**：插件加载时通过官方 `ctx.skills.register` 注册，模型只在需要时用 `skill` 工具加载正文，平时不占 token。正文包含：effort 分级（单事实 1 个 worker 3–10 次调用；直接对比 2–4 个 worker、每个 10–15 次；复杂研究 5–10 个 worker、上限 20）、子代理 brief 模板（目标/输出格式/来源与工具/边界/引用要求）、工具路由（优先专门化 MCP 工具：Tavily、Perplexity、Exa、Firecrawl、Jina；`list_mcp_resources`/`read_mcp_resource` 读内部文档）、查询战术、证据纪律、引用 pass 与 confidence/gaps。依据见 [audit 160](docs/audit/160-deep-research-skill-20261129.md)。
 
 **结果健康遥测（默认开）**：每次搜索的 `content` 尾部附一行 `[websearch backends] exa ✓5ms/3 · ddg ✗30000ms`，

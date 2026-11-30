@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.21.1 - 2026-11-30
+
+- Baseline comparison (alternative baseline; the official DeepSeek provider is
+  unavailable on this host for credential reasons): single-backend Parallel vs
+  aggregated Parallel+TinyFish across the three tiers, same model and budget.
+  Aggregation matches single-backend latency and improves citation grounding,
+  but at maxResults 4 merging reduces unique hosts; `balanced` is the fastest,
+  most grounded condition at no token premium; `thorough` doubles tokens for
+  breadth. Numbers and caveats in README and audit 162.
+- No runtime code change; the evaluation harness gains a single-backend
+  condition and per-search latency/host metrics.
 ## 2.21.0 - 2026-11-29
 
 - Evaluation: ran a real model (WorkBuddy DS4.1 `deepseek-v4.1-flash`) through
