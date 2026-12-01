@@ -13,11 +13,13 @@
 
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createUnifiedSearchProvider } from "../lib/provider.js";
+import { readFileSync } from "node:fs";
 import { createSearchCache } from "../lib/cache.js";
+import { createHistoryStore } from "../lib/history.js";
 import { resolveOptions } from "../lib/index.js";
 
 const CTX = { get: () => undefined };
@@ -45,10 +47,10 @@ function recordingCache(ttlS) {
 }
 
 /** Provider over one fake backend, with a stubbed clock. */
-function providerWith(cache, overrides = {}) {
+function providerWith(cache, overrides = {}, history = undefined) {
   let calls = 0;
   const provider = createUnifiedSearchProvider({
-    ctx: {}, cache, history: undefined,
+    ctx: {}, cache, history,
     backends: {
       b: { id: "b", available: () => true, async search() { calls += 1; return { sources: [{ url: `https://b.example/${calls}`, title: "b", snippet: "s" }] }; } },
     },
@@ -125,6 +127,23 @@ test("a recency entry never outlives its window, even with a 24h cacheTtl", asyn
   assert.equal(calls(), 1, "the same window is served from cache");
   await at(301_000, () => search(provider, "latest pnpm version"), 300_000);
   assert.equal(calls(), 2, "the next window must re-query even though the TTL is a day");
+});
+
+test("cacheTtl: 0 stops the result cache, not the search history", async () => {
+  // "No-store" is a promise about cached results. The history file is a separate
+  // diagnostic store with its own switch (`historyEnabled`), so the two must be
+  // asserted separately instead of being implied from one another.
+  const dir = mkdtempSync(path.join(tmpdir(), "wsc-hist-"));
+  const cache = createSearchCache({ dir: path.join(dir, "cache"), ttlMs: 0, maxEntries: 10 });
+  const history = createHistoryStore({ dir: path.join(dir, "history") });
+  const { provider, calls } = providerWith(cache, { cacheTtlS: 0, historyEnabled: true }, history);
+  await at(0, () => search(provider, "rust ownership rules"));
+  await at(1000, () => search(provider, "rust ownership rules"));
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(calls(), 2, "the result cache is bypassed");
+  assert.equal(existsSync(path.join(dir, "cache")), false, "and writes nothing");
+  const recorded = readFileSync(path.join(dir, "history", "history.json"), "utf8");
+  assert.equal(recorded.match(/rust ownership rules/g).length, 2, "history still records each search");
 });
 
 test("a short cacheTtl bounds a long recency window", async () => {

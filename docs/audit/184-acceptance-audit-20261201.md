@@ -3,6 +3,10 @@
 This round audited the goal itself rather than adding a feature. It found one dead
 gate and four fields that had no control; both are fixed here.
 
+> **Correction (2.40.0):** the review in audit 186 found two claims here wrong —
+> "the four booleans carry the official lock" holds only for `multiQueryEnabled` and
+> `deepCoverage`, and the guard test would *not* have caught the old rule. See audit 187.
+
 ## Item 3 first, because it failed
 
 > Every Config field has a description, is visible in the settings card, and has an

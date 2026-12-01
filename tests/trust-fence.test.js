@@ -10,7 +10,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  rejectionFor, rejectionBody, structuralRejection, connectionAdmissionView, isLoopbackHost,
+  rejectionFor, rejectionBody, structuralRejection, isLoopbackHost,
 } from "../lib/trust.js";
 
 /** A request with the given headers, defaulting to a plain loopback host. */
@@ -19,7 +19,9 @@ const req = (headers = {}) => ({ headers: { host: "127.0.0.1:3080", ...headers }
 test("a plain loopback request with no browser markers is allowed", () => {
   assert.equal(rejectionFor(req()), undefined);
   assert.equal(structuralRejection(req()), undefined);
-  for (const host of ["127.0.0.1:3080", "localhost:3080", "[::1]:3080", "127.0.0.1"]) {
+  // A Host header must be a valid authority, so IPv6 travels bracketed; the bare
+  // form is only meaningful for a bind address (see isLoopbackHost below).
+  for (const host of ["127.0.0.1:3080", "localhost:3080", "[::1]:3080", "127.0.0.1", "[::1]"]) {
     assert.equal(structuralRejection({ headers: { host } }), undefined, host);
   }
 });
@@ -97,20 +99,14 @@ test("hosts before dsh 0.1.7 speak requestRejection instead of admit", () => {
   assert.equal(rejectionFor(req(), legacyThrowing), 503);
 });
 
-test("the admission view follows a service published after load", () => {
-  let current;
-  const view = connectionAdmissionView(() => current);
-  assert.equal(view.admit, undefined, "nothing is mounted yet");
-  // The view hands `rejectionFor` the same envelopes both spellings produce, so a
-  // bare number from the legacy method is wrapped rather than mistaken for "allow".
-  current = { admit: () => ({ rejection: 401 }) };
-  assert.deepEqual(view.admit(req()), { rejection: 401 }, "the late-bound service is used per request");
-  current = { requestRejection: () => 403 };
-  assert.deepEqual(view.admit(req()), { rejection: 403 }, "the legacy spelling is mapped onto an envelope");
-  current = { requestRejection: () => undefined };
-  assert.equal(view.admit(req()), undefined);
-  current = undefined;
-  assert.equal(view.admit, undefined);
+test("a mounted admission service cannot fail open by returning an unexpected shape", () => {
+  assert.equal(rejectionFor(req(), { admit: () => 401 }), 401, "a bare status is a rejection");
+  assert.equal(rejectionFor(req(), { admit: () => false }), 503, "a boolean is a service fault, not an allow");
+  assert.equal(rejectionFor(req(), { admit: () => ({}) }), undefined, "the Host admits with an object and no rejection");
+  assert.equal(rejectionFor(req(), { admit: () => ({ peer: {} }) }), undefined, "{ peer } is the real allow shape");
+  assert.equal(rejectionFor(req(), { admit: () => ({ rejection: "401" }) }), 503, "a non-numeric status is a fault");
+  assert.equal(rejectionFor(req(), { admit: () => ({ rejection: 401 }) }), 401);
+  assert.equal(rejectionFor(req(), { admit: () => undefined }), undefined, "undefined is the documented allow");
 });
 
 test("the rejection diagnostic gets fixed fields and cannot change the decision", () => {
@@ -123,7 +119,15 @@ test("the rejection diagnostic gets fixed fields and cannot change the decision"
   assert.deepEqual(decided, [{ status: 401, source: "connection", reason: "host-rejected" }]);
 });
 
+test("an unreadable Origin/Referer value is a rejection, not an absent header", () => {
+  // Duplicate headers surface as arrays through some adapters; treating that as
+  // "no marker" would skip the origin check entirely.
+  assert.equal(structuralRejection(req({ origin: ["http://evil.example"] })), 403);
+  assert.equal(structuralRejection(req({ referer: ["http://evil.example"] })), 403);
+  assert.equal(structuralRejection(req({ origin: "" })), undefined, "an empty string is absent");
+});
+
 test("isLoopbackHost decides which interfaces the forward listener may bind", () => {
-  for (const ok of ["127.0.0.1", "localhost", "[::1]", "127.0.0.1:8899"]) assert.equal(isLoopbackHost(ok), true, ok);
+  for (const ok of ["127.0.0.1", "localhost", "[::1]", "::1", "127.0.0.1:8899"]) assert.equal(isLoopbackHost(ok), true, ok);
   for (const bad of ["0.0.0.0", "::", "192.168.1.5", "example.com", "", undefined]) assert.equal(isLoopbackHost(bad), false, String(bad));
 });

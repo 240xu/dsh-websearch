@@ -12,11 +12,13 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { braveBackend } from "../lib/backends/brave.js";
-import { serperBackend } from "../lib/backends/serper.js";
-import { tavilyBackend } from "../lib/backends/tavily.js";
-import { mojeekBackend } from "../lib/backends/mojeek.js";
-import { perplexityBackend } from "../lib/backends/perplexity.js";
+import {
+  braveBackend, BRAVE_ENDPOINT,
+} from "../lib/backends/brave.js";
+import { serperBackend, SERPER_ENDPOINT } from "../lib/backends/serper.js";
+import { tavilyBackend, TAVILY_ENDPOINT } from "../lib/backends/tavily.js";
+import { mojeekBackend, MOJEEK_ENDPOINT } from "../lib/backends/mojeek.js";
+import { perplexityBackend, PERPLEXITY_ENDPOINT } from "../lib/backends/perplexity.js";
 
 const servers = [];
 afterEach(async () => {
@@ -30,9 +32,15 @@ afterEach(async () => {
  *   what to answer; receives the parsed request.
  * @returns {Promise<{url: string, calls: object[]}>} the base URL and the recorded calls.
  */
-async function fakeApi(reply) {
+async function fakeApi(reply, options = {}) {
   const calls = [];
+  const expectedPath = options.path;
   const server = http.createServer((req, res) => {
+    if (expectedPath !== undefined && req.url.split("?")[0] !== expectedPath) {
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end('{"error":"wrong path"}');
+      return;
+    }
     const chunks = [];
     req.on("data", (c) => chunks.push(c));
     req.on("end", () => {
@@ -47,8 +55,16 @@ async function fakeApi(reply) {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   servers.push(server);
-  return { url: `http://127.0.0.1:${server.address().port}/search`, calls };
+  return { url: `http://127.0.0.1:${server.address().port}${options.path ?? "/search"}`, calls };
 }
+
+test("the default endpoints are the documented ones", () => {
+  assert.equal(BRAVE_ENDPOINT, "https://api.search.brave.com/res/v1/web/search");
+  assert.equal(SERPER_ENDPOINT, "https://google.serper.dev/search");
+  assert.equal(TAVILY_ENDPOINT, "https://api.tavily.com/search");
+  assert.equal(MOJEEK_ENDPOINT, "https://api.mojeek.com/search");
+  assert.equal(PERPLEXITY_ENDPOINT, "https://api.perplexity.ai/search");
+});
 
 const options = (url) => ({ resolveApiKey: async () => "test-key", baseURL: url });
 const run = (backend, url, request = {}) => backend.search(
@@ -103,10 +119,16 @@ test("tavily: POST with Bearer auth and api_key, answer stays in content; slices
   const api = await fakeApi((call) => {
     const body = JSON.parse(call.body);
     assert.equal(body.query, "rust ownership");
+    assert.equal(body.include_published_date, true, "the date field is opt-in");
     return {
       body: {
         answer: "Rust ownership is ...",
-        results: [{ url: "https://t.example/1", title: "T", content: "x".repeat(800), publishedAt: "2024-01-02" }],
+        results: [{
+          url: "https://t.example/1",
+          title: "T",
+          content: "x".repeat(800),
+          published_date: "Tue, 11 Mar 2025 17:00:00 GMT",
+        }],
       },
     };
   });
@@ -115,18 +137,53 @@ test("tavily: POST with Bearer auth and api_key, answer stays in content; slices
   assert.equal(result.content, "Rust ownership is ...", "the generated answer is content, not a fake source");
   assert.equal(result.sources.length, 1);
   assert.equal(result.sources[0].snippet.length, 500, "snippets are bounded");
+  assert.equal(result.sources[0].publishedAt, "2025-03-11T17:00:00.000Z", "RFC 1123 from the vendor becomes ISO-8601");
 });
 
-test("mojeek: GET with q and a Bearer header, no key in the URL", async () => {
+test("mojeek: GET with api_key + t + date=1, pdate becomes ISO, the key is never recorded", async () => {
+  // Mojeek documents `api_key` as a query parameter (no Authorization header), so
+  // the key is necessarily in the URL — which is exactly why recordRequest must
+  // not receive it.
   const api = await fakeApi(() => ({
-    body: { response: { results: [{ url: "https://m.example/1", title: "M", desc: "d", last_updated: "2023-05-05" }] } },
-  }));
-  const result = await run(mojeekBackend, api.url);
+    body: {
+      response: {
+        status: "OK",
+        results: [
+          { url: "https://m.example/1", title: "M", desc: "d", pdate: 1683244800, date: "Tue May 05 00:00:00 2023" },
+          { url: "https://m.example/2", title: "N", desc: "e" },
+        ],
+      },
+    },
+  }), { path: "/search" });
+  const recorded = [];
+  const result = await mojeekBackend.search(
+    { query: "rust ownership", maxResults: 5, filters: {} },
+    undefined,
+    options(api.url),
+    { recordRequest: (entry) => recorded.push(entry) },
+  );
   const [call] = api.calls;
   assert.equal(call.method, "GET");
-  assert.equal(call.headers.authorization, "Bearer test-key");
-  assert.equal(call.url.includes("test-key"), false, "the credential never travels in the URL");
-  assert.equal(result.sources[0].publishedAt, "2023-05-05");
+  assert.equal(call.headers.authorization, undefined, "no Authorization header: the vendor does not accept one");
+  const url = new URL(`http://127.0.0.1${call.url}`);
+  assert.equal(url.searchParams.get("api_key"), "test-key");
+  assert.equal(url.searchParams.get("t"), "5", "the vendor's result-count parameter is `t`");
+  assert.equal(url.searchParams.get("date"), "1", "date=1 is required for the date fields to appear");
+  assert.equal(url.searchParams.get("fmt"), "json");
+  assert.equal(result.sources[0].publishedAt, "2023-05-05T00:00:00.000Z", "pdate is converted to ISO-8601");
+  assert.equal("publishedAt" in result.sources[1], false, "no date means no publishedAt");
+  assert.equal(JSON.stringify(recorded[0]).includes("test-key"), false, "the recorded endpoint carries no credential");
+});
+
+test("mojeek: a 200 body with an error status is a failure, not an empty result", async () => {
+  const api = await fakeApi(() => ({
+    body: { response: { status: "Access Denied: invalid key/password" } },
+  }), { path: "/search" });
+  await assert.rejects(run(mojeekBackend, api.url), (error) => {
+    assert.equal(error.code, "WEB_PROVIDER_ERROR");
+    assert.match(error.message, /Access Denied/);
+    return true;
+  });
 });
 
 test("perplexity: POST with query + max_results, non-http URLs are dropped", async () => {

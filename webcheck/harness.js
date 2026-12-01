@@ -40,6 +40,20 @@
     // Reading a hook outside render has no dispatcher; the harness only needs the
     // raw snapshot for its assertions.
     window.__HARNESS_STATE__ = card.getSnapshot();
+    // Machine-readable audit of the rendered DOM: audits must quote a command, not
+    // a screenshot alone (see docs/audit/187).
+    window.__HARNESS_AUDIT__ = () => {
+      const controls = [...document.querySelectorAll("#root input, #root select, #root textarea")];
+      const ids = controls.map((el) => el.id).filter(Boolean);
+      const duplicateIds = ids.filter((id, i) => ids.indexOf(id) !== i);
+      return {
+        controls: controls.length,
+        missingIdOrName: controls.filter((el) => !el.id && !el.name).length,
+        duplicateIds,
+        selects: [...document.querySelectorAll("#root select")].map((el) => el.id),
+        toggles: [...document.querySelectorAll('#root input[type="checkbox"]')].map((el) => el.id),
+      };
+    };
 
     const root = window.ReactDOMClient.createRoot(document.getElementById("root"));
     root.render(window.React.createElement(component, hostProps));

@@ -172,10 +172,10 @@ index 0000000..f0ac5e0
 +
 +export default arkBackend;
 diff --git a/lib/backends/brave.js b/lib/backends/brave.js
-index d5aff09..ce61987 100644
+index d5aff09..a081020 100644
 --- a/lib/backends/brave.js
 +++ b/lib/backends/brave.js
-@@ -6,9 +6,11 @@
+@@ -6,11 +6,13 @@
   */
  
  import { WebError } from "@deepseek-ai/dsh-web";
@@ -185,8 +185,11 @@ index d5aff09..ce61987 100644
  import { egressFetch } from "../util/egress-fetch.js";
 +import { describeError } from "../util/describe-error.js";
  
- const BRAVE_ENDPOINT = "https://api.search.brave.com/res/v1/web/search";
+-const BRAVE_ENDPOINT = "https://api.search.brave.com/res/v1/web/search";
++export const BRAVE_ENDPOINT = "https://api.search.brave.com/res/v1/web/search";
  
+ /** @type {import("../provider.js").Backend} */
+ export const braveBackend = {
 @@ -27,7 +29,7 @@ export const braveBackend = {
  
      const apiKey = await backendOpts.resolveApiKey?.();
@@ -212,11 +215,15 @@ index d5aff09..ce61987 100644
      }
  
      let data;
-@@ -98,7 +100,9 @@ export function parseBraveResult(data, maxResults) {
+@@ -96,9 +98,11 @@ export function parseBraveResult(data, maxResults) {
+     if (!item?.url) continue;
+     sources.push({
        url: item.url,
-       ...(item.title ? { title: item.title } : {}),
-       ...(item.description ? { snippet: item.description } : {}),
+-      ...(item.title ? { title: item.title } : {}),
+-      ...(item.description ? { snippet: item.description } : {}),
 -      ...(item.age ? { publishedAt: item.age } : {}),
++      ...(item.title ? { title: String(item.title).slice(0, 300) } : {}),
++      ...(item.description ? { snippet: String(item.description).slice(0, 500) } : {}),
 +      // Brave's `age` is human text ("3 days ago") unless it is an ISO date; the
 +      // seam declares publishedAt ISO-8601, so only pass a date-shaped value.
 +      ...(typeof item.age === "string" && /^\d{4}-\d{2}-\d{2}/.test(item.age) ? { publishedAt: item.age } : {}),
@@ -572,10 +579,20 @@ index 0000000..6be357e
 +
 +export default firecrawlBackend;
 diff --git a/lib/backends/mojeek.js b/lib/backends/mojeek.js
-index 9699f72..5a803b6 100644
+index 9699f72..f5e68fd 100644
 --- a/lib/backends/mojeek.js
 +++ b/lib/backends/mojeek.js
-@@ -6,8 +6,10 @@
+@@ -1,15 +1,20 @@
+ /**
+  * Mojeek backend for dsh-websearch.
+- * REST API: https://api.mojeek.com/v1/search
+- * Auth: Authorization: Bearer {apiKey} header or api_key query param
++ * REST API: https://api.mojeek.com/search (GET)
++ * Auth: `api_key` query parameter — Mojeek documents no Authorization header, so
++ *       the key necessarily travels in the URL. `recordRequest` therefore records
++ *       the endpoint without its query string.
++ * Docs: https://www.mojeek.com/support/api/search/request_parameters.html
+  * Free tier: 1,000 requests/day
   */
  
  import { WebError } from "@deepseek-ai/dsh-web";
@@ -584,9 +601,12 @@ index 9699f72..5a803b6 100644
  import { egressFetch } from "../util/egress-fetch.js";
 +import { describeError } from "../util/describe-error.js";
  
- const MOJEEK_ENDPOINT = "https://api.mojeek.com/v1/search";
+-const MOJEEK_ENDPOINT = "https://api.mojeek.com/v1/search";
++export const MOJEEK_ENDPOINT = "https://api.mojeek.com/search";
  
-@@ -26,7 +28,7 @@ export const mojeekBackend = {
+ /** @type {import("../provider.js").Backend} */
+ export const mojeekBackend = {
+@@ -26,29 +31,36 @@ export const mojeekBackend = {
  
      const apiKey = await backendOpts.resolveApiKey?.();
      if (!apiKey) {
@@ -595,7 +615,43 @@ index 9699f72..5a803b6 100644
      }
  
      const baseURL = backendOpts.baseURL ?? MOJEEK_ENDPOINT;
-@@ -62,13 +64,13 @@ export const mojeekBackend = {
+-    const count = Math.min(request.maxResults ?? 8, 20);
+-    
++    const count = Math.max(1, Math.min(request.maxResults ?? 8, 20));
++
+     const url = new URL(baseURL);
+     url.searchParams.set("q", request.query);
++    url.searchParams.set("api_key", apiKey);
++    url.searchParams.set("t", String(count));
+     url.searchParams.set("fmt", "json");
+-    url.searchParams.set("count", String(count));
++    // Without date=1 Mojeek omits `date`/`pdate` entirely; the seam's
++    // publishedAt would then silently never be populated.
++    url.searchParams.set("date", "1");
++    const since = mojeekSince(request.filters?.recency);
++    if (since !== undefined) url.searchParams.set("since", since);
++    if (typeof request.filters?.lang === "string" && request.filters.lang !== "") {
++      url.searchParams.set("lb", request.filters.lang.toUpperCase());
++    }
+ 
+-    // Auth via Authorization header — keeps the API key out of URLs (which
+-    // leak into logs, history and referer headers).
+     const headers = {
+       "Accept": "application/json",
+-      "Authorization": "Bearer " + apiKey,
+       "User-Agent": "dsh-websearch/2.3",
+     };
+ 
++    // The URL carries the credential: record only the endpoint, never the query.
+     hooks?.recordRequest?.({
+       endpoint: baseURL,
+       toolName: "mojeek_search",
+-      body: { q: request.query, count },
++      body: { q: request.query, t: count },
+     });
+ 
+     let response;
+@@ -62,13 +74,13 @@ export const mojeekBackend = {
        });
      } catch (error) {
        if (signal?.aborted === true || isAbortError(error)) throw searchAborted(signal, error);
@@ -611,6 +667,67 @@ index 9699f72..5a803b6 100644
      }
  
      let data;
+@@ -78,6 +90,10 @@ export const mojeekBackend = {
+       throw new WebError("Mojeek: invalid JSON response", "WEB_PROVIDER_ERROR", { cause: error });
+     }
+ 
++    if (data?.response?.status !== undefined && data.response.status !== "OK") {
++      // A 200 body can still be a failure ("Access Denied: invalid key/password").
++      throw new WebError("Mojeek API error: " + String(data.response.status).slice(0, 140), "WEB_PROVIDER_ERROR");
++    }
+     const sources = parseMojeekResult(data, request.maxResults ?? 8);
+     hooks?.recordOutcome?.({ status: "success", count: sources.length });
+     return { sources };
+@@ -92,17 +108,44 @@ export const mojeekBackend = {
+ export function parseMojeekResult(data, maxResults) {
+   const sources = [];
+   const results = data?.response?.results ?? [];
+-  
++
+   for (const item of results) {
+     if (sources.length >= maxResults) break;
+     if (!item?.url) continue;
++    const publishedAt = mojeekPublishedAt(item);
+     sources.push({
+       url: item.url,
+-      ...(item.title ? { title: item.title } : {}),
+-      ...(item.desc ? { snippet: item.desc.slice(0, 500) } : {}),
+-      ...(item.last_updated ? { publishedAt: item.last_updated } : {}),
++      ...(item.title ? { title: String(item.title).slice(0, 300) } : {}),
++      ...(item.desc ? { snippet: String(item.desc).slice(0, 500) } : {}),
++      ...(publishedAt !== undefined ? { publishedAt } : {}),
+     });
+   }
+-  
++
+   return sources;
+ }
++
++/** Mojeek returns the published date as a unix timestamp (`pdate`) and a
++ * human-readable `date`; the seam wants ISO-8601, so convert rather than pass
++ * either spelling through. */
++function mojeekPublishedAt(item) {
++  if (typeof item.pdate === "number" && Number.isFinite(item.pdate) && item.pdate > 0) {
++    return new Date(item.pdate * 1000).toISOString();
++  }
++  if (typeof item.date === "string" && item.date !== "") {
++    const parsed = new Date(item.date);
++    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
++  }
++  return undefined;
++}
++
++/** Mojeek's `since` accepts day|month|year|YYYYMMDD; a week is expressed as a date. */
++function mojeekSince(recency) {
++  if (recency === "day") return "day";
++  if (recency === "month") return "month";
++  if (recency === "year") return "year";
++  if (recency === "week") {
++    const from = new Date(Date.now() - 7 * 24 * 3600 * 1000);
++    return from.toISOString().slice(0, 10).replace(/-/g, "");
++  }
++  return undefined;
++}
 diff --git a/lib/backends/openai.js b/lib/backends/openai.js
 index 037ea85..4cb3495 100644
 --- a/lib/backends/openai.js
@@ -791,7 +908,7 @@ index 37a439d..5e7c3be 100644
    try {
 diff --git a/lib/backends/perplexity.js b/lib/backends/perplexity.js
 new file mode 100644
-index 0000000..2b23715
+index 0000000..c21270a
 --- /dev/null
 +++ b/lib/backends/perplexity.js
 @@ -0,0 +1,115 @@
@@ -808,7 +925,7 @@ index 0000000..2b23715
 +import { egressFetch } from "../util/egress-fetch.js";
 +import { describeError } from "../util/describe-error.js";
 +
-+const PERPLEXITY_ENDPOINT = "https://api.perplexity.ai/search";
++export const PERPLEXITY_ENDPOINT = "https://api.perplexity.ai/search";
 +const RECENCY = new Set(["hour", "day", "week", "month", "year"]);
 +
 +/** @type {import("../provider.js").Backend} */
@@ -1141,10 +1258,10 @@ index 499763f..be33378 100644
    return sources;
  }
 diff --git a/lib/backends/serper.js b/lib/backends/serper.js
-index 5913502..7132cbb 100644
+index 5913502..6b14da9 100644
 --- a/lib/backends/serper.js
 +++ b/lib/backends/serper.js
-@@ -6,9 +6,11 @@
+@@ -6,11 +6,13 @@
   */
  
  import { WebError } from "@deepseek-ai/dsh-web";
@@ -1154,8 +1271,11 @@ index 5913502..7132cbb 100644
  import { egressFetch } from "../util/egress-fetch.js";
 +import { describeError } from "../util/describe-error.js";
  
- const SERPER_ENDPOINT = "https://google.serper.dev/search";
+-const SERPER_ENDPOINT = "https://google.serper.dev/search";
++export const SERPER_ENDPOINT = "https://google.serper.dev/search";
  
+ /** @type {import("../provider.js").Backend} */
+ export const serperBackend = {
 @@ -27,7 +29,7 @@ export const serperBackend = {
  
      const apiKey = await backendOpts.resolveApiKey?.();
@@ -1181,11 +1301,26 @@ index 5913502..7132cbb 100644
      }
  
      let data;
-@@ -112,7 +114,9 @@ export function parseSerperResult(data, maxResults) {
+@@ -98,8 +100,8 @@ export function parseSerperResult(data, maxResults) {
+     if (!item?.link) continue;
+     sources.push({
        url: item.link,
-       ...(item.title ? { title: item.title } : {}),
-       ...(item.snippet ? { snippet: item.snippet.slice(0, 500) } : {}),
+-      ...(item.title ? { title: item.title } : {}),
+-      ...(item.snippet ? { snippet: item.snippet.slice(0, 500) } : {}),
++      ...(item.title ? { title: String(item.title).slice(0, 300) } : {}),
++      ...(item.snippet ? { snippet: String(item.snippet).slice(0, 500) } : {}),
+     });
+   }
+   
+@@ -110,9 +112,11 @@ export function parseSerperResult(data, maxResults) {
+     if (!item?.link) continue;
+     sources.push({
+       url: item.link,
+-      ...(item.title ? { title: item.title } : {}),
+-      ...(item.snippet ? { snippet: item.snippet.slice(0, 500) } : {}),
 -      ...(item.date ? { publishedAt: item.date } : {}),
++      ...(item.title ? { title: String(item.title).slice(0, 300) } : {}),
++      ...(item.snippet ? { snippet: String(item.snippet).slice(0, 500) } : {}),
 +      // `date` is often relative ("2 days ago"); only ISO-shaped values are
 +      // valid for the seam's ISO-8601 publishedAt.
 +      ...(typeof item.date === "string" && /^\d{4}-\d{2}-\d{2}/.test(item.date) ? { publishedAt: item.date } : {}),
@@ -1193,10 +1328,10 @@ index 5913502..7132cbb 100644
    }
    
 diff --git a/lib/backends/tavily.js b/lib/backends/tavily.js
-index 23f0219..d2515a2 100644
+index 23f0219..87e5b8b 100644
 --- a/lib/backends/tavily.js
 +++ b/lib/backends/tavily.js
-@@ -6,9 +6,11 @@
+@@ -6,11 +6,13 @@
   */
  
  import { WebError } from "@deepseek-ai/dsh-web";
@@ -1206,8 +1341,11 @@ index 23f0219..d2515a2 100644
  import { egressFetch } from "../util/egress-fetch.js";
 +import { describeError } from "../util/describe-error.js";
  
- const TAVILY_ENDPOINT = "https://api.tavily.com/search";
+-const TAVILY_ENDPOINT = "https://api.tavily.com/search";
++export const TAVILY_ENDPOINT = "https://api.tavily.com/search";
  
+ /** @type {import("../provider.js").Backend} */
+ export const tavilyBackend = {
 @@ -27,7 +29,7 @@ export const tavilyBackend = {
  
      const apiKey = await backendOpts.resolveApiKey?.();
@@ -1217,7 +1355,16 @@ index 23f0219..d2515a2 100644
      }
  
      const baseURL = backendOpts.baseURL ?? TAVILY_ENDPOINT;
-@@ -71,13 +73,13 @@ export const tavilyBackend = {
+@@ -45,6 +47,8 @@ export const tavilyBackend = {
+       search_depth: searchDepth,
+       include_answer: true,
+       include_raw_content: false,
++      // Without this Tavily omits `published_date` entirely (it is opt-in beta).
++      include_published_date: true,
+     };
+     applyTavilyFilters(body, normalizeFilters(request.filters));
+ 
+@@ -71,13 +75,13 @@ export const tavilyBackend = {
        });
      } catch (error) {
        if (signal?.aborted === true || isAbortError(error)) throw searchAborted(signal, error);
@@ -1233,6 +1380,41 @@ index 23f0219..d2515a2 100644
      }
  
      let data;
+@@ -94,6 +98,21 @@ export const tavilyBackend = {
+   },
+ };
+ 
++/**
++ * Tavily returns `published_date` as an RFC 1123 string ("Tue, 11 Mar 2025
++ * 17:00:00 GMT"); the seam declares ISO-8601, so normalize it and drop
++ * unparseable values rather than passing vendor formatting through.
++ *
++ * @param {object} item - one entry of `results`.
++ * @returns {string|undefined} ISO-8601 timestamp.
++ */
++function tavilyPublishedAt(item) {
++  const raw = item?.published_date ?? item?.publishedAt;
++  if (typeof raw !== "string" || raw.trim() === "") return undefined;
++  const parsed = new Date(raw);
++  return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
++}
++
+ /**
+  * Parse Tavily API response.
+  * @param {object} data
+@@ -113,9 +132,9 @@ export function parseTavilyResult(data, maxResults) {
+     if (!item?.url) continue;
+     sources.push({
+       url: item.url,
+-      ...(item.title ? { title: item.title } : {}),
+-      ...(item.content ? { snippet: item.content.slice(0, 500) } : {}),
+-      ...(item.publishedAt ? { publishedAt: item.publishedAt } : {}),
++      ...(item.title ? { title: String(item.title).slice(0, 300) } : {}),
++      ...(item.content ? { snippet: String(item.content).slice(0, 500) } : {}),
++      ...(tavilyPublishedAt(item) !== undefined ? { publishedAt: tavilyPublishedAt(item) } : {}),
+     });
+   }
+   return { sources, ...(answer ? { content: answer } : {}) };
 diff --git a/lib/backends/tinyfish.js b/lib/backends/tinyfish.js
 new file mode 100644
 index 0000000..5055a0c
@@ -1617,7 +1799,7 @@ index 88dc8c3..f8f71ad 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..43eca69 100644
+index 783cbe6..9038edc 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -8,6 +8,7 @@ window.__ModuleLoader__.load({
@@ -1719,7 +1901,7 @@ index 783cbe6..43eca69 100644
  			save: "保存",
  			discard: "放弃修改",
  			dirty: "有未保存修改",
-@@ -67,12 +119,22 @@ window.__ModuleLoader__.load({
+@@ -67,12 +119,24 @@ window.__ModuleLoader__.load({
  			overridden: "已自定义",
  			keyLabel: "{id} API Key",
  			getKey: "获取 Key ↗",
@@ -1730,6 +1912,8 @@ index 783cbe6..43eca69 100644
 +			customHint: "高级配置：JSON 数组，每项包含 id、label、endpoint、tool，可选 authRef、enabled 等。保存后按 config 生效。",
 +			customInvalid: "自定义后端不是有效的 JSON 数组",
 +			customSchemaHint: "仅支持公开 HTTPS MCP 端点；字段说明见 README。此处编辑的是 unified-search 的 customBackends 配置。",
++			customEntryInvalid: "自建后端条目无效",
++			domainsInvalid: "域名过滤无效",
  			keySet: "已配置",
  			keyUnset: "未配置",
 +			keyChecking: "检查中…",
@@ -1744,7 +1928,7 @@ index 783cbe6..43eca69 100644
  			shapingTitle: "结果策略",
  			recencyLabel: "时间范围",
  			langLabel: "搜索语言",
-@@ -90,22 +152,100 @@ window.__ModuleLoader__.load({
+@@ -90,22 +154,100 @@ window.__ModuleLoader__.load({
  			dedupTitle: "链接 + 标题（合并转载）",
  			langPlaceholder: "如 en、zh-CN，留空为默认",
  						envProvided: "环境变量提供",			readOnly: "只读，无需填写",			conflict: "设置已在其他端被修改，请重试",			keyFailed: "该 Key 保存失败",
@@ -1848,7 +2032,7 @@ index 783cbe6..43eca69 100644
  			save: "Save",
  			discard: "Discard",
  			dirty: "Unsaved changes",
-@@ -116,12 +256,22 @@ window.__ModuleLoader__.load({
+@@ -116,12 +258,25 @@ window.__ModuleLoader__.load({
  			overridden: "customized",
  			keyLabel: "{id} API Key",
  			getKey: "Get key ↗",
@@ -1859,6 +2043,9 @@ index 783cbe6..43eca69 100644
 +			customHint: "Advanced: a JSON array; each item needs id, label, endpoint and tool, with optional authRef, enabled and mappings.",
 +			customInvalid: "Custom backends must be a valid JSON array",
 +			customSchemaHint: "Public HTTPS MCP endpoints only; see README for fields. This edits unified-search customBackends.",
++			customEntryInvalid: "Invalid custom backend entry",
++			domainsInvalid: "Invalid domain filter",
++			backendPerplexity: "Perplexity Search",
  			keySet: "configured",
  			keyUnset: "not set",
 +			keyChecking: "Checking…",
@@ -1873,7 +2060,7 @@ index 783cbe6..43eca69 100644
  			shapingTitle: "Result shaping",
  			recencyLabel: "Recency",
  			langLabel: "Language",
-@@ -142,15 +292,73 @@ window.__ModuleLoader__.load({
+@@ -142,15 +297,73 @@ window.__ModuleLoader__.load({
  			readOnly: "read-only, nothing to fill",
  			conflict: "Changed elsewhere - please retry",
  			keyFailed: "failed to save this key",
@@ -1950,7 +2137,7 @@ index 783cbe6..43eca69 100644
  		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=\"dsh-websearch/card\"]") === null) {
  			const tag = document.createElement("style");
  			tag.dataset.plugin = "@240xu/dsh-websearch";
-@@ -188,17 +396,71 @@ window.__ModuleLoader__.load({
+@@ -188,17 +401,71 @@ window.__ModuleLoader__.load({
  					user: undefined,
  					revision: undefined,
  					mode: "routes",
@@ -2026,7 +2213,7 @@ index 783cbe6..43eca69 100644
  					return;
  				}
  				this.store.set({
-@@ -208,21 +470,34 @@ window.__ModuleLoader__.load({
+@@ -208,21 +475,34 @@ window.__ModuleLoader__.load({
  					base: payload.base,
  					user: payload.user,
  					revision: payload.revision,
@@ -2066,7 +2253,7 @@ index 783cbe6..43eca69 100644
  				const expectedRevision = this.store.getSnapshot().revision;
  				const response = await fetch("/api/unified-search/settings", {
  					method: "POST",
-@@ -236,17 +511,27 @@ window.__ModuleLoader__.load({
+@@ -236,17 +516,27 @@ window.__ModuleLoader__.load({
  				if (!response.ok || payload === undefined || payload.ok !== true) {
  					throw new Error(payload !== undefined && payload.error !== undefined ? String(payload.error) : "settings request failed (" + response.status + ")");
  				}
@@ -2094,7 +2281,7 @@ index 783cbe6..43eca69 100644
  		class UnifiedSearchCardController {
  			constructor(scope, connection, remote) {
  				this.scope = scope;
-@@ -258,11 +543,32 @@ window.__ModuleLoader__.load({
+@@ -258,11 +548,32 @@ window.__ModuleLoader__.load({
  				this.saving = false;
  				this.failed = false;
  				this.conflict = false;
@@ -2128,7 +2315,7 @@ index 783cbe6..43eca69 100644
  			}
  
  			sectionValue(field) {
-@@ -276,15 +582,37 @@ window.__ModuleLoader__.load({
+@@ -276,15 +587,37 @@ window.__ModuleLoader__.load({
  				return { text: staged.clear ? "" : staged.text, overridden: !staged.clear };
  			}
  
@@ -2166,7 +2353,7 @@ index 783cbe6..43eca69 100644
  					savedAt: this.savedAt,
  					stagedText: (field) => {
  						const s = this.staged.get(field);
-@@ -292,59 +620,242 @@ window.__ModuleLoader__.load({
+@@ -292,59 +625,242 @@ window.__ModuleLoader__.load({
  					},
  					conflict: this.conflict,
  					failedKeys: [...this.failedKeys].map(([ref, reason]) => ({ ref, reason })),
@@ -2431,7 +2618,7 @@ index 783cbe6..43eca69 100644
  					return;
  				}
  				throw new Error("credentials service unavailable");
-@@ -354,73 +865,188 @@ window.__ModuleLoader__.load({
+@@ -354,73 +870,188 @@ window.__ModuleLoader__.load({
  				for (const b of BACKENDS) if (b.keyEnv) this.readCredential(b.keyEnv);
  			}
  
@@ -2637,7 +2824,7 @@ index 783cbe6..43eca69 100644
  			inject() {
  				// Slot contract: hooks.{name} must be an observable store; the renderer
  				// converts it into props.use{Name} (observableHook). Actions go top-level.
-@@ -431,12 +1057,15 @@ window.__ModuleLoader__.load({
+@@ -431,12 +1062,15 @@ window.__ModuleLoader__.load({
  					reset: (f) => this.reset(f),
  					editKey: (r, t) => this.editKey(r, t),
  					save: () => this.save(),
@@ -2655,7 +2842,7 @@ index 783cbe6..43eca69 100644
  		function ToggleRow(props) {
  			const b = props.backend;
  			// The Host serves schema-resolved values, so defaults arrive materialized;
-@@ -444,16 +1073,94 @@ window.__ModuleLoader__.load({
+@@ -444,16 +1078,94 @@ window.__ModuleLoader__.load({
  			const checked = props.value === true;
  			// Status dot: green keyless-or-keyed, amber enabled-but-key-missing.
  			const needsKey = !!b.keyEnv && !b.optionalKey && !props.keyConfigured;
@@ -2758,7 +2945,7 @@ index 783cbe6..43eca69 100644
  			] });
  		}
  
-@@ -463,6 +1170,11 @@ window.__ModuleLoader__.load({
+@@ -463,6 +1175,11 @@ window.__ModuleLoader__.load({
  				react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: props.label }) }),
  				react_jsx_runtime.jsx("select", {
  					className: "wsc-input",
@@ -2770,7 +2957,7 @@ index 783cbe6..43eca69 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,181 +1184,531 @@ window.__ModuleLoader__.load({
+@@ -472,181 +1189,532 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -3218,10 +3405,12 @@ index 783cbe6..43eca69 100644
 +						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-excludeDomains-hint", children: t("excludeDomainsHint") }),
 +					] }),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-tavilySearchDepth", label: t("tavilySearchDepthLabel"), value: selVal("tavilySearchDepth", "basic"), options: [{ value: "basic", label: t("tavilyBasic") }, { value: "advanced", label: t("tavilyAdvanced") }], onChange: (v) => card.edit("tavilySearchDepth", v) }),
-+					react_jsx_runtime.jsx(SelectField, { id: "wsc-breakerEnabled", label: t("breakerEnabledLabel"), value: selVal("breakerEnabled", "true"), options: boolOptions, disabled: officialLocked("breakerEnabled"), describedBy: official ? "wsc-intervention-hint" : undefined, onChange: (v) => card.edit("breakerEnabled", v) }),
-+					react_jsx_runtime.jsx(SelectField, { id: "wsc-historyEnabled", label: t("historyEnabledLabel"), value: selVal("historyEnabled", "true"), options: boolOptions, disabled: officialLocked("historyEnabled"), describedBy: official ? "wsc-intervention-hint" : undefined, onChange: (v) => card.edit("historyEnabled", v) }),
-+					react_jsx_runtime.jsx(SelectField, { id: "wsc-multiQueryEnabled", label: t("multiQueryEnabledLabel"), value: selVal("multiQueryEnabled", "false"), options: boolOptions, disabled: officialLocked("multiQueryEnabled"), describedBy: official ? "wsc-intervention-hint" : undefined, onChange: (v) => card.edit("multiQueryEnabled", v) }),
-+					react_jsx_runtime.jsx(SelectField, { id: "wsc-deepCoverage", label: t("deepCoverageLabel"), value: selVal("deepCoverage", "false"), options: boolOptions, disabled: officialLocked("deepCoverage"), describedBy: official ? "wsc-intervention-hint" : undefined, onChange: (v) => card.edit("deepCoverage", v) }),
++					react_jsx_runtime.jsx(SelectField, { id: "wsc-breakerEnabled", label: t("breakerEnabledLabel"), value: selVal("breakerEnabled", "true"), options: boolOptions, onChange: (v) => card.edit("breakerEnabled", v) }),
++					react_jsx_runtime.jsx(SelectField, { id: "wsc-historyEnabled", label: t("historyEnabledLabel"), value: selVal("historyEnabled", "true"), options: boolOptions, onChange: (v) => card.edit("historyEnabled", v) }),
++					react_jsx_runtime.jsx(SelectField, { id: "wsc-multiQueryEnabled", label: t("multiQueryEnabledLabel"), value: selVal("multiQueryEnabled", "false"), options: boolOptions, disabled: officialLocked("multiQueryEnabled"), describedBy: "wsc-multiQuery-hint", onChange: (v) => card.edit("multiQueryEnabled", v) }),
++					react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-multiQuery-hint", children: t("multiQueryHint") }),
++					react_jsx_runtime.jsx(SelectField, { id: "wsc-deepCoverage", label: t("deepCoverageLabel"), value: thorough ? "true" : selVal("deepCoverage", "false"), options: boolOptions, disabled: officialLocked("deepCoverage") || thorough, describedBy: "wsc-deepCoverage-hint", onChange: (v) => card.edit("deepCoverage", v) }),
++					react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-deepCoverage-hint", children: t("deepCoverageHint") }),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-readerFallback", label: t("readerFallbackLabel"), value: selVal("readerFallback", "false"), options: boolOptions, describedBy: "wsc-readerFallback-hint", onChange: (v) => card.edit("readerFallback", v) }),
 +					react_jsx_runtime.jsxs("div", { children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("readerBaseURLLabel") }) }),
@@ -3308,7 +3497,6 @@ index 783cbe6..43eca69 100644
 -						react_jsx_runtime.jsx("input", {
 -							className: "wsc-keyInput", type: "password", autoComplete: "off",
 -							placeholder: b.keyEnv,
-+							id: "wsc-key-" + b.keyEnv, name: b.keyEnv,
 +					id: "wsc-key-" + b.keyEnv, name: b.keyEnv,
 +							"aria-label": t("keyLabel", { id: t("backend" + b.id.charAt(0).toUpperCase() + b.id.slice(1)) }),
 +							disabled: state.writable === false || (state.keyState[b.keyEnv]?.configured && state.keyState[b.keyEnv]?.writable === false),
@@ -3430,7 +3618,7 @@ index 783cbe6..43eca69 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -672,12 +1734,15 @@ window.__ModuleLoader__.load({
+@@ -672,12 +1740,15 @@ window.__ModuleLoader__.load({
  				ctx.get("connection"),
  				ctx.get("remote"),
  			);
@@ -3447,7 +3635,7 @@ index 783cbe6..43eca69 100644
  				} catch (_noEventFace) { /* this build does not forward that event */ }
  			}
  			// Re-read when another client saves this namespace (settings document
-@@ -705,22 +1770,25 @@ window.__ModuleLoader__.load({
+@@ -705,22 +1776,25 @@ window.__ModuleLoader__.load({
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });
@@ -4044,7 +4232,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 99230ce..6173701 100644
+index 99230ce..8762e5d 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -4221,7 +4409,7 @@ index 99230ce..6173701 100644
 -  cacheTtl: z.number().step(30).min(30).max(86400).default(900)
 -    .description("缓存有效期【缓存】（单位：秒）：默认 900 秒；不想用缓存请直接关闭上一项"),
 +  cacheTtl: z.number().step(30).min(0).max(86400).default(900)
-+    .description("缓存有效期【缓存】（单位：秒）：默认 900；0 = 不缓存（no-store）"),
++    .description("结果缓存有效期【缓存】（单位：秒）：默认 900；0 = 不读不写结果缓存（no-store）。搜索历史是独立存储，由 historyEnabled 控制"),
 +  // Optional text extraction for formats web_fetch cannot decode (PDF and other
 +  // binaries). Off by default: enabling it sends the target URL to a third-party
 +  // reader service.
@@ -6471,10 +6659,19 @@ index 7765df5..c2d8403 100644
  }
  
 diff --git a/lib/trust.js b/lib/trust.js
-index 7a75fc2..16e2309 100644
+index 7a75fc2..e2f4dc9 100644
 --- a/lib/trust.js
 +++ b/lib/trust.js
-@@ -16,7 +16,7 @@
+@@ -10,13 +10,15 @@
+  *
+  * 1. the composition's own `connection` service when present — the exact
+  *    admission decision the kernel applies to its `/api` routes (trust fence
+- *    plus browser-auth cookie), so the plugin is never weaker than the app;
++ *    plus browser-auth cookie), so the plugin is never weaker than the app.
++ *    The routes read it per request (`getConnection()`), so a service published
++ *    after plugins load is still honoured;
+  * 2. a structural replica of that fence for compositions without the service:
+  *    loopback host only, no cross-site fetches, and an `Origin`/`Referer` that
   *    matches the `Host` authority whenever the client supplies one, with a
   *    narrow exception for the desktop's dsh-app://app relay Referer.
   *
@@ -6483,7 +6680,90 @@ index 7a75fc2..16e2309 100644
   */
  
  /** Hostnames a same-machine caller can legitimately use. */
-@@ -128,6 +128,12 @@ export function structuralRejection(req) {
+@@ -29,46 +31,17 @@ const LOOPBACK_NAMES = new Set(['127.0.0.1', '[::1]', '::1', 'localhost'])
+  * quota to the whole subnet on the strength of a string in a settings file.
+  */
+ export function isLoopbackHost(value) {
+-  const authority = authorityOf(String(value ?? ''), 'http')
++  const text = String(value ?? '').trim()
++  // A bare IPv6 literal ("::1") is not a URL authority: WHATWG URL requires
++  // brackets, so `authorityOf` rejects it. Accept the loopback names directly.
++  const bracketed = text.startsWith('[') ? text.slice(1, text.indexOf(']') === -1 ? undefined : text.indexOf(']')) : undefined
++  const hasManyColons = (text.match(/:/g)?.length ?? 0) > 1
++  const host = (bracketed ?? (hasManyColons ? text : text.replace(/:\d+$/, ''))).toLowerCase()
++  if (LOOPBACK_NAMES.has(host)) return true
++  const authority = authorityOf(text, 'http')
+   return authority !== null && LOOPBACK_NAMES.has(authority.hostname)
+ }
+ 
+-/**
+- * The fence's view of one connection service, keyed under `admit` (issue #89).
+- *
+- * The composition may publish `connection` long after plugins have loaded, so
+- * index.js reads it per request through this late-binding view. Hosts before
+- * dsh 0.1.7 carry the same decision as `requestRejection`: the view maps that
+- * method onto `admit` instead of wrapping a property that does not exist —
+- * the wrapping call used to throw inside the fence and read as 503 admission
+- * unavailable on every request. A bare status travels as the `{rejection}`
+- * envelope `rejectionFor` unwraps: handed through bare, an object-shaped
+- * return reads as "no rejection" and switches the host's authentication off.
+- *
+- * Exported so the tests exercise the real view rather than a replica that can
+- * drift from it.
+- *
+- * @param {object|(() => object|undefined)} service - the harness `connection`
+- *   service, or a thunk resolving it per request (the composition may publish
+- *   it long after plugins have loaded)
+- * @returns {{admit: (req: object) => ({rejection: number}|undefined)|undefined}|{admit: undefined}}
+- */
+-export function connectionAdmissionView(service) {
+-  return {
+-    get admit() {
+-      const current = typeof service === 'function' ? service() : service
+-      if (current === undefined) return undefined
+-      if (typeof current.admit !== 'function' && typeof current.requestRejection === 'function') {
+-        return req => {
+-          const status = current.requestRejection(req)
+-          return status === undefined ? undefined : { rejection: status }
+-        }
+-      }
+-      return req => current.admit(req)
+-    },
+-  }
+-}
+-
+ /**
+  * Decide one request. Returns an HTTP status to reject with, or `undefined` to
+  * let the handler run.
+@@ -91,9 +64,24 @@ export function rejectionFor(req, connection, onRejection) {
+     const admit = connection?.admit
+     if (typeof admit === 'function') {
+       const admission = admit.call(connection, req)
+-      const status = admission && typeof admission === 'object' ? admission.rejection : undefined
+-      if (status === undefined) return undefined
+-      decision = { status, source: 'connection', reason: 'host-rejected' }
++      // The Host's `admit` admits by returning an object with no `rejection`
++      // (`{ peer }`), and rejects with `{ rejection: status }`; hosts before 0.1.7
++      // return the bare status. Anything else is a service fault, and a fault must
++      // not read as an allow.
++      if (admission === undefined) return undefined
++      let status = typeof admission === 'number' ? admission : undefined
++      if (typeof admission === 'object' && admission !== null && 'rejection' in admission) {
++        status = admission.rejection
++      }
++      if (status === undefined) {
++        decision = typeof admission === 'object' && admission !== null
++          ? undefined
++          : { status: 503, source: 'connection', reason: 'admission-shape' }
++      } else if (typeof status !== 'number' || !Number.isInteger(status)) {
++        decision = { status: 503, source: 'connection', reason: 'admission-shape' }
++      } else {
++        decision = { status, source: 'connection', reason: 'host-rejected' }
++      }
+     } else {
+       const reject = connection?.requestRejection
+       if (typeof reject === 'function') {
+@@ -128,6 +116,12 @@ export function structuralRejection(req) {
    return structuralReason(req) === undefined ? undefined : 403
  }
  
@@ -6496,6 +6776,20 @@ index 7a75fc2..16e2309 100644
  /** Return a fixed reason without exposing caller-supplied strings. */
  function structuralReason(req) {
    const host = authorityOf(req.headers.host, 'http')
+@@ -136,7 +130,12 @@ function structuralReason(req) {
+   if (site === 'cross-site') return 'cross-site'
+   for (const header of ['origin', 'referer']) {
+     const raw = req.headers[header]
+-    if (typeof raw !== 'string' || raw.trim() === '') continue
++    if (raw === undefined || raw === '') continue
++    // A header we cannot read as one string is not "absent": duplicate values
++    // surface as arrays through some adapters, and skipping them would let the
++    // request through with no origin check at all.
++    if (typeof raw !== 'string') return `${header}-invalid`
++    if (raw.trim() === '') continue
+     if (header === 'referer' && isDesktopRelayReferer(raw)) {
+       // Desktop forwardWebRequest strips both browser markers before relaying
+       // to HTTP loopback, but retains this Referer. It is not an Origin grant
 diff --git a/lib/util/base-url.js b/lib/util/base-url.js
 new file mode 100644
 index 0000000..c2d77ae

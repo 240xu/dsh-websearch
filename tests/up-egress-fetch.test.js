@@ -31,6 +31,8 @@ test("no proxy env -> native fetch passthrough", async () => {
   const server = http.createServer((req, res) => res.end("direct"));
   const port = await listen(server);
   setEnv({});
+  assert.equal(process.env.HTTP_PROXY, undefined, "the case is only meaningful with the proxy env cleared");
+  assert.equal(process.env.HTTPS_PROXY, undefined);
   try {
     const res = await egressFetch(`http://127.0.0.1:${port}/x`);
     assert.equal(res.status, 200);

@@ -2,6 +2,11 @@
 
 Baseline 2.38.0 (`51f6f39`, 402 tests). Final **423/423**.
 
+> **Correction (2.40.0):** the review in audit 186 found that Mojeek was broken four
+> ways and Tavily lost its publish date, that the fence failed open on array headers and
+> unexpected `admit` shapes, that `connectionAdmissionView` was dead code, and that bare
+> `::1` was not accepted. See audit 187 for the fixes.
+
 ## Why this round exists
 
 A per-file coverage run over the suite (`node --test --experimental-test-coverage

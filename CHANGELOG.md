@@ -1,5 +1,45 @@
 # Changelog
 
+## 2.40.0 - 2026-12-01
+
+An independent review (a second DSH instance, audit 186) was run against 2.36.0–2.39.0.
+It found a broken backend and several false claims; this release fixes them (audit 187).
+
+- Fix (high): **Mojeek could not work.** Wrong endpoint (`/v1/search` → 404), wrong
+  authentication (`Authorization: Bearer` instead of the documented `api_key`
+  parameter), wrong result-count parameter (`count` → `t`), wrong date field
+  (`last_updated` → `date`/`pdate`). Rewritten to the vendor contract, with `date=1` so
+  dates are returned at all, `pdate` normalized to ISO-8601, and a 200-body error status
+  ("Access Denied: …") raised instead of being read as an empty result. The key travels
+  in the URL as the vendor requires, so the request log records the endpoint without
+  its query.
+- Fix: **Tavily dropped every publish date** — `published_date` is opt-in and the
+  backend read a field the vendor never sends. It now sends
+  `include_published_date: true` and normalizes RFC 1123 to ISO-8601.
+- Fix (security): **the request fence failed open on shapes it did not understand.**
+  An array `Origin`/`Referer` (duplicate headers through some adapters) was skipped as
+  absent, and an `admit` returning a boolean or an unrecognized object read as allow.
+  Both now reject (`${header}-invalid`, `503`); the documented allow shapes
+  (`undefined`, the Host's `{ peer }`) still pass.
+- Fix: `breakerEnabled` / `historyEnabled` were locked in the `official` tier although
+  the provider honours them in every tier; `deepCoverage` ignored the `thorough` tier
+  that forces it on and now mirrors `rerank` (shows "on", locked, with its hint).
+- Fix: two diagnostics rendered as raw keys (`customEntryInvalid`, `domainsInvalid`);
+  added to both dictionaries, plus the English `backendPerplexity`. A new test scans
+  every `t("…")` call and fails when a key is missing from either map.
+- Fix: the config-coverage gate could be passed by a substring — any `*Model`/`*BaseURL`
+  was accepted because the marker was the bare word `"model"`. Family wiring now needs
+  per-backend evidence, and the guard test uses synthetic sources instead of two fields
+  that passed under the old rule too.
+- Removed `connectionAdmissionView`: exported, tested and described in audit 185, never
+  used by production. Bare `::1` now counts as a loopback bind address.
+- Bounds: Brave/Serper/Mojeek/Tavily titles are cut at 300 and snippets at 500 (the
+  vendor text previously reached the model unbounded).
+- Docs: README no longer claims `searxngBaseURL` is card-editable (it is profile-only)
+  and `cacheTtl: 0` is described as result-cache no-store — history has its own switch,
+  now asserted by a test.
+- Tests: 423 → 432.
+
 ## 2.39.0 - 2026-12-01
 
 - Tests only; no product behaviour changed.

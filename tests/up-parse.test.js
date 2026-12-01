@@ -370,10 +370,13 @@ test("parseSearxngResult: caps at maxResults", () => {
 });
 
 test("parseMojeekResult: response.results → sources", () => {
+  // The vendor's JSON carries `pdate` (unix seconds) and a human-readable
+  // `date`; neither is ISO-8601, so the parser converts instead of passing a
+  // formatted string through as `publishedAt`.
   const data = {
     response: {
       results: [
-        { url: "https://a.com", title: "A", desc: "desc A", last_updated: "2024-01-01" },
+        { url: "https://a.com", title: "A", desc: "desc A", pdate: 1704067200, date: "Mon Jan 01 00:00:00 2024" },
         { url: "https://b.com", title: "B", desc: "desc B" },
         { title: "No URL" }, // skipped
       ],
@@ -384,7 +387,8 @@ test("parseMojeekResult: response.results → sources", () => {
   assert.equal(got[0].url, "https://a.com");
   assert.equal(got[0].title, "A");
   assert.equal(got[0].snippet, "desc A");
-  assert.equal(got[0].publishedAt, "2024-01-01");
+  assert.equal(got[0].publishedAt, "2024-01-01T00:00:00.000Z");
+  assert.equal("publishedAt" in got[1], false);
 });
 
 test("parseMojeekResult: empty → []", () => {

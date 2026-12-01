@@ -26,7 +26,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 | `brave` | `BRAVE_API_KEY` | `https://api.search.brave.com/res/v1/web/search` | REST JSON, independent index, 2000/mo free | 高质量,无 Google 偏见 |
 | `tavily` | `TAVILY_API_KEY` | `https://api.tavily.com/search` | REST JSON, AI-focused, `answer` + `results[]`, deep search | AI 专用,含答案摘要 |
 | `serper` | `SERPER_API_KEY` | `https://google.serper.dev/search` | REST JSON, scrapes Google `organic[]`, 2500/mo free | 极速,结构化 |
-| `mojeek` | `MOJEEK_API_KEY` | `https://api.mojeek.com/v1/search` | REST JSON, independent index, 1000/day free | 无追踪,英文为主 |
+| `mojeek` | `MOJEEK_API_KEY` | `https://api.mojeek.com/search` | REST JSON, independent index, 1000/day free | 无追踪,英文为主 |
 | `deepseek` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com/anthropic/v1/messages` | Anthropic Messages API + native `web_search_20250305` server tool, model `deepseek-v4-flash` | 与 dav web-search-deepseek 同机制 |
 | `anthropic` | `ANTHROPIC_API_KEY` | `https://api.anthropic.com/v1/messages` | Anthropic Messages + `web_search_20250305`, model `claude-sonnet-4-6` | Claude Code 同机制 |
 | `openai` | `OPENAI_API_KEY` | `https://api.openai.com/v1/responses` | Responses API native `web_search` tool, parse `url_citation` annotations | Codex 同机制 |
@@ -89,7 +89,7 @@ every `webErrorFromResponse` call site.
 ### SearXNG 实例 | Public instances
 
 SearXNG 默认指向 `https://searx.be`；公共实例可用性随网络环境波动，失败时错误信息会提示换源。
-在设置面板修改 `searxngBaseURL` 即可切换，常见候选：
+切换实例需要在 profile 的 `config` 里改 `searxngBaseURL`（设置卡片只提供后端开关与凭据，端点属于部署配置；`searxngBaseURLs` 用于多实例轮换）。常见候选：
 
 | 实例 | 备注 |
 |---|---|
@@ -284,7 +284,7 @@ pnpm install
 - 存储位置：`$DSH_HOME/cache/websearch/results/`，单条目一个 JSON 文件，tmp+rename 原子写，超出上限按最旧淘汰；任何 fs 错误都被吞掉，缓存坏了绝不影响搜索。
 - PDF/二进制页面：默认 `web_fetch` 会拒绝；开启 `readerFallback` 后可把 URL 交给 reader 服务（默认 `https://r.jina.ai`）取纯文本，返回内容首行会标注「由 reader 抽取，表格与图片已省略」。默认关，因为会把目标 URL 发给第三方；`readerBaseURL` 必须是 https 公网域名。
 - 自建 MCP 后端：`tool` 名写错时错误会附上服务端实际暴露的工具名（`available tools: search, fetch, …`），探测结果缓存 10 分钟，一个笔误只多一次请求。
-- 设置：`cacheEnabled`（默认 true）、`cacheTtl`（秒，默认 900；**0 = no-store**，不读也不写）、`timeSensitiveCacheTtl`（秒，默认 300；只作用于含 latest/today/价格/汇率/天气 等时效词的查询，窗口序号进缓存键，**0 = 这类查询不读也不写**）。
+- 设置：`cacheEnabled`（默认 true）、`cacheTtl`（秒，默认 900；**0 = 结果缓存 no-store**，不读也不写；搜索历史是独立存储，由 `historyEnabled` 控制）、`timeSensitiveCacheTtl`（秒，默认 300；只作用于含 latest/today/价格/汇率/天气 等时效词的查询，窗口序号进缓存键，**0 = 这类查询不读也不写**）。
 - 上限 200 条，超出按 mtime 最旧淘汰；缓存目录 0700、文件 0600（查询与结果属于用户数据）。
 - 缓存键带 `CACHE_SEMANTICS_VERSION`；修改结果语义（如多查询截断、计划解析）时升版，旧条目自动 miss，不会回放旧行为。
 - 清理：`rm -rf $DSH_HOME/cache/websearch/results`（`DSH_HOME` 通常为 `~/.dsh`）。

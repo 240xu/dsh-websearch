@@ -33,7 +33,8 @@ test("every Config field carries a description", () => {
  * Each entry needs a reason: a field here is invisible to users.
  */
 const CONFIG_ONLY = new Map([
-  // Rotation across several private instances; the card edits searxngBaseURL.
+  // Rotation across several private instances. `searxngBaseURL` is profile-only
+  // too (see the endpoint family below); README says how to switch instances.
   ["searxngBaseURLs", "multi-instance rotation, profile-only"],
   // Fan-out selection as a raw list; the card's per-backend toggles own this.
   ["enabledBackends", "derived from the per-backend toggles"],
@@ -82,41 +83,40 @@ test("every Config field is read outside its own schema declaration", () => {
  * @param {string} field - Config field name.
  * @returns {boolean} true when the card reads and writes it.
  */
-function hasControl(field) {
-  const reads = CLIENT.includes(`selVal("${field}"`)
-    || CLIENT.includes(`stagedText("${field}"`)
-    || CLIENT.includes(`state.value.${field}`);
-  const writes = CLIENT.includes(`edit("${field}"`) || CLIENT.includes(`editKey("${field}"`);
+function hasControl(field, source = CLIENT) {
+  const reads = source.includes(`selVal("${field}"`)
+    || source.includes(`stagedText("${field}"`)
+    || source.includes(`state.value.${field}`);
+  const writes = source.includes(`edit("${field}"`) || source.includes(`editKey("${field}"`);
   return reads && writes;
 }
 
 /**
- * Fields whose control is built from the backend registry rather than written out
- * per field: the card derives `enable<Id>`, `<id>ApiKeyEnv`, `<id>BaseURL` and
- * `<id>Model` from its BACKENDS list.
- */
-const FAMILY_MARKERS = {
-  enable: "toggleField",
-  ApiKeyEnv: "keyEnv",
-  BaseURL: "baseURL",
-  Model: "model",
-};
-
-/**
- * Which family (if any) a key belongs to, and whether the card builds that family
- * from its registry.
+ * Which per-backend family a key belongs to, and whether the card actually builds
+ * that family for that backend.
+ *
+ * Only two families are rendered: the enable toggle (derived through
+ * `toggleField(id)`) and the credential input (built from `b.keyEnv`). Endpoint
+ * and model overrides have **no** card control, so a generic substring such as
+ * `"model"` or `"baseURL"` must not count as evidence — `braveModel` and a brand
+ * new `*BaseURL` have to go through `CONFIG_ONLY` with a reason.
  *
  * @param {string} key - Config field name.
+ * @param {string} [source] - card source to inspect (tests inject a synthetic one).
  * @returns {{family: string, wired: boolean} | undefined} family evidence.
  */
-function familyOf(key) {
-  if (key === "readerBaseURL") return undefined;
+function familyOf(key, source = CLIENT) {
   const id = familyBackendId(key);
   if (id === undefined) return undefined;
-  const family = key.startsWith("enable") ? "enable"
-    : key.endsWith("ApiKeyEnv") ? "ApiKeyEnv"
-      : key.endsWith("BaseURL") ? "BaseURL" : "Model";
-  return { family, wired: CLIENT.includes(FAMILY_MARKERS[family]) };
+  if (key.startsWith("enable")) {
+    const wired = source.includes("toggleField(") && source.includes('"wsc-backend-"') && CARD_BACKENDS.has(id);
+    return { family: "enable", wired };
+  }
+  if (key.endsWith("ApiKeyEnv")) {
+    const buildsKeyInput = /id: "wsc-key-" \+ b\.keyEnv|"wsc-key-" \+ \w+\.keyEnv/.test(source);
+    return { family: "ApiKeyEnv", wired: buildsKeyInput && CARD_BACKENDS.has(id) };
+  }
+  return { family: key.endsWith("BaseURL") ? "BaseURL" : "Model", wired: false };
 }
 
 test("every Config field has a control, a wired backend family, or a documented reason", () => {
@@ -131,12 +131,35 @@ test("every Config field has a control, a wired backend family, or a documented 
   assert.deepEqual(unexplained, [], `fields with no card control: ${unexplained.join(", ")}`);
 });
 
-test("the control check rejects a field that is only mentioned", () => {
-  // Guard the gate itself: a field name that appears only as a string in another
-  // control must not count as having a control. This is the exact shape that hid
-  // the missing reader toggle.
-  assert.equal(hasControl("readerBaseURL"), true, "a real control must pass");
-  assert.equal(hasControl("searxngBaseURLs"), false, "a profile-only field must not pass");
+test("the control check rejects every partial shape, on injected sources", () => {
+  // Guard the gate itself against the regression it was written for: a field
+  // mentioned in another control's `disabled:` expression must not count. The
+  // sources are synthetic so this test cannot be satisfied by the real client
+  // happening to lack the field.
+  assert.equal(hasControl("readerFallback", 'disabled: selVal("readerFallback", "false") !== "true"'), false,
+    "mention-only must fail");
+  assert.equal(hasControl("x", 'selVal("x", "0")'), false, "a read without a write must fail");
+  assert.equal(hasControl("x", 'card.edit("x", v)'), false, "a write without a read must fail");
+  assert.equal(hasControl("x", 'selVal("x", "0") ... card.edit("x", v)'), true, "read + write passes");
+  assert.equal(hasControl("readerBaseURL"), true, "the real control passes");
+  assert.equal(hasControl("searxngBaseURLs"), false, "a profile-only field does not");
+});
+
+test("a new per-backend field cannot be waved through by a substring", () => {
+  // The 2.38 gate accepted any `*Model`/`*BaseURL` because the marker was the bare
+  // substring "model"/"baseURL" — which appears in an English hint.
+  const hintOnly = '... "affects the model" ...';
+  assert.equal(familyOf("braveModel", hintOnly).wired, false, "a model family is never wired");
+  assert.equal(familyOf("anythingBaseURL", hintOnly).wired, false, "a baseURL family is never wired");
+  assert.equal(familyOf("enableExa", 'toggleField("exa") ... "wsc-backend-"').wired, true, "a rendered toggle is wired");
+  assert.equal(familyOf("enableExa", hintOnly).wired, false, "a toggle needs the registry id");
+  assert.equal(familyOf("exaApiKeyEnv", 'id: "wsc-key-" + b.keyEnv').wired, true, "the key input is wired");
+});
+
+test("a CONFIG_ONLY entry must really have no control", () => {
+  for (const key of CONFIG_ONLY.keys()) {
+    assert.equal(hasControl(key), false, `${key} is listed profile-only but has a card control`);
+  }
 });
 
 test("every per-backend Config field belongs to a backend the card renders", () => {

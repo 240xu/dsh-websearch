@@ -1157,6 +1157,45 @@ test("thorough forces and locks the rerank control", async () => {
   assert.match(String(nodes.find((n) => n.props.id === "wsc-intervention-hint").props.children), /thoroughHint/);
 });
 
+test("thorough forces deepCoverage and locks the control, mirroring rerank", async () => {
+  const { props, component } = bootCard();
+  await new Promise((r) => setTimeout(r, 10));
+  props.edit("intervention", "thorough");
+  const nodes = flatten(component, props);
+  const deep = nodes.find((n) => n.type === "select" && n.props.id === "wsc-deepCoverage");
+  assert.equal(deep.props.value, "true", "the tier forces it on, so the card must show on");
+  assert.equal(deep.props.disabled, true, "an enforced value cannot be staged back");
+  assert.equal(deep.props["aria-describedby"], "wsc-deepCoverage-hint");
+  assert.equal(typeof nodes.find((n) => n.props.id === "wsc-deepCoverage-hint").props.children, "string");
+});
+
+test("official leaves the breaker and history switches operable", async () => {
+  // The provider honours both under every tier (resolveOptions only gates
+  // multiQuery and deepCoverage), so locking them would strand live settings.
+  const { props, component } = bootCard();
+  await new Promise((r) => setTimeout(r, 10));
+  props.edit("intervention", "official");
+  const nodes = flatten(component, props);
+  for (const id of ["wsc-breakerEnabled", "wsc-historyEnabled"]) {
+    const select = nodes.find((n) => n.type === "select" && n.props.id === id);
+    assert.ok(!select.props.disabled, `${id} must stay operable`);
+    select.props.onChange({ target: { value: "false" } });
+  }
+
+});
+
+test("every t() key the card uses exists in both dictionaries", async () => {
+  const { readFileSync } = await import("node:fs");
+  const CLIENT_SRC = readFileSync(CLIENT, "utf8");
+  // Only a real translation call: `createElement("style")` / `.get("x")` also end
+  // in `t("…")`, so require a call boundary before the `t`.
+  const used = [...CLIENT_SRC.matchAll(/(?<![\w.$])t\("([A-Za-z0-9_]+)"\)/g)].map((m) => m[1]);
+  const zh = CLIENT_SRC.slice(CLIENT_SRC.indexOf("const zh = {"), CLIENT_SRC.indexOf("\n\t\t};", CLIENT_SRC.indexOf("const zh = {")));
+  const en = CLIENT_SRC.slice(CLIENT_SRC.indexOf("const en = {"), CLIENT_SRC.indexOf("\n\t\t};", CLIENT_SRC.indexOf("const en = {")));
+  const missing = [...new Set(used)].filter((k) => !zh.includes(k + ":") || !en.includes(k + ":"));
+  assert.deepEqual(missing, [], `keys missing from a dictionary: ${missing.join(", ")}`);
+});
+
 test("reverting an invalid field clears its error instead of leaving Save dead", async () => {
   const { props, store } = bootCard();
   await new Promise((r) => setTimeout(r, 10));
