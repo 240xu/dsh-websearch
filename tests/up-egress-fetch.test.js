@@ -10,6 +10,7 @@ import { egressFetch } from "../lib/util/egress-fetch.js";
 const SAVED = [
   "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy",
   "DSH_EGRESS_FORWARDER", "DSH_EGRESS_FORWARDER_PROXY", "DSH_EGRESS_FORWARDER_TIMEOUT_MS",
+  "DSH_EGRESS_HOST_PROXY",
 ].reduce((acc, key) => {
   acc[key] = process.env[key];
   return acc;
@@ -80,6 +81,60 @@ test("POST body and content-length reach the proxy", async () => {
   } finally {
     proxy.close();
     restoreEnv();
+  }
+});
+
+test("DSH_EGRESS_HOST_PROXY routes only the listed hosts through the proxy", async () => {
+  // Some destinations are blocked direct while everything else is faster direct,
+  // so the operator can name hosts that need the proxy. `github.com` must not
+  // match `raw.githubusercontent.com` style entries by accident.
+  const seen = [];
+  const proxy = http.createServer((req, res) => {
+    seen.push(req.url);
+    res.end("via-host-proxy");
+  });
+  const proxyPort = await listen(proxy);
+  const direct = http.createServer((req, res) => res.end("direct"));
+  const directPort = await listen(direct);
+  setEnv({ DSH_EGRESS_HOST_PROXY: `127.0.0.1=http://127.0.0.1:${proxyPort}` });
+  try {
+    const proxied = await egressFetch(`http://127.0.0.1:${directPort}/x`);
+    assert.equal(await proxied.text(), "via-host-proxy", "a listed host goes through the named proxy");
+    assert.equal(seen.length, 1);
+    setEnv({ DSH_EGRESS_HOST_PROXY: `example.invalid=http://127.0.0.1:${proxyPort}` });
+    const straight = await egressFetch(`http://127.0.0.1:${directPort}/y`);
+    assert.equal(await straight.text(), "direct", "an unlisted host keeps the direct path");
+  } finally {
+    proxy.close();
+    direct.close();
+  }
+});
+
+test("the host-proxy map matches subdomains but NO_PROXY still wins", async () => {
+  const seen = [];
+  const proxy = http.createServer((req, res) => {
+    seen.push(req.headers.host);
+    res.end("proxied");
+  });
+  const proxyPort = await listen(proxy);
+  setEnv({ DSH_EGRESS_HOST_PROXY: `example.test=http://127.0.0.1:${proxyPort}` });
+  try {
+    // `raw.example.test` matches the suffix entry.
+    const res = await egressFetch("http://raw.example.test/x");
+    assert.equal(await res.text(), "proxied");
+    assert.deepEqual(seen, ["raw.example.test"]);
+    setEnv({
+      DSH_EGRESS_HOST_PROXY: `example.test=http://127.0.0.1:${proxyPort}`,
+      NO_PROXY: "raw.example.test",
+    });
+    // NO_PROXY is the stronger statement: it keeps the host off every proxy path.
+    const direct = http.createServer((req, res) => res.end("direct"));
+    const directPort = await listen(direct);
+    const via = await egressFetch(`http://127.0.0.1:${directPort}/z`);
+    assert.equal(await via.text(), "direct");
+    direct.close();
+  } finally {
+    proxy.close();
   }
 });
 

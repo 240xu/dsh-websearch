@@ -7073,10 +7073,10 @@ index 0000000..a7f7391
 +  return text.replace(/\s+/g, " ").trim();
 +}
 diff --git a/lib/util/egress-fetch.js b/lib/util/egress-fetch.js
-index 867902a..b3bf345 100644
+index 867902a..21a8c09 100644
 --- a/lib/util/egress-fetch.js
 +++ b/lib/util/egress-fetch.js
-@@ -10,20 +10,179 @@
+@@ -10,20 +10,180 @@
  //
  // When no matching proxy env is set, or the target host sits in NO_PROXY, it
  // defers to the native fetch, so behavior everywhere else is unchanged.
@@ -7209,8 +7209,8 @@ index 867902a..b3bf345 100644
 +  // not finished yet.
 +  probeForwarder(endpoint);
 +  return true;
- }
- 
++}
++
 +/** @param {string} endpoint forwarder base URL */
 +function probeForwarder(endpoint) {
 +  let host;
@@ -7230,8 +7230,8 @@ index 867902a..b3bf345 100644
 +  socket.setTimeout(2000, () => settle(false));
 +  socket.once("connect", () => settle(true));
 +  socket.once("error", () => settle(false));
-+}
-+
+ }
+ 
 +/** Resolve the TLS-egress forwarder for a request target (NO_PROXY aware). */
 +function forwarderFor(url) {
 +  let target;
@@ -7245,6 +7245,7 @@ index 867902a..b3bf345 100644
 +  const endpoint = env.DSH_EGRESS_FORWARDER;
 +  if (endpoint === undefined || endpoint === "") return undefined;
 +  if (inNoProxy(target, env.NO_PROXY || env.no_proxy)) return undefined;
++  if (hostProxyFor(target, env.DSH_EGRESS_HOST_PROXY) !== undefined) return undefined;
 +  // The sidecar is an OPTIONAL accelerator. A configured-yet-dead endpoint
 +  // would otherwise make every request wait ~20s before failing, which is
 +  // strictly worse than the proxy path. Only take the forwarder when a
@@ -7260,7 +7261,50 @@ index 867902a..b3bf345 100644
  /** Resolve the proxy URL for a request target (NO_PROXY aware). */
  function proxyFor(url) {
    let target;
-@@ -45,7 +204,7 @@ function proxyFor(url) {
+@@ -34,18 +194,49 @@ function proxyFor(url) {
+   }
+   if (target.protocol !== "https:" && target.protocol !== "http:") return undefined;
+   const env = process.env;
++  if (inNoProxy(target, env.NO_PROXY || env.no_proxy)) return undefined;
++  // Per-host override first: some destinations are only reachable through the
++  // proxy while everything else is faster direct, so a global proxy is the wrong
++  // trade (measured on this host: github 0.2–2 s direct vs 22 s proxied, while
++  // raw.githubusercontent.com stalls on TLS direct and answers in ~4 s proxied).
++  const hostProxy = hostProxyFor(target, env.DSH_EGRESS_HOST_PROXY);
++  if (hostProxy !== undefined) return hostProxy;
+   const proxy = target.protocol === "https:"
+     ? env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy
+     : env.HTTP_PROXY || env.http_proxy;
+   if (proxy === undefined || proxy === "") return undefined;
+-  if (inNoProxy(target, env.NO_PROXY || env.no_proxy)) return undefined;
+   return proxy;
+ }
+ 
++/**
++ * Per-host proxy override, `host=proxyUrl[,host=proxyUrl]`.
++ *
++ * A bare name matches the host and its subdomains (`githubusercontent.com`
++ * covers `raw.githubusercontent.com`); a leading dot is accepted for symmetry with
++ * NO_PROXY.
++ *
++ * @param {URL} target - the request target.
++ * @param {string|undefined} raw - the DSH_EGRESS_HOST_PROXY value.
++ * @returns {string|undefined} proxy URL for this host, or undefined to use the default.
++ */
++function hostProxyFor(target, raw) {
++  if (typeof raw !== "string" || raw.trim() === "") return undefined;
++  const host = bareHost(target.hostname).toLowerCase();
++  for (const entry of raw.split(",")) {
++    const separator = entry.indexOf("=");
++    if (separator === -1) continue;
++    const name = entry.slice(0, separator).trim().toLowerCase().replace(/^\./, "");
++    const proxy = entry.slice(separator + 1).trim();
++    if (name === "" || proxy === "") continue;
++    if (host === name || host.endsWith("." + name)) return proxy;
++  }
++  return undefined;
++}
++
  /** NO_PROXY matching: "*", bare hosts, leading-dot suffixes, optional :port. */
  function inNoProxy(target, raw) {
    if (raw === undefined || raw === "") return false;
@@ -7269,7 +7313,7 @@ index 867902a..b3bf345 100644
    const port = target.port !== "" ? target.port : target.protocol === "https:" ? "443" : "80";
    for (const piece of String(raw).split(",")) {
      const item = piece.trim().toLowerCase();
-@@ -61,6 +220,10 @@ function inNoProxy(target, raw) {
+@@ -61,6 +252,10 @@ function inNoProxy(target, raw) {
  }
  
  function splitHostPort(item) {
@@ -7280,7 +7324,7 @@ index 867902a..b3bf345 100644
    if (item.startsWith("[")) {
      const close = item.indexOf("]");
      if (close === -1) return [item.replace(/^\[/, ""), ""];
-@@ -95,6 +258,12 @@ async function tunneledFetch(url, init, proxy, depth) {
+@@ -95,6 +290,12 @@ async function tunneledFetch(url, init, proxy, depth) {
          await drain(response);
          throw new TypeError(`fetch failed: redirect mode is set to error (${response.status})`);
        }
@@ -7293,7 +7337,7 @@ index 867902a..b3bf345 100644
        if (init.redirect !== "manual" && depth < MAX_REDIRECTS) {
          const next = new URL(location, target);
          const dropBody = response.status === 303
-@@ -103,13 +272,112 @@ async function tunneledFetch(url, init, proxy, depth) {
+@@ -103,13 +304,112 @@ async function tunneledFetch(url, init, proxy, depth) {
            ? { ...init, method: "GET", body: undefined, headers: withoutBodyHeaders(init.headers) }
            : { ...init };
          await drain(response);
@@ -7407,7 +7451,7 @@ index 867902a..b3bf345 100644
  /* ------------------------------------------------------------------ */
  /* transports                                                          */
  /* ------------------------------------------------------------------ */
-@@ -148,7 +416,7 @@ function httpsViaConnect(target, proxyUrl, method, headers, body, signal) {
+@@ -148,7 +448,7 @@ function httpsViaConnect(target, proxyUrl, method, headers, body, signal) {
      const proxyAuth = basicProxyAuth(proxy);
      if (proxyAuth !== undefined) connectHeaders["proxy-authorization"] = proxyAuth;
      const connectReq = http.request({
@@ -7416,7 +7460,7 @@ index 867902a..b3bf345 100644
        port: proxy.port !== "" ? Number(proxy.port) : 80,
        method: "CONNECT",
        path: `${target.hostname}:${port}`,
-@@ -167,18 +435,31 @@ function httpsViaConnect(target, proxyUrl, method, headers, body, signal) {
+@@ -167,18 +467,31 @@ function httpsViaConnect(target, proxyUrl, method, headers, body, signal) {
          fail(new TypeError(`fetch failed: proxy CONNECT rejected with ${connectRes.statusCode}`));
          return;
        }
@@ -7451,7 +7495,7 @@ index 867902a..b3bf345 100644
        });
        if (signal?.aborted === true) {
          request.destroy();
-@@ -195,7 +476,7 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
+@@ -195,7 +508,7 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
    const proxy = new URL(proxyUrl);
    return new Promise((resolve, reject) => {
      const request = http.request({
@@ -7460,7 +7504,7 @@ index 867902a..b3bf345 100644
        port: proxy.port !== "" ? Number(proxy.port) : 80,
        method,
        path: target.href,
-@@ -212,11 +493,10 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
+@@ -212,11 +525,10 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
      if (proxyAuth !== undefined) request.setHeader("proxy-authorization", proxyAuth);
      request.on("error", (error) => fail(new TypeError(`fetch failed: ${sanitize(error)}`, { cause: error })));
      request.on("response", (res) => {
@@ -7476,7 +7520,7 @@ index 867902a..b3bf345 100644
      });
      if (signal?.aborted === true) {
        request.destroy();
-@@ -231,21 +511,60 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
+@@ -231,21 +543,60 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
  /* plumbing                                                            */
  /* ------------------------------------------------------------------ */
  
@@ -7551,7 +7595,7 @@ index 867902a..b3bf345 100644
  }
  
  function headersFromRaw(res) {
-@@ -273,6 +592,12 @@ function normalizeHeaders(raw) {
+@@ -273,6 +624,12 @@ function normalizeHeaders(raw) {
        if (value !== undefined) headers[String(key).toLowerCase()] = String(value);
      }
    }
@@ -7564,7 +7608,7 @@ index 867902a..b3bf345 100644
    delete headers["host"];
    return headers;
  }
-@@ -324,9 +649,20 @@ function abortReason(signal) {
+@@ -324,9 +681,20 @@ function abortReason(signal) {
    return signal?.reason !== undefined ? signal.reason : new DOMException("This operation was aborted", "AbortError");
  }
  

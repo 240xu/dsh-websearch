@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.41.0 - 2026-12-01
+
+- Fix: GitHub fetches failed with a bare `fetch failed`. Measured on this host:
+  `raw.githubusercontent.com` stalls during the TLS handshake (TCP connects to the
+  correct Fastly IPs, then no handshake) and `gist.github.com` is DNS-poisoned to
+  `159.24.3.173`, so both hang until timeout on the direct path. The official fetch
+  provider cannot proxy, and the service runs without `HTTP(S)_PROXY` by design.
+- Feature: the plugin's egress transport gained a per-host proxy map,
+  `DSH_EGRESS_HOST_PROXY="suffix=proxyUrl,..."`. A bare name matches the host and its
+  subdomains, `NO_PROXY` still wins, and a host entry takes precedence over the
+  optional TLS forwarder. This keeps the fast hosts direct (github.com: 2 s direct vs
+  22 s proxied) while routing only the blocked ones through the proxy.
+- Verified through the real `unified-fetch` provider: github.com 200/1.8 s,
+  api.github.com 200/1.1 s, raw.githubusercontent.com 200/4.5 s (mapped),
+  gist.github.com 200/12.5 s (mapped), example.com 200/0.6 s. The same raw fetch
+  without the map fails, reproducing the report.
+- Tests: 432 → 434.
+
 ## 2.40.0 - 2026-12-01
 
 An independent review (a second DSH instance, audit 186) was run against 2.36.0–2.39.0.
