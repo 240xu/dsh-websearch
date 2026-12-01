@@ -1,0 +1,129 @@
+// tests/trust-fence.test.js — the request fence on the plugin's HTTP surface.
+//
+// The plugin's routes run before the host's own `/api` admission check (its
+// registered prefix is longer, and webServer dispatch is longest-prefix-wins), so
+// this fence is the only thing standing between a loopback caller and the settings
+// route. Coverage before this file: 53% of lines, 33% of branches, 12% of functions.
+//
+// Run: node --test tests/trust-fence.test.js
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  rejectionFor, rejectionBody, structuralRejection, connectionAdmissionView, isLoopbackHost,
+} from "../lib/trust.js";
+
+/** A request with the given headers, defaulting to a plain loopback host. */
+const req = (headers = {}) => ({ headers: { host: "127.0.0.1:3080", ...headers } });
+
+test("a plain loopback request with no browser markers is allowed", () => {
+  assert.equal(rejectionFor(req()), undefined);
+  assert.equal(structuralRejection(req()), undefined);
+  for (const host of ["127.0.0.1:3080", "localhost:3080", "[::1]:3080", "127.0.0.1"]) {
+    assert.equal(structuralRejection({ headers: { host } }), undefined, host);
+  }
+});
+
+test("a non-loopback Host is rejected: DNS rebinding must not reach the route", () => {
+  for (const host of ["evil.example:3080", "10.0.0.5:3080", "127.0.0.1.evil.example", ""]) {
+    assert.equal(structuralRejection({ headers: { host } }), 403, host);
+  }
+  assert.equal(structuralRejection({ headers: {} }), 403, "a missing Host header is rejected");
+});
+
+test("a cross-site fetch is rejected even from a loopback page", () => {
+  assert.equal(structuralRejection(req({ "sec-fetch-site": "cross-site" })), 403);
+  assert.equal(structuralRejection(req({ "sec-fetch-site": "same-origin" })), undefined);
+  assert.equal(structuralRejection(req({ "sec-fetch-site": "none" })), undefined);
+});
+
+test("Origin must match the Host authority exactly", () => {
+  assert.equal(structuralRejection(req({ origin: "http://127.0.0.1:3080" })), undefined);
+  assert.equal(structuralRejection(req({ origin: "http://127.0.0.1:3080/ignored" })), undefined);
+  for (const origin of [
+    "http://127.0.0.1:9999",       // other port
+    "https://127.0.0.1:3080",      // the web server speaks plain http on loopback
+    "http://localhost:3080",       // a different loopback name is a different authority
+    "http://evil.example:3080",    // other host
+    "null",                        // opaque origin
+  ]) {
+    assert.equal(structuralRejection(req({ origin })), 403, origin);
+  }
+});
+
+test("Referer follows the same authority rule", () => {
+  assert.equal(structuralRejection(req({ referer: "http://127.0.0.1:3080/settings" })), undefined);
+  assert.equal(structuralRejection(req({ referer: "http://127.0.0.1:9999/settings" })), 403);
+  assert.equal(structuralRejection(req({ referer: "not a url" })), 403);
+});
+
+test("the desktop relay Referer is accepted only alone and only for dsh-app://app", () => {
+  const relay = "dsh-app://app/index.html";
+  assert.equal(structuralRejection(req({ referer: relay })), undefined, "the desktop relay is a legitimate Referer");
+  // Desktop forwardWebRequest strips Origin and Sec-Fetch-Site before relaying; if
+  // either is present the request did not come through that path.
+  assert.equal(structuralRejection(req({ referer: relay, origin: "http://127.0.0.1:3080" })), 403);
+  assert.equal(structuralRejection(req({ referer: relay, "sec-fetch-site": "same-origin" })), 403);
+  for (const bad of ["dsh-app://evil/index.html", "dsh-app://app:1234/x", "https://app/x", "custom://app/x"]) {
+    assert.equal(structuralRejection(req({ referer: bad })), 403, bad);
+  }
+});
+
+test("a mounted connection service decides, and its rejection wins over the replica", () => {
+  const rejecting = { admit: () => ({ rejection: 401 }) };
+  assert.equal(rejectionFor(req(), rejecting), 401);
+  const allowing = { admit: () => undefined };
+  assert.equal(rejectionFor(req(), allowing), undefined);
+  // When a connection service is mounted and admits, its decision is final: it is
+  // the kernel's own fence *plus* the browser-auth cookie, so re-deriving a weaker
+  // answer below it would only introduce disagreement between the app and us.
+  assert.equal(rejectionFor(req({ origin: "http://evil.example:3080" }), allowing), undefined,
+    "a mounted Host that admits is authoritative");
+});
+
+test("a throwing connection service is a 503, never a bypass", () => {
+  const broken = { admit: () => { throw new Error("auth backend down"); } };
+  assert.equal(rejectionFor(req(), broken), 503);
+  assert.deepEqual(rejectionBody(503), { ok: false, error: "admission unavailable" });
+  assert.deepEqual(rejectionBody(403), { ok: false, error: "untrusted request" });
+});
+
+test("hosts before dsh 0.1.7 speak requestRejection instead of admit", () => {
+  const legacyRejecting = { requestRejection: () => 401 };
+  assert.equal(rejectionFor(req(), legacyRejecting), 401);
+  const legacyAllowing = { requestRejection: () => undefined };
+  assert.equal(rejectionFor(req(), legacyAllowing), undefined);
+  const legacyThrowing = { requestRejection: () => { throw new Error("boom"); } };
+  assert.equal(rejectionFor(req(), legacyThrowing), 503);
+});
+
+test("the admission view follows a service published after load", () => {
+  let current;
+  const view = connectionAdmissionView(() => current);
+  assert.equal(view.admit, undefined, "nothing is mounted yet");
+  // The view hands `rejectionFor` the same envelopes both spellings produce, so a
+  // bare number from the legacy method is wrapped rather than mistaken for "allow".
+  current = { admit: () => ({ rejection: 401 }) };
+  assert.deepEqual(view.admit(req()), { rejection: 401 }, "the late-bound service is used per request");
+  current = { requestRejection: () => 403 };
+  assert.deepEqual(view.admit(req()), { rejection: 403 }, "the legacy spelling is mapped onto an envelope");
+  current = { requestRejection: () => undefined };
+  assert.equal(view.admit(req()), undefined);
+  current = undefined;
+  assert.equal(view.admit, undefined);
+});
+
+test("the rejection diagnostic gets fixed fields and cannot change the decision", () => {
+  const seen = [];
+  assert.equal(rejectionFor(req({ origin: "http://evil.example:3080" }), undefined, (d) => seen.push(d)), 403);
+  assert.deepEqual(seen, [{ status: 403, source: "structural", reason: "origin-mismatch" }]);
+  const decided = [];
+  assert.equal(rejectionFor(req(), { admit: () => ({ rejection: 401 }) }, (d) => { decided.push(d); throw new Error("logger"); }), 401,
+    "a throwing logger cannot turn a rejection into an allow");
+  assert.deepEqual(decided, [{ status: 401, source: "connection", reason: "host-rejected" }]);
+});
+
+test("isLoopbackHost decides which interfaces the forward listener may bind", () => {
+  for (const ok of ["127.0.0.1", "localhost", "[::1]", "127.0.0.1:8899"]) assert.equal(isLoopbackHost(ok), true, ok);
+  for (const bad of ["0.0.0.0", "::", "192.168.1.5", "example.com", "", undefined]) assert.equal(isLoopbackHost(bad), false, String(bad));
+});

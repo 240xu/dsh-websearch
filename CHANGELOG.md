@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.39.0 - 2026-12-01
+
+- Tests only; no product behaviour changed.
+- Coverage audit of the whole tree (82.12% lines) named the request fence as the
+  weakest spot: `lib/trust.js` at 53% of lines, while it is the only check between a
+  loopback caller and the plugin's settings route (the plugin's prefix outranks the
+  kernel's `/api`, so the host's own admission check never runs). `tests/trust-fence.test.js`
+  (12) now pins the DNS-rebinding Host rule, the cross-site fetch refusal, the
+  Origin/Referer authority match, the `dsh-app://app` relay exception and its
+  "no browser markers" precondition, the mounted-`connection` decision (including that
+  an admitting Host is authoritative), the 503-never-bypass failure mode, the pre-0.1.7
+  `requestRejection` spelling, the late-bound admission view, the fixed-field rejection
+  diagnostic, and the loopback-only bind rule. `lib/trust.js`: **53% → 100% lines,
+  98.84% branches**.
+- Tests: 402 → 423. `tests/keyed-backends-fakes.test.js` (9) drives brave, serper,
+  tavily, mojeek and perplexity through the full `search()` path against local fake
+  APIs, pinning the wire shape (method, path, query, auth header, body) and the
+  documented response fields, plus: a human-text Brave `age` must not become
+  `publishedAt`; Tavily's generated answer stays in `content`; 429 carries
+  `rateLimited`/`retryAfter`, 402 is `QUOTA`, and 403 is deliberately not quota; a
+  missing credential fails before any dial; and the request log never carries the
+  credential.
+- Backlog re-checked rather than carried forward: no-store (`cacheTtl: 0`, 2.37.0),
+  private/loopback backend URLs (already allowed by `lib/util/base-url.js`), forwarder
+  `502` + `x-sidecar-error` (already implemented and tested), and the live custom MCP
+  server (covered by the local MCP HTTP server tests).
+- Audit 185 records the method, the coverage numbers, and the two of my own
+  expectations that the code correctly contradicted.
+
 ## 2.38.0 - 2026-12-01
 
 - Fix: the config-coverage gate had a helper nothing called. 2.36.0 added a check
