@@ -40,7 +40,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 ### 推荐：用 DSH 自带的 `dsh plugin`（不要用 npm）
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.42.2   # 换成你要的版本 / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.43.0   # 换成你要的版本 / profile
 # 然后重启 DSH 进程（JS 模块不会被热替换）
 ```
 
@@ -281,15 +281,46 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 面板里有一个 JSON 编辑器（`customBackends`），可添加**配置级** MCP 后端而不发新版本：仅限可信 HTTPS MCP 端点、
 一个具名工具、固定的 query/limit 参数名、按路径取值的结果映射；不是通用 HTTP/JSONPath 适配器，也不出现在内置开关里。
 
+**两种声明方式**——端点可以不写，直接指向官方连接器里已经配好的那个服务器：
+
+| 方式 | 写法 | 端点/认证从哪来 |
+|---|---|---|
+| 复用官方连接器 | `server: "team"` | 读宿主 `mcp-manager` 的 `servers.team`：URL、静态请求头照用，改一处即可 |
+| 直写端点 | `endpoint: "https://…/mcp"` | 来自这里；认证走 `authRef` |
+
 ```yaml
+# 方式一：连接器里已经加过一次，这里只给名字 + 工具
 - id: team
   label: "Team MCP"
+  server: "team"             # 「插件 → 连接器」里的服务器名
+  tool: "search"
+  enabled: true
+
+# 方式二：直写端点
+- id: direct
+  label: "Direct"
   endpoint: "https://mcp.example.com/mcp"
   tool: "search"
   enabled: true
   authRef: "TEAM_KEY"        # 可选；空 = 免 Key
 ```
 
+两种方式互斥（同时写会报错）。复用连接器时只接受 `streamable-http` + 公网 HTTPS：`stdio` 服务器（本地命令）
+不能作为远程搜索后端；连接器请求头里若用了宿主模板（`{{credential:…}}`），会明确提示改用 `authRef`——
+模板由宿主展开，本插件原样转发只会把字面量发给服务器。
+
+### 探测端点（「探测端点」按钮）
+
+`tool` 与那五个结果字段（`resultsPath` / `urlField` / `titleField` / `snippetField` / `dateField`）都是在
+描述**服务器的响应形状**，不是使用者该拍板的东西。卡片上的「探测端点」按钮调用
+`POST /api/unified-search/mcp-inspect`：
+
+1. 校验端点（公网 HTTPS，与保存时同一套规则）；
+2. 列工具，先试无状态单次 `tools/call`，失败再试 `initialize` 会话握手——**哪种通就记下 `stateless`**，不用猜；
+3. 挑工具：显式给的优先，否则名字里含 `search/query/find` 的那个，只有一个候选时就用它；多个候选会提示你选；
+4. 跑一次样例调用，自动推导上面五个字段（按「有 http(s) URL 的最长数组」+ 常见键名命中）。
+
+探测**不写配置**：结果只填进待保存的草稿，仍然要点「保存」。一次探测最多一次列表 + 一次调用，都在超时预算内。
 `tool` 名写错时错误会附上服务端实际暴露的工具名（`available tools: search, fetch, …`），探测结果缓存 10 分钟。
 校验失败的声明不会替换有效的内置后端，诊断见 `customBackendErrors`（只读）。
 
@@ -352,6 +383,7 @@ lib/
   provider.js              # UnifiedSearchProvider — fan-out, abort demotion, dedup, truncate, concurrency, timeout, breaker
   web-fetch.js             # unified-fetch provider (web_fetch through the egress transport, optional reader fallback)
   settings-api.js          # fenced /api/unified-search/settings bridge for the browser card
+  inspect-api.js           # POST /api/unified-search/mcp-inspect: tool list + derived field mapping
   health.js                # read-only GET /api/unified-search/health (no probing, no credentials)
   history.js               # append-only ring + GET /api/websearch/history + POST /api/websearch/history/clear
   trust.js                 # request trust fence (host admission when present, structural replica otherwise)
@@ -378,13 +410,15 @@ lib/
     time.js                # recency windows
     web-error.js           # WebError helpers (status/retryAfter/rateLimited/quota)
   custom/
-    mcp.js                 # config-declared MCP backends
+    mcp.js                 # config-declared MCP backends (explicit endpoint or host connector)
+    inspect.js             # endpoint discovery: tools, handshake mode, result mapping
   backends/
     exa.js parallel.js ddg.js searxng.js firecrawl.js tinyfish.js   # MCP / scrape / meta
     brave.js tavily.js serper.js mojeek.js perplexity.js            # REST search APIs
     anthropic-like.js      # shared: DeepSeek + Anthropic (Messages API + web_search_20250305)
     openai.js ark.js       # Responses API + web_search (url_citation parsing)
 tests/
+  custom-mcp.test.js custom-mcp-tools.test.js   # custom backend contract + endpoint discovery
   up-parse.test.js                    # per-backend pure parsers
   keyed-backends-fakes.test.js        # vendor-contract fakes for keyed REST backends
   endpoint-defaults.test.js           # Config default == module endpoint (Mojeek 404 class)

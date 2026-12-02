@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.43.0 - 2026-12-02
+
+自定义 MCP 后端：从「手写 11 个字段」变成「指向官方连接器 + 一键探测」。
+
+- **[Feature] 复用官方连接器（`server` 模式）**：`customBackends` 的条目可以用 `server: "<name>"` 指向
+  「插件 → 连接器」里已经配置的 MCP 服务器，插件从宿主 `mcp-manager` 的 `servers` 读它的 URL 与静态请求头。
+  端点、认证、请求头只维护一处，不用在两个地方各填一遍。只接受 `streamable-http` + 公网 HTTPS：
+  `stdio` 服务器（本地命令）不能当远程搜索后端；连接器头里用宿主模板（`{{credential:…}}`）时明确报错并提示改用 `authRef`。
+  与直写 `endpoint` 互斥，两者都写会报错。
+- **[Feature] 探测端点（`POST /api/unified-search/mcp-inspect` + 卡片按钮）**：列工具 → 挑工具 → 跑一次样例 →
+  自动推导 `resultsPath`/`urlField`/`titleField`/`snippetField`/`dateField`，并**记下该服务器要哪种握手**
+  （无状态单次 vs `initialize` 会话），不用再猜 `stateless`。探测不写配置，只填待保存的草稿。
+  推导规则：取「含 http(s) URL 的最长对象数组」（深度 ≤ 4）作为结果数组，再按常见键名命中标题/摘要/日期；
+  工具自动挑 `search/query/find` 命中的那个，或唯一候选，多个候选会提示选择而不是瞎猜。
+- **[Fix] 自定义后端也会带上从连接器继承的请求头**：调用与工具名探测都走同一份合并头，凭据（`authRef`）优先。
+- 默认行为对既有配置**没有变化**：只写 `endpoint` 的声明仍按原规则校验与运行。
+- 用例 497 → **521**；`lib/custom/mcp.js`、新增 `lib/custom/inspect.js` 与 `lib/inspect-api.js` 覆盖率
+  93.24 / 94.92 / 89.68（行）。
+
 ## 2.42.2 - 2026-12-02
 
 **设置面板、health、history 三个路由在 dsh 0.2.3 上全部 503**，用户看到的是

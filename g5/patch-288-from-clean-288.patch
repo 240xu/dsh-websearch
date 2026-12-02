@@ -1849,7 +1849,7 @@ index 88dc8c3..f8f71ad 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..38359b2 100644
+index 783cbe6..948d02a 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -8,11 +8,12 @@ window.__ModuleLoader__.load({
@@ -1963,7 +1963,7 @@ index 783cbe6..38359b2 100644
  			save: "保存",
  			discard: "放弃修改",
  			dirty: "有未保存修改",
-@@ -67,12 +120,24 @@ window.__ModuleLoader__.load({
+@@ -67,12 +120,30 @@ window.__ModuleLoader__.load({
  			overridden: "已自定义",
  			keyLabel: "{id} API Key",
  			getKey: "获取 Key ↗",
@@ -1973,6 +1973,12 @@ index 783cbe6..38359b2 100644
 +			customTitle: "自定义 MCP 后端",
 +			customHint: "高级配置：JSON 数组，每项包含 id、label、endpoint、tool，可选 authRef、enabled 等。保存后按 config 生效。",
 +			customInvalid: "自定义后端不是有效的 JSON 数组",
++			customDiscover: "探测端点",
++			customDiscovering: "探测中…",
++			customDiscoverNone: "没有可探测的条目：每项需要 endpoint 或 server",
++			customDiscoverInvalid: "请先修正 JSON 再探测",
++			customDiscoverDone: "探测结果",
++			customDiscoverSkip: "已完整配置",
 +			customSchemaHint: "仅支持公开 HTTPS MCP 端点；字段说明见 README。此处编辑的是 unified-search 的 customBackends 配置。",
 +			customEntryInvalid: "自建后端条目无效",
 +			domainsInvalid: "域名过滤无效",
@@ -1990,7 +1996,7 @@ index 783cbe6..38359b2 100644
  			shapingTitle: "结果策略",
  			recencyLabel: "时间范围",
  			langLabel: "搜索语言",
-@@ -90,22 +155,100 @@ window.__ModuleLoader__.load({
+@@ -90,22 +161,100 @@ window.__ModuleLoader__.load({
  			dedupTitle: "链接 + 标题（合并转载）",
  			langPlaceholder: "如 en、zh-CN，留空为默认",
  						envProvided: "环境变量提供",			readOnly: "只读，无需填写",			conflict: "设置已在其他端被修改，请重试",			keyFailed: "该 Key 保存失败",
@@ -2094,7 +2100,7 @@ index 783cbe6..38359b2 100644
  			save: "Save",
  			discard: "Discard",
  			dirty: "Unsaved changes",
-@@ -116,12 +259,25 @@ window.__ModuleLoader__.load({
+@@ -116,12 +265,31 @@ window.__ModuleLoader__.load({
  			overridden: "customized",
  			keyLabel: "{id} API Key",
  			getKey: "Get key ↗",
@@ -2104,6 +2110,12 @@ index 783cbe6..38359b2 100644
 +			customTitle: "Custom MCP backends",
 +			customHint: "Advanced: a JSON array; each item needs id, label, endpoint and tool, with optional authRef, enabled and mappings.",
 +			customInvalid: "Custom backends must be a valid JSON array",
++			customDiscover: "Discover endpoint",
++			customDiscovering: "Discovering…",
++			customDiscoverNone: "Nothing to discover: each entry needs an endpoint or a server",
++			customDiscoverInvalid: "Fix the JSON before discovering",
++			customDiscoverDone: "Discovery",
++			customDiscoverSkip: "already configured",
 +			customSchemaHint: "Public HTTPS MCP endpoints only; see README for fields. This edits unified-search customBackends.",
 +			customEntryInvalid: "Invalid custom backend entry",
 +			domainsInvalid: "Invalid domain filter",
@@ -2122,7 +2134,7 @@ index 783cbe6..38359b2 100644
  			shapingTitle: "Result shaping",
  			recencyLabel: "Recency",
  			langLabel: "Language",
-@@ -142,15 +298,73 @@ window.__ModuleLoader__.load({
+@@ -142,15 +310,73 @@ window.__ModuleLoader__.load({
  			readOnly: "read-only, nothing to fill",
  			conflict: "Changed elsewhere - please retry",
  			keyFailed: "failed to save this key",
@@ -2199,7 +2211,7 @@ index 783cbe6..38359b2 100644
  		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=\"dsh-websearch/card\"]") === null) {
  			const tag = document.createElement("style");
  			tag.dataset.plugin = "@240xu/dsh-websearch";
-@@ -188,17 +402,71 @@ window.__ModuleLoader__.load({
+@@ -188,17 +414,71 @@ window.__ModuleLoader__.load({
  					user: undefined,
  					revision: undefined,
  					mode: "routes",
@@ -2275,7 +2287,7 @@ index 783cbe6..38359b2 100644
  					return;
  				}
  				this.store.set({
-@@ -208,21 +476,34 @@ window.__ModuleLoader__.load({
+@@ -208,21 +488,34 @@ window.__ModuleLoader__.load({
  					base: payload.base,
  					user: payload.user,
  					revision: payload.revision,
@@ -2315,7 +2327,7 @@ index 783cbe6..38359b2 100644
  				const expectedRevision = this.store.getSnapshot().revision;
  				const response = await fetch("/api/unified-search/settings", {
  					method: "POST",
-@@ -236,17 +517,27 @@ window.__ModuleLoader__.load({
+@@ -236,17 +529,27 @@ window.__ModuleLoader__.load({
  				if (!response.ok || payload === undefined || payload.ok !== true) {
  					throw new Error(payload !== undefined && payload.error !== undefined ? String(payload.error) : "settings request failed (" + response.status + ")");
  				}
@@ -2343,7 +2355,7 @@ index 783cbe6..38359b2 100644
  		class UnifiedSearchCardController {
  			constructor(scope, connection, remote) {
  				this.scope = scope;
-@@ -258,11 +549,32 @@ window.__ModuleLoader__.load({
+@@ -258,11 +561,32 @@ window.__ModuleLoader__.load({
  				this.saving = false;
  				this.failed = false;
  				this.conflict = false;
@@ -2377,7 +2389,7 @@ index 783cbe6..38359b2 100644
  			}
  
  			sectionValue(field) {
-@@ -276,15 +588,37 @@ window.__ModuleLoader__.load({
+@@ -276,15 +600,37 @@ window.__ModuleLoader__.load({
  				return { text: staged.clear ? "" : staged.text, overridden: !staged.clear };
  			}
  
@@ -2415,7 +2427,7 @@ index 783cbe6..38359b2 100644
  					savedAt: this.savedAt,
  					stagedText: (field) => {
  						const s = this.staged.get(field);
-@@ -292,59 +626,242 @@ window.__ModuleLoader__.load({
+@@ -292,59 +638,242 @@ window.__ModuleLoader__.load({
  					},
  					conflict: this.conflict,
  					failedKeys: [...this.failedKeys].map(([ref, reason]) => ({ ref, reason })),
@@ -2680,7 +2692,7 @@ index 783cbe6..38359b2 100644
  					return;
  				}
  				throw new Error("credentials service unavailable");
-@@ -354,73 +871,188 @@ window.__ModuleLoader__.load({
+@@ -354,73 +883,188 @@ window.__ModuleLoader__.load({
  				for (const b of BACKENDS) if (b.keyEnv) this.readCredential(b.keyEnv);
  			}
  
@@ -2886,7 +2898,7 @@ index 783cbe6..38359b2 100644
  			inject() {
  				// Slot contract: hooks.{name} must be an observable store; the renderer
  				// converts it into props.use{Name} (observableHook). Actions go top-level.
-@@ -431,12 +1063,15 @@ window.__ModuleLoader__.load({
+@@ -431,12 +1075,15 @@ window.__ModuleLoader__.load({
  					reset: (f) => this.reset(f),
  					editKey: (r, t) => this.editKey(r, t),
  					save: () => this.save(),
@@ -2904,7 +2916,7 @@ index 783cbe6..38359b2 100644
  		function ToggleRow(props) {
  			const b = props.backend;
  			// The Host serves schema-resolved values, so defaults arrive materialized;
-@@ -444,16 +1079,94 @@ window.__ModuleLoader__.load({
+@@ -444,16 +1091,94 @@ window.__ModuleLoader__.load({
  			const checked = props.value === true;
  			// Status dot: green keyless-or-keyed, amber enabled-but-key-missing.
  			const needsKey = !!b.keyEnv && !b.optionalKey && !props.keyConfigured;
@@ -3007,7 +3019,7 @@ index 783cbe6..38359b2 100644
  			] });
  		}
  
-@@ -463,6 +1176,11 @@ window.__ModuleLoader__.load({
+@@ -463,6 +1188,11 @@ window.__ModuleLoader__.load({
  				react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: props.label }) }),
  				react_jsx_runtime.jsx("select", {
  					className: "wsc-input",
@@ -3019,7 +3031,7 @@ index 783cbe6..38359b2 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,181 +1190,532 @@ window.__ModuleLoader__.load({
+@@ -472,181 +1202,629 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -3211,7 +3223,11 @@ index 783cbe6..38359b2 100644
 +				state.refreshFailed && react_jsx_runtime.jsxs("div", { role: "status", "aria-live": "polite", className: "wsc-warn", style: { margin: 0, fontSize: 12, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
 +					react_jsx_runtime.jsx("span", { children: t("refreshFailed") }),
 +					react_jsx_runtime.jsx("button", { type: "button", className: "wsc-btn wsc-btnGhost", style: { height: 26, padding: "0 8px", fontSize: 11 }, onClick: () => onRetryLoad(), children: t("retry") }),
-+				] }),
+ 				] }),
+-				react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, opacity: .65 }, children: props.t("description") }),
+-				(enabledCount === 0) && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, color: "#e6a700" }, children: props.t("fallbackHint") }),
+-				(state.writable === false) && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, color: "#e6a700" }, children: props.t("readOnlyScope") }),
+-				react_jsx_runtime.jsx("h5", { className: "wsc-sectionTitle", children: props.t("groupFree") }),
 +				react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, opacity: .65 }, children: t("description") }),
 +				react_jsx_runtime.jsx("p", { className: "wsc-hint", children: t("saveModelHint") }),
 +				state.readErrors.length > 0 && react_jsx_runtime.jsxs("div", { role: "status", "aria-live": "polite", className: "wsc-warn", style: { margin: 0, fontSize: 12, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
@@ -3227,11 +3243,7 @@ index 783cbe6..38359b2 100644
 +						children: overrideClearing ? t("overrideClearing") : t("clearOverride"),
 +					}),
 +					overrideFailed && react_jsx_runtime.jsx("span", { className: "wsc-error", role: "status", "aria-live": "polite", children: t("overrideFailed") }),
- 				] }),
--				react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, opacity: .65 }, children: props.t("description") }),
--				(enabledCount === 0) && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, color: "#e6a700" }, children: props.t("fallbackHint") }),
--				(state.writable === false) && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, color: "#e6a700" }, children: props.t("readOnlyScope") }),
--				react_jsx_runtime.jsx("h5", { className: "wsc-sectionTitle", children: props.t("groupFree") }),
++				] }),
 +				(!hasOverride && enabledCount === 0) && react_jsx_runtime.jsx("p", { className: "wsc-warn", style: { margin: 0, fontSize: 12 }, children: t("fallbackHint") }),
 +				(state.writable === false) && react_jsx_runtime.jsx("p", { className: "wsc-warn", style: { margin: 0, fontSize: 12 }, children: t("readOnlyScope") }),
 +			] });
@@ -3430,25 +3442,16 @@ index 783cbe6..38359b2 100644
 -						value: selVal("safeSearch", "true"),
 -						options: boolOptions,
 -						onChange: (v) => card.edit("safeSearch", v),
--					}),
--					react_jsx_runtime.jsx(SelectField, {
--						label: props.t("telemetryLabel"),
--						value: selVal("resultTelemetry", "true"),
--						options: boolOptions,
--						onChange: (v) => card.edit("resultTelemetry", v),
--					}),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-recency", label: t("recencyLabel"), value: selVal("recency", "any"), options: recencyOptions, onChange: (v) => card.edit("recency", v) }),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-dedupStrategy", label: t("dedupLabel"), value: selVal("dedupStrategy", "url"), options: dedupOptions, onChange: (v) => card.edit("dedupStrategy", v) }),
- 				] }),
--				react_jsx_runtime.jsx("h4", { className: "wsc-sectionTitle", children: props.t("keysTitle") }),
--				react_jsx_runtime.jsx("div", { className: "wsc-grid", children: BACKENDS.filter((b) => b.keyEnv && !b.optionalKey).map((b) =>
++				] }),
 +				react_jsx_runtime.jsx("h4", { className: "wsc-sectionTitle", children: t("advancedTitle") }),
 +				react_jsx_runtime.jsx("p", { className: "wsc-hint", children: t("advancedHint") }),
 +				react_jsx_runtime.jsxs("div", { className: "wsc-grid", children: [
 +					// Advanced knobs used to be config-file only, which is what made
 +					// "where is this option?" reports possible. Every Config field the
 +					// provider reads is now reachable from the card.
- 					react_jsx_runtime.jsxs("div", { children: [
++					react_jsx_runtime.jsxs("div", { children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("breakerThresholdLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-breakerThreshold", "aria-label": t("breakerThresholdLabel"), "aria-invalid": state.failedFields.includes("breakerThreshold") || undefined, value: state.stagedText("breakerThreshold") ?? String(state.value.breakerThreshold ?? ""), onChange: (e) => card.edit("breakerThreshold", e.target.value), inputMode: "numeric" }),
 +					] }),
@@ -3497,6 +3500,87 @@ index 783cbe6..38359b2 100644
 +			const { state, card, t } = props;
 +			const value = state.stagedText("customBackends") ?? JSON.stringify(state.value.customBackends ?? [], null, 2);
 +			const invalid = state.failedFields.includes("customBackends");
++			// Discovery state is presentation only: the probe never writes
++			// configuration, it fills the pending draft so the operator still
++			// reviews and saves it.
++			const [discovery, setDiscovery] = react.useState({ running: false, message: "" });
++			const entries = (() => {
++				try {
++					const parsed = JSON.parse(value);
++					return Array.isArray(parsed) ? parsed : [];
++				} catch {
++					return [];
++				}
++			})();
++			const mappingFields = ["resultsPath", "urlField", "titleField", "snippetField", "dateField"];
++			const needsDiscovery = (entry) => entry !== null && typeof entry === "object"
++				&& (typeof entry.endpoint === "string" || typeof entry.server === "string")
++				&& (typeof entry.tool !== "string" || entry.tool === "" || mappingFields.some((k) => typeof entry[k] !== "string"));
++			const canDiscover = entries.some(needsDiscovery);
++			const discover = async () => {
++				setDiscovery({ running: true, message: "" });
++				let draft;
++				try {
++					draft = JSON.parse(value);
++				} catch {
++					setDiscovery({ running: false, message: t("customDiscoverInvalid") });
++					return;
++				}
++				if (!Array.isArray(draft) || draft.length === 0) {
++					setDiscovery({ running: false, message: t("customDiscoverNone") });
++					return;
++				}
++				const next = draft.map((entry) => (entry !== null && typeof entry === "object" ? { ...entry } : entry));
++				const notes = [];
++				for (let index = 0; index < next.length && index < 8; index++) {
++					const entry = next[index];
++					if (entry === null || typeof entry !== "object") continue;
++					const label = typeof entry.label === "string" && entry.label !== "" ? entry.label : String(entry.id ?? index);
++					if (!needsDiscovery(entry)) {
++						notes.push(label + ": " + t("customDiscoverSkip"));
++						continue;
++					}
++					const endpoint = typeof entry.endpoint === "string" ? entry.endpoint.trim() : "";
++					const server = typeof entry.server === "string" ? entry.server.trim() : "";
++					if (endpoint === "" && server === "") {
++						notes.push(label + ": " + t("customDiscoverNone"));
++						continue;
++					}
++					let payload;
++					try {
++						const response = await fetch("/api/unified-search/mcp-inspect", {
++							method: "POST",
++							credentials: "same-origin",
++							headers: { "content-type": "application/json", accept: "application/json" },
++							body: JSON.stringify({
++								...(server !== "" && endpoint === "" ? { server } : { endpoint }),
++								...(typeof entry.authRef === "string" && entry.authRef !== "" ? { authRef: entry.authRef } : {}),
++								...(typeof entry.tool === "string" && entry.tool !== "" ? { tool: entry.tool } : {}),
++							}),
++						});
++						payload = await response.json().catch(() => undefined);
++					} catch (error) {
++						notes.push(label + ": " + String(error && error.message ? error.message : error).slice(0, 120));
++						continue;
++					}
++					if (payload === undefined || payload.ok !== true) {
++						notes.push(label + ": " + String(payload && payload.error !== undefined ? payload.error : "probe failed").slice(0, 140));
++						continue;
++					}
++					if (payload.mapping !== undefined) {
++						if (typeof entry.tool !== "string" || entry.tool === "") entry.tool = payload.tool;
++						if (payload.stateless === true && entry.stateless === undefined) entry.stateless = true;
++						for (const key of mappingFields) {
++							if (typeof entry[key] !== "string") entry[key] = payload.mapping[key];
++						}
++						notes.push(label + ": " + (payload.tool ?? "?") + " → " + (payload.mapping.resultsPath === "" ? "(root)" : payload.mapping.resultsPath) + " [" + payload.count + "]");
++						continue;
++					}
++					notes.push(label + ": " + String(payload.note ?? payload.error ?? "no mapping").slice(0, 140));
++				}
++				card.edit("customBackends", JSON.stringify(next, null, 2));
++				setDiscovery({ running: false, message: t("customDiscoverDone") + " — " + notes.join(" · ") });
++			};
 +			return react_jsx_runtime.jsxs(react_jsx_runtime.Fragment, { children: [
 +				react_jsx_runtime.jsx("h4", { className: "wsc-sectionTitle", children: t("customTitle") }),
 +				react_jsx_runtime.jsx("p", { className: "wsc-hint", children: t("customHint") }),
@@ -3509,6 +3593,30 @@ index 783cbe6..38359b2 100644
 +					value,
 +					onChange: (e) => card.edit("customBackends", e.target.value),
 +				}),
++				react_jsx_runtime.jsxs("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }, children: [
++					react_jsx_runtime.jsx("button", {
++						type: "button",
++						className: "wsc-btn wsc-btnGhost",
++						id: "wsc-customDiscover",
++						disabled: discovery.running || !canDiscover,
++						onClick: discover,
++						children: discovery.running ? t("customDiscovering") : t("customDiscover"),
+ 					}),
+-					react_jsx_runtime.jsx(SelectField, {
+-						label: props.t("telemetryLabel"),
+-						value: selVal("resultTelemetry", "true"),
+-						options: boolOptions,
+-						onChange: (v) => card.edit("resultTelemetry", v),
++					discovery.message !== "" && react_jsx_runtime.jsx("span", {
++						className: "wsc-hint",
++						role: "status",
++						id: "wsc-customDiscoverStatus",
++						children: discovery.message,
+ 					}),
+ 				] }),
+-				react_jsx_runtime.jsx("h4", { className: "wsc-sectionTitle", children: props.t("keysTitle") }),
+-				react_jsx_runtime.jsx("div", { className: "wsc-grid", children: BACKENDS.filter((b) => b.keyEnv && !b.optionalKey).map((b) =>
+-					react_jsx_runtime.jsxs("div", { children: [
 +				invalid && react_jsx_runtime.jsx("p", { className: "wsc-hint wsc-error", role: "status", children: t("customInvalid") }),
 +				...((state.diagnostics?.customBackends ?? []).map((message, index) => react_jsx_runtime.jsx("p", {
 +					className: "wsc-hint wsc-error", role: "status", children: t("customEntryInvalid") + ": " + message,
@@ -3680,7 +3788,7 @@ index 783cbe6..38359b2 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -672,12 +1741,15 @@ window.__ModuleLoader__.load({
+@@ -672,12 +1850,15 @@ window.__ModuleLoader__.load({
  				ctx.get("connection"),
  				ctx.get("remote"),
  			);
@@ -3697,7 +3805,7 @@ index 783cbe6..38359b2 100644
  				} catch (_noEventFace) { /* this build does not forward that event */ }
  			}
  			// Re-read when another client saves this namespace (settings document
-@@ -705,22 +1777,25 @@ window.__ModuleLoader__.load({
+@@ -705,22 +1886,25 @@ window.__ModuleLoader__.load({
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });
@@ -3733,12 +3841,254 @@ index 783cbe6..38359b2 100644
  			} catch (e) { /* non-window env */ }
  		}
  
+diff --git a/lib/custom/inspect.js b/lib/custom/inspect.js
+new file mode 100644
+index 0000000..b1a2bee
+--- /dev/null
++++ b/lib/custom/inspect.js
+@@ -0,0 +1,236 @@
++// custom/inspect.js — discover an MCP endpoint's contract before saving it.
++//
++// The custom-backend declaration used to ask for eleven fields, five of which
++// describe the *server's* response shape rather than anything the user should
++// decide. This module answers "what does this endpoint actually expose" by
++// listing tools and, once a tool is chosen, calling it once and reading the
++// result: tool names, whether the server wants the session handshake, and the
++// field paths a result array carries.
++//
++// Everything here is pure with injected transports so it is testable offline.
++
++import { mcpCall, mcpListTools, mcpText } from "../util/mcp-client.js";
++import { invalidEndpointReason, staticHeaders } from "./mcp.js";
++
++const MAX_TOOLS = 64;
++const DEFAULT_TIMEOUT_MS = 12_000;
++
++/** Key order used when several item fields could serve a role. */
++const TITLE_KEYS = ["title", "name", "headline", "label", "heading"];
++const SNIPPET_KEYS = ["snippet", "description", "summary", "content", "text", "body", "abstract"];
++const DATE_KEYS = ["publishedAt", "published", "pdate", "date", "publishedDate", "updated", "time"];
++const URL_RE = /^https?:\/\//i;
++
++/**
++ * Read a dotted key path without evaluating expressions.
++ * @param {unknown} value
++ * @param {string} path
++ * @returns {unknown}
++ */
++function readPath(value, path) {
++  if (path === "") return value;
++  let current = value;
++  for (const part of String(path).split(".")) {
++    if (current === null || typeof current !== "object") return undefined;
++    if (!Object.hasOwn(current, part)) return undefined;
++    current = current[part];
++  }
++  return current;
++}
++
++/** Join a parent path and a key. */
++const joinPath = (base, key) => (base === "" ? key : `${base}.${key}`);
++
++/** Pick the first item key that exists and holds a string. */
++function pickKey(items, candidates, fallback) {
++  for (const key of candidates) {
++    if (items.some((item) => typeof readPath(item, key) === "string" && String(readPath(item, key)).trim() !== "")) {
++      return key;
++    }
++  }
++  // Accept any key that looks like the role, so servers outside the common
++  // naming set still map: `headline` for a title, `excerpt` for a snippet.
++  const byPattern = items
++    .filter((item) => item !== null && typeof item === "object")
++    .flatMap((item) => Object.keys(item));
++  const patterns = {
++    title: /^(title|name|headline|label|heading|subject)$/i,
++    snippet: /(snippet|description|summary|content|text|abstract|excerpt)/i,
++    date: /(date|published|pdate|updated|time)/i,
++    url: /(url|link|href|uri|permalink)/i,
++  };
++  const wanted = candidates === TITLE_KEYS ? patterns.title
++    : candidates === SNIPPET_KEYS ? patterns.snippet
++      : candidates === DATE_KEYS ? patterns.date : patterns.url;
++  const hit = byPattern.find((key) => wanted.test(key));
++  return hit ?? fallback;
++}
++
++/** Item key holding an http(s) URL. */
++function pickUrlKey(items, fallback) {
++  for (const key of ["url", "link", "href", "uri", "permalink"]) {
++    if (items.some((item) => typeof readPath(item, key) === "string" && URL_RE.test(String(readPath(item, key))))) return key;
++  }
++  const keys = items.filter((item) => item !== null && typeof item === "object").flatMap((item) => Object.keys(item));
++  const hit = keys.find((key) => /(url|link|href|uri|permalink)/i.test(key)
++    && items.some((item) => typeof readPath(item, key) === "string" && URL_RE.test(String(readPath(item, key)))));
++  return hit ?? fallback;
++}
++
++/**
++ * Find the array in a response that looks like a result list: objects carrying
++ * an http(s) URL. Prefers the longest such array, then the shallowest path.
++ * @param {unknown} payload
++ * @returns {{ path: string, items: object[] }|undefined}
++ */
++export function findResultArray(payload) {
++  const candidates = [];
++  const visit = (node, path, depth) => {
++    if (depth > 4 || node === null || typeof node !== "object") return;
++    if (Array.isArray(node)) {
++      const objects = node.filter((item) => item !== null && typeof item === "object" && !Array.isArray(item));
++      if (objects.length > 0 && objects.some((item) => Object.values(item)
++        .some((value) => typeof value === "string" && URL_RE.test(value)))) {
++        candidates.push({ path, items: objects, score: objects.length * 10 - depth });
++      }
++      for (const item of node.slice(0, 3)) visit(item, path, depth + 1);
++      return;
++    }
++    for (const [key, child] of Object.entries(node)) visit(child, joinPath(path, key), depth + 1);
++  };
++  visit(payload, "", 0);
++  if (candidates.length === 0) return undefined;
++  candidates.sort((a, b) => b.score - a.score);
++  return { path: candidates[0].path, items: candidates[0].items };
++}
++
++/**
++ * Derive the five mapping fields from one sample call result.
++ * @param {unknown} payload - `structuredContent` or a parsed JSON text body.
++ * @param {number} [sampleSize] - how many items to consider.
++ * @returns {{ mapping: {resultsPath:string,urlField:string,titleField:string,snippetField:string,dateField:string}, count: number }|undefined}
++ */
++export function inferMapping(payload, sampleSize = 5) {
++  const found = findResultArray(payload);
++  if (found === undefined) return undefined;
++  const items = found.items.slice(0, Math.max(1, sampleSize));
++  const urlField = pickUrlKey(items, "url");
++  const mapping = {
++    resultsPath: found.path,
++    urlField,
++    titleField: pickKey(items, TITLE_KEYS, "title"),
++    snippetField: pickKey(items, SNIPPET_KEYS, "snippet"),
++    dateField: pickKey(items, DATE_KEYS, "date"),
++  };
++  const usable = items.filter((item) => {
++    const value = readPath(item, urlField);
++    return typeof value === "string" && URL_RE.test(value);
++  });
++  return { mapping, count: usable.length };
++}
++
++/**
++ * The result payload of one MCP tool call, read the way the backend reads it.
++ * @param {unknown} result
++ * @returns {unknown}
++ */
++export function payloadOf(result) {
++  const structured = result?.structuredContent;
++  if (structured !== undefined) return structured;
++  try { return JSON.parse(mcpText(result) || "{}"); } catch { return undefined; }
++}
++
++/**
++ * List tools, trying the stateless spelling first and the session handshake
++ * second. A server that answers one mode usually rejects the other; the mode
++ * that worked is the one the saved entry must use.
++ * @param {object} deps - `{ listTools }` injection point.
++ * @param {string} endpoint
++ * @param {Record<string,string>|undefined} headers
++ * @param {AbortSignal|undefined} signal
++ * @param {number} deadlineMs
++ * @returns {Promise<{ names: string[], stateless: boolean }>}
++ */
++async function listToolsEitherWay(deps, endpoint, headers, signal, deadlineMs) {
++  const listTools = deps.listTools;
++  let lastError;
++  for (const stateless of [true, false]) {
++    try {
++      const names = await listTools(endpoint, headers ?? {}, signal, { skipInitialize: stateless, deadlineMs });
++      return { names: Array.isArray(names) ? names : [], stateless };
++    } catch (error) {
++      lastError = error;
++    }
++  }
++  throw lastError;
++}
++
++/**
++ * Inspect one endpoint: validate it, list tools, optionally call one and derive
++ * the result mapping.
++ *
++ * @param {{ endpoint?: string, server?: { url: string, headers?: Record<string,string> }, tool?: string, authRef?: string, sampleQuery?: string, timeoutMs?: number }} request
++ * @param {{ resolveApiKey?: () => Promise<string|undefined>, listTools?: typeof mcpListTools, callTool?: typeof mcpCall, signal?: AbortSignal }} deps
++ * @returns {Promise<object>} `{ ok, endpoint, tools, truncated, stateless, tool?, mapping?, count?, error? }`
++ */
++export async function inspectEndpoint(request, deps = {}) {
++  const endpoint = String(request?.endpoint ?? "").trim();
++  const reason = invalidEndpointReason(endpoint);
++  if (reason !== undefined) return { ok: false, error: reason, stage: "endpoint" };
++
++  const headerCheck = staticHeaders(request?.server?.headers);
++  if (headerCheck.error !== undefined) return { ok: false, error: headerCheck.error, stage: "endpoint" };
++
++  const authRef = typeof request?.authRef === "string" ? request.authRef.trim() : "";
++  if (authRef !== "" && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(authRef)) {
++    return { ok: false, error: "authRef must be an env-style reference", stage: "endpoint" };
++  }
++  const apiKey = authRef === "" ? undefined : await deps.resolveApiKey?.();
++  if (authRef !== "" && (apiKey === undefined || apiKey === "")) {
++    return { ok: false, error: `credential ${authRef} is not configured`, stage: "credential" };
++  }
++  const headers = { ...(headerCheck.headers ?? {}), ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}) };
++
++  const timeoutMs = Number.isFinite(request?.timeoutMs) && request.timeoutMs > 0
++    ? Math.min(Math.max(Number(request.timeoutMs), 1_000), 30_000)
++    : DEFAULT_TIMEOUT_MS;
++  const signal = deps.signal ?? AbortSignal.timeout(timeoutMs);
++
++  let listed;
++  try {
++    listed = await listToolsEitherWay({ listTools: deps.listTools ?? mcpListTools }, endpoint, headers, signal, timeoutMs);
++  } catch (error) {
++    return { ok: false, error: String(error?.message ?? "listing failed").slice(0, 300), stage: "list" };
++  }
++  const tools = listed.names.slice(0, MAX_TOOLS);
++  const base = { ok: true, endpoint, tools, truncated: listed.names.length > tools.length, stateless: listed.stateless };
++  if (tools.length === 0) return { ...base, note: "the endpoint advertises no tools" };
++
++  const requested = typeof request?.tool === "string" ? request.tool.trim() : "";
++  const tool = requested !== "" && tools.includes(requested)
++    ? requested
++    : tools.find((name) => /search|query|find/i.test(name)) ?? (tools.length === 1 ? tools[0] : undefined);
++  if (requested !== "" && !tools.includes(requested)) {
++    return { ...base, note: `the endpoint does not advertise tool "${requested}"` };
++  }
++  if (tool === undefined) return { ...base, note: "pick one of the advertised tools" };
++
++  const query = typeof request?.sampleQuery === "string" && request.sampleQuery.trim() !== ""
++    ? request.sampleQuery.trim()
++    : "deepseek harness";
++  const callTool = deps.callTool ?? mcpCall;
++  try {
++    const result = await callTool(endpoint, tool, { query, max_results: 5 }, headers, signal, {
++      skipInitialize: listed.stateless,
++      deadlineMs: timeoutMs,
++    });
++    const payload = payloadOf(result);
++    const inferred = inferMapping(payload);
++    if (inferred === undefined) {
++      return { ...base, tool, note: `tool "${tool}" returned no array of objects with an http(s) URL` };
++    }
++    return { ...base, tool, mapping: inferred.mapping, count: inferred.count };
++  } catch (error) {
++    return { ...base, tool, error: String(error?.message ?? "sample call failed").slice(0, 300), stage: "call" };
++  }
++}
 diff --git a/lib/custom/mcp.js b/lib/custom/mcp.js
 new file mode 100644
-index 0000000..439d481
+index 0000000..e397608
 --- /dev/null
 +++ b/lib/custom/mcp.js
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,296 @@
 +// custom/mcp.js — a config-declared MCP search backend.
 +//
 +// This is deliberately narrow: a trusted HTTPS MCP endpoint, one named tool,
@@ -3753,14 +4103,61 @@ index 0000000..439d481
 +const ID_RE = /^[a-z][a-z0-9-]{1,31}$/;
 +const TOOL_RE = /^[A-Za-z0-9_.-]{1,80}$/;
 +const FIELD_RE = /^[A-Za-z0-9_.[\]-]{1,80}$/;
++/** Host template syntax (`{{credential:NAME}}`). Those values are expanded by
++ * the MCP manager, not by this plugin, so forwarding them verbatim would send
++ * the literal template to the server. */
++const TEMPLATE_RE = /^\{\{[^}]*\}\}$/;
++
++/**
++ * Reject an endpoint this plugin will not call: not HTTPS, URL credentials or a
++ * fragment, an IP literal, a private/loopback host, or a blocked base URL.
++ * @param {string} endpoint - trimmed candidate.
++ * @returns {string|undefined} a reason, or undefined when the endpoint is usable.
++ */
++export function invalidEndpointReason(endpoint) {
++  let parsed;
++  try { parsed = new URL(endpoint); } catch { return "endpoint is not a URL"; }
++  if (parsed.protocol !== "https:") return "endpoint must be HTTPS";
++  if (parsed.username !== "" || parsed.password !== "" || parsed.hash !== "") {
++    return "endpoint must not contain credentials or a fragment";
++  }
++  const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.+$/, "");
++  if (/^[0-9.]+$/.test(host) || host.includes(":")) return "endpoint must use a DNS hostname";
++  if (host.startsWith("::ffff:")) return "endpoint must not use an IPv4-mapped address";
++  if (/^(localhost|127(?:\.\d{1,3}){3}|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|::1|f[cd][0-9a-f]{2}:)/.test(host)) {
++    return "endpoint must be public (private host rejected)";
++  }
++  return invalidBaseURL(endpoint);
++}
++
++/**
++ * Validate the static headers inherited from a host MCP connector entry.
++ * @param {unknown} raw - the entry's `headers` map.
++ * @returns {{ headers: Record<string,string>|undefined, error?: string }}
++ */
++export function staticHeaders(raw) {
++  if (raw === undefined || raw === null) return { headers: undefined };
++  if (typeof raw !== "object" || Array.isArray(raw)) return { headers: undefined, error: "connector headers are not a map" };
++  const headers = {};
++  for (const [name, value] of Object.entries(raw)) {
++    if (typeof value !== "string") return { headers: undefined, error: `connector header ${name} is not a string` };
++    if (TEMPLATE_RE.test(value.trim())) {
++      return { headers: undefined, error: `connector header ${name} is a host template — use authRef for that credential instead` };
++    }
++    headers[name] = value;
++  }
++  return { headers: Object.keys(headers).length === 0 ? undefined : headers };
++}
 +
 +/**
 + * Validate a custom backend declaration. Invalid entries are returned as
 + * errors rather than silently becoming a different backend.
 + * @param {unknown} raw
++ * @param {{ resolveServer?: (name: string) => { ok: true, url: string, headers?: Record<string,string> } | { ok: false, error: string } }} [options]
++ *   Host connector lookup for a `server`-referencing entry.
 + * @returns {{ defs: object[], errors: string[] }}
 + */
-+export function normalizeCustomBackends(raw) {
++export function normalizeCustomBackends(raw, options = {}) {
 +  const defs = [];
 +  const errors = [];
 +  if (raw === undefined || raw === null) return { defs, errors };
@@ -3770,34 +4167,31 @@ index 0000000..439d481
 +    if (item === null || typeof item !== "object") { errors.push("custom backend must be an object"); continue; }
 +    const id = typeof item.id === "string" ? item.id.trim() : "";
 +    const label = typeof item.label === "string" ? item.label.trim() : "";
-+    const endpoint = typeof item.endpoint === "string" ? item.endpoint.trim() : "";
++    let endpoint = typeof item.endpoint === "string" ? item.endpoint.trim() : "";
++    const server = typeof item.server === "string" ? item.server.trim() : "";
++    let headers;
 +    const tool = typeof item.tool === "string" ? item.tool.trim() : "";
 +    if (!ID_RE.test(id)) { errors.push(`custom backend id "${id}" is invalid`); continue; }
 +    if (seen.has(id)) { errors.push(`custom backend id "${id}" is duplicated`); continue; }
 +    seen.add(id);
 +    if (label.length === 0 || label.length > 80) { errors.push(`custom backend "${id}" needs a label (1-80 chars)`); continue; }
 +    if (!TOOL_RE.test(tool)) { errors.push(`custom backend "${id}" needs a tool name`); continue; }
-+    let parsed;
-+    try { parsed = new URL(endpoint); } catch { errors.push(`custom backend "${id}" endpoint is not a URL`); continue; }
-+    if (parsed.protocol !== "https:") { errors.push(`custom backend "${id}" endpoint must be HTTPS`); continue; }
-+    if (parsed.username !== "" || parsed.password !== "" || parsed.hash !== "") {
-+      errors.push(`custom backend "${id}" endpoint must not contain credentials or a fragment`); continue;
-+    }
-+    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.+$/, "");
-+    if (/^[0-9.]+$/.test(host) || host.includes(":")) {
-+      errors.push(`custom backend "${id}" endpoint must use a DNS hostname`);
++    if (server !== "" && endpoint !== "") {
++      errors.push(`custom backend "${id}" declares both server and endpoint — keep one`);
 +      continue;
 +    }
-+    if (host.startsWith("::ffff:")) {
-+      errors.push(`custom backend "${id}" endpoint must not use an IPv4-mapped address`);
-+      continue;
++    if (server !== "") {
++      const resolved = typeof options.resolveServer === "function" ? options.resolveServer(server) : undefined;
++      if (resolved === undefined || resolved.ok !== true) {
++        errors.push(`custom backend "${id}": ${resolved?.error ?? `no host MCP connector named "${server}"`}`);
++        continue;
++      }
++      endpoint = resolved.url;
++      headers = resolved.headers;
++    } else {
++      const reason = invalidEndpointReason(endpoint);
++      if (reason !== undefined) { errors.push(`custom backend "${id}": ${reason}`); continue; }
 +    }
-+    if (/^(localhost|127(?:\.\d{1,3}){3}|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|::1|f[cd][0-9a-f]{2}:)/.test(host)) {
-+      errors.push(`custom backend "${id}" endpoint must be public (private host rejected)`);
-+      continue;
-+    }
-+    const blocked = invalidBaseURL(endpoint);
-+    if (blocked !== undefined) { errors.push(`custom backend "${id}": ${blocked}`); continue; }
 +    const authRef = typeof item.authRef === "string" ? item.authRef.trim() : "";
 +    if (authRef !== "" && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(authRef)) {
 +      errors.push(`custom backend "${id}" authRef must be an env-style reference`); continue;
@@ -3814,7 +4208,8 @@ index 0000000..439d481
 +    if (Object.keys(fields).length !== 4) continue;
 +    const timeoutMs = Number(item.timeoutMs);
 +    defs.push({
-+      id, label, endpoint, tool, authRef,
++      id, label, endpoint, tool, authRef, server,
++      ...(headers === undefined ? {} : { headers }),
 +      enabled: item.enabled === true,
 +      stateless: item.stateless === true,
 +      queryArg, limitArg, resultsPath,
@@ -3903,7 +4298,11 @@ index 0000000..439d481
 +  if (cached !== undefined && Date.now() - cached.at < TOOL_CACHE_TTL_MS) return describeAvailableTools(cached.names);
 +  const listTools = typeof options.listTools === "function" ? options.listTools : mcpListTools;
 +  try {
-+    const names = await listTools(def.endpoint, apiKey ? { Authorization: "Bearer " + apiKey } : {}, signal, {
++    const extraHeaders = {
++      ...(def.headers ?? {}),
++      ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}),
++    };
++    const names = await listTools(def.endpoint, extraHeaders, signal, {
 +      skipInitialize: def.stateless,
 +      deadlineMs: def.timeoutMs,
 +    });
@@ -3943,9 +4342,13 @@ index 0000000..439d481
 +      const limit = Math.max(1, Math.min(Number(request.maxResults) || 8, 100));
 +      if (def.limitArg !== "") args[def.limitArg] = limit;
 +      hooks?.recordRequest?.({ endpoint: def.endpoint, toolName: def.tool, body: args });
++      const extraHeaders = {
++        ...(def.headers ?? {}),
++        ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}),
++      };
 +      let result;
 +      try {
-+        result = await mcpCall(def.endpoint, def.tool, args, apiKey ? { Authorization: "Bearer " + apiKey } : {}, signal, {
++        result = await mcpCall(def.endpoint, def.tool, args, extraHeaders, signal, {
 +          skipInitialize: def.stateless,
 +          deadlineMs: def.timeoutMs,
 +        });
@@ -4294,7 +4697,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 99230ce..c33b8ef 100644
+index 99230ce..c3a68dd 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -4317,7 +4720,7 @@ index 99230ce..c33b8ef 100644
  
  // Import all backends
  import { exaBackend } from "./backends/exa.js";
-@@ -28,11 +30,20 @@ import {
+@@ -28,16 +30,26 @@ import {
    anthropicBackend,
  } from "./backends/anthropic-like.js";
  import { openaiBackend } from "./backends/openai.js";
@@ -4331,14 +4734,20 @@ index 99230ce..c33b8ef 100644
 +import { firecrawlBackend } from "./backends/firecrawl.js";
 +import { tinyfishBackend } from "./backends/tinyfish.js";
 +import { perplexityBackend } from "./backends/perplexity.js";
-+import { normalizeCustomBackends, createCustomMcpBackend } from "./custom/mcp.js";
++import { normalizeCustomBackends, createCustomMcpBackend, invalidEndpointReason, staticHeaders } from "./custom/mcp.js";
 +import { createEgressFetchProvider } from "./web-fetch.js";
 +import { createResearchGuidanceSection } from "./research-guidance.js";
 +import { registerResearchSkill } from "./research-skill.js";
  import { createUnifiedSearchProvider, getLatestBackendHealth } from "./provider.js";
  import { registerHealthRoute } from "./health.js";
  import { createSearchCache, CACHE_DEFAULTS } from "./cache.js";
-@@ -51,7 +62,9 @@ export const inject = ["web"];
+ import { createHistoryStore, registerHistoryRoutes, HISTORY_MAX_ENTRIES } from "./history.js";
+ import { registerSettingsRoutes } from "./settings-api.js";
++import { registerInspectRoute } from "./inspect-api.js";
+ import { BREAKER_DEFAULTS } from "./breaker.js";
+ import os from "node:os";
+ import path from "node:path";
+@@ -51,7 +63,9 @@ export const inject = ["web"];
  const NAMESPACE = "unified-search";
  
  /** Full backend registry. Order = default fan-out priority. */
@@ -4349,7 +4758,7 @@ index 99230ce..c33b8ef 100644
    exa: exaBackend,
    parallel: parallelBackend,
    ddg: ddgBackend,
-@@ -63,27 +76,56 @@ const BACKENDS = {
+@@ -63,27 +77,56 @@ const BACKENDS = {
    deepseek: deepseekBackend,
    anthropic: anthropicBackend,
    openai: openaiBackend,
@@ -4410,7 +4819,7 @@ index 99230ce..c33b8ef 100644
    exa: "https://mcp.exa.ai/mcp",
    parallel: "https://search.parallel.ai/mcp",
    ddg: "https://html.duckduckgo.com/html/",
-@@ -91,10 +133,17 @@ const DEFAULT_BASE_URLS = {
+@@ -91,10 +134,17 @@ const DEFAULT_BASE_URLS = {
    brave: "https://api.search.brave.com/res/v1/web/search",
    tavily: "https://api.tavily.com/search",
    serper: "https://google.serper.dev/search",
@@ -4429,7 +4838,7 @@ index 99230ce..c33b8ef 100644
  };
  
  /** Env var that overrides the default backend sweep order / enabled set. */
-@@ -105,6 +154,7 @@ const DEFAULT_MODELS = {
+@@ -105,6 +155,7 @@ const DEFAULT_MODELS = {
    deepseek: "deepseek-v4-flash",
    anthropic: "claude-sonnet-4-6",
    openai: "gpt-4o",
@@ -4437,7 +4846,7 @@ index 99230ce..c33b8ef 100644
  };
  
  /**
-@@ -122,6 +172,12 @@ const DEFAULT_LABELS = {
+@@ -122,6 +173,12 @@ const DEFAULT_LABELS = {
    deepseek: "DeepSeek (原生 web_search, 需 Key)",
    anthropic: "Anthropic (Claude 原生 web_search, 需 Key)",
    openai: "OpenAI (Responses API web_search, 需 Key)",
@@ -4450,7 +4859,7 @@ index 99230ce..c33b8ef 100644
  };
  
  /**
-@@ -132,13 +188,20 @@ const DEFAULT_LABELS = {
+@@ -132,13 +189,20 @@ const DEFAULT_LABELS = {
   */
  export const Config = z.object({
    // Global
@@ -4476,7 +4885,7 @@ index 99230ce..c33b8ef 100644
    // v2.1 result shaping
    recency: z.union(["any", "day", "week", "month", "year"]).default("any")
      .description("时间范围过滤（映射到各后端原生参数；any=不过滤）"),
-@@ -146,12 +209,18 @@ export const Config = z.object({
+@@ -146,12 +210,18 @@ export const Config = z.object({
      .description("搜索语言（如 en、zh-CN；留空用各后端默认）"),
    safeSearch: z.boolean().default(true)
      .description("安全搜索（SearXNG / Brave 支持开关，其余后端忽略）"),
@@ -4497,7 +4906,7 @@ index 99230ce..c33b8ef 100644
  
    // v2.7.0 disk cache / circuit breaker / search history
    // W1 (fe-ui review): labels speak user language with a group prefix
-@@ -159,22 +228,33 @@ export const Config = z.object({
+@@ -159,22 +229,33 @@ export const Config = z.object({
    // spelled out (秒 / 毫秒) and grouping follows the field order below.
    cacheEnabled: z.boolean().default(true)
      .description("启用搜索结果缓存【缓存】：相同查询+过滤+条数在有效期内直接命中，不再请求后端"),
@@ -4536,7 +4945,7 @@ index 99230ce..c33b8ef 100644
  
    // Enable toggles (one per backend)
    enableExa: z.boolean().default(true).description(DEFAULT_LABELS.exa),
-@@ -188,26 +268,45 @@ export const Config = z.object({
+@@ -188,26 +269,45 @@ export const Config = z.object({
    enableDeepseek: z.boolean().default(false).description(DEFAULT_LABELS.deepseek),
    enableAnthropic: z.boolean().default(false).description(DEFAULT_LABELS.anthropic),
    enableOpenai: z.boolean().default(false).description(DEFAULT_LABELS.openai),
@@ -4590,7 +4999,7 @@ index 99230ce..c33b8ef 100644
    braveBaseURL: z.string().default(DEFAULT_BASE_URLS.brave)
      .description("Brave API 端点（默认官方；自托管/代理实例改此项）"),
    tavilyBaseURL: z.string().default(DEFAULT_BASE_URLS.tavily)
-@@ -226,6 +325,16 @@ export const Config = z.object({
+@@ -226,6 +326,16 @@ export const Config = z.object({
      .description("Anthropic API 端点（默认官方；自托管/代理实例改此项）"),
    openaiBaseURL: z.string().default(DEFAULT_BASE_URLS.openai)
      .description("OpenAI API 端点（默认官方；自托管/代理实例改此项）"),
@@ -4607,7 +5016,7 @@ index 99230ce..c33b8ef 100644
  
    // Models
    deepseekModel: z.string().default(DEFAULT_MODELS.deepseek)
-@@ -234,9 +343,32 @@ export const Config = z.object({
+@@ -234,9 +344,32 @@ export const Config = z.object({
      .description("Anthropic 后端使用的模型名"),
    openaiModel: z.string().default(DEFAULT_MODELS.openai)
      .description("OpenAI 后端使用的模型名"),
@@ -4640,7 +5049,7 @@ index 99230ce..c33b8ef 100644
    // Legacy compatibility: explicit enabled-backend list overrides toggles
    enabledBackends: z.array(z.string())
      .description("显式启用后端列表（优先于上方开关；留空则用开关）"),
-@@ -260,8 +392,9 @@ Config.meta = { ...Config.meta, volatile: true };
+@@ -260,8 +393,9 @@ Config.meta = { ...Config.meta, volatile: true };
   * provides the field regardless.
   */
  const FIELD_LABELS = {
@@ -4651,7 +5060,7 @@ index 99230ce..c33b8ef 100644
    breakerEnabled: "后端熔断器",
    breakerThreshold: "熔断阈值（连续失败次数）",
    breakerCooldownMs: "熔断冷却时长（毫秒）",
-@@ -280,8 +413,35 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
+@@ -280,8 +414,78 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
   * serves its NEXT search with. Key resolution: credentialRef -> credentials
   * service -> env.
   */
@@ -4680,6 +5089,49 @@ index 99230ce..c33b8ef 100644
 +  return out;
 +}
 +
++/**
++ * Resolve a `customBackends` entry that names a host MCP connector server.
++ *
++ * The MCP manager publishes its configured `servers` map on its service config
++ * (`config.servers` is a volatile accessor, hence `.get()`). Entries created in
++ * the host's connector page land exactly there, so a search backend can reuse
++ * the endpoint, transport and static headers the operator configured once
++ * instead of retyping them.
++ *
++ * @param {object} ctx - plugin context.
++ * @param {string} name - connector server name.
++ * @returns {{ ok: true, url: string, headers?: Record<string,string> } | { ok: false, error: string }}
++ */
++export function resolveHostMcpServer(ctx, name) {
++  let servers;
++  try {
++    const manager = typeof ctx?.get === "function" ? ctx.get("mcpManager") : undefined;
++    const accessor = manager?.config?.servers;
++    servers = typeof accessor?.get === "function" ? accessor.get() : accessor;
++  } catch {
++    // Service isolation reports "cannot get property … without inject"; that is
++    // this plugin's own wiring fault, not the operator's mistake.
++    return { ok: false, error: "the host MCP connector list is not readable from this plugin" };
++  }
++  if (servers === undefined || servers === null || typeof servers !== "object") {
++    return { ok: false, error: "this host exposes no MCP connectors" };
++  }
++  const entry = servers[name];
++  if (entry === undefined || entry === null || typeof entry !== "object") {
++    return { ok: false, error: `no host MCP connector named "${name}"` };
++  }
++  if (entry.transport !== "streamable-http") {
++    return { ok: false, error: `connector "${name}" is ${String(entry.transport)}, and a stdio server cannot serve a remote search backend` };
++  }
++  const url = typeof entry.url === "string" ? entry.url.trim() : "";
++  if (url === "") return { ok: false, error: `connector "${name}" has no URL` };
++  const reason = invalidEndpointReason(url);
++  if (reason !== undefined) return { ok: false, error: `connector "${name}": ${reason}` };
++  const checked = staticHeaders(entry.headers);
++  if (checked.error !== undefined) return { ok: false, error: `connector "${name}": ${checked.error}` };
++  return { ok: true, url, ...(checked.headers === undefined ? {} : { headers: checked.headers }) };
++}
++
  export function resolveOptions(ctx, config) {
 -  // 1. Determine enabled backends: explicit list > toggles > env > defaults
 +  // 1. Determine enabled backends: explicit list > toggles > env > defaults.
@@ -4688,7 +5140,7 @@ index 99230ce..c33b8ef 100644
    let enabledBackends = [];
  
    if (config?.enabledBackends && config.enabledBackends.length > 0) {
-@@ -289,20 +449,9 @@ export function resolveOptions(ctx, config) {
+@@ -289,20 +493,9 @@ export function resolveOptions(ctx, config) {
    }
  
    if (enabledBackends.length === 0) {
@@ -4712,7 +5164,7 @@ index 99230ce..c33b8ef 100644
    }
  
    if (enabledBackends.length === 0) {
-@@ -318,8 +467,22 @@ export function resolveOptions(ctx, config) {
+@@ -318,8 +511,22 @@ export function resolveOptions(ctx, config) {
    if (enabledBackends.length === 0) {
      enabledBackends = [...DEFAULT_ENABLED];
    }
@@ -4735,7 +5187,7 @@ index 99230ce..c33b8ef 100644
    const backends = {};
    for (const id of ALL_BACKENDS) {
      const keyEnvName = config?.[`${id}ApiKeyEnv`] ?? DEFAULT_KEY_ENV[id];
-@@ -336,8 +499,12 @@ export function resolveOptions(ctx, config) {
+@@ -336,8 +543,12 @@ export function resolveOptions(ctx, config) {
            : [],
        } : {}),
        safeSearch: config?.safeSearch !== false,
@@ -4749,14 +5201,16 @@ index 99230ce..c33b8ef 100644
        resolveApiKey: async () => {
          const credentials = ctx.get("credentials");
          if (credentials !== undefined) return (await credentials.resolve(ref))?.value;
-@@ -347,33 +514,120 @@ export function resolveOptions(ctx, config) {
+@@ -347,33 +558,123 @@ export function resolveOptions(ctx, config) {
      };
    }
  
 -  const language = typeof config?.language === "string" ? config.language.trim() : "";
 +  // Config-declared MCP backends. A declaration is inert unless enabled; an
 +  // invalid declaration never replaces a valid built-in backend.
-+  const customSpec = normalizeCustomBackends(config?.customBackends);
++  const customSpec = normalizeCustomBackends(config?.customBackends, {
++    resolveServer: (name) => resolveHostMcpServer(ctx, name),
++  });
 +  const customEnabled = [];
 +  const customBackendFields = {};
 +  for (const def of customSpec.defs) {
@@ -4772,7 +5226,8 @@ index 99230ce..c33b8ef 100644
 +    });
 +    backends[backend.id] = backend;
 +    customBackendFields[backend.id] = {
-+      endpoint: def.endpoint, tool: def.tool, authRef: def.authRef,
++      endpoint: def.endpoint, server: def.server, tool: def.tool, authRef: def.authRef,
++      headers: def.headers,
 +      queryArg: def.queryArg, limitArg: def.limitArg, resultsPath: def.resultsPath,
 +      urlField: def.urlField, titleField: def.titleField,
 +      snippetField: def.snippetField, dateField: def.dateField,
@@ -4887,7 +5342,7 @@ index 99230ce..c33b8ef 100644
      backends,
      ctx,
    };
-@@ -414,11 +668,28 @@ export function apply(ctx, config) {
+@@ -414,11 +715,28 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -4921,7 +5376,7 @@ index 99230ce..c33b8ef 100644
    });
  
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -440,10 +711,9 @@ export function apply(ctx, config) {
+@@ -440,10 +758,9 @@ export function apply(ctx, config) {
      ctx,
      resolveOptions: () => resolveOptions(ctx, current()),
      backends: BACKENDS,
@@ -4935,7 +5390,7 @@ index 99230ce..c33b8ef 100644
      history: {
        record: (entry) => {
          if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -454,6 +724,47 @@ export function apply(ctx, config) {
+@@ -454,6 +771,47 @@ export function apply(ctx, config) {
  
    ctx.web.registerSearchProvider(provider);
  
@@ -4983,7 +5438,7 @@ index 99230ce..c33b8ef 100644
    // Read-only health route: webServer is an optional, late-mounted host
    // service (same pattern as dsh-chat-import's panel routes). Headless / CI
    // profiles never mount it and the callback simply never runs. The route
-@@ -467,26 +778,59 @@ export function apply(ctx, config) {
+@@ -467,26 +825,71 @@ export function apply(ctx, config) {
          return undefined;
        }
      };
@@ -5032,6 +5487,18 @@ index 99230ce..c33b8ef 100644
 +          getBackendHealth: getLatestBackendHealth,
 +          getConnection,
 +        }),
++        // Endpoint discovery for custom MCP backends: list tools and derive the
++        // result mapping before the operator saves a declaration.
++        () => registerInspectRoute(webCtx.webServer, {
++          getConnection,
++          resolveServer: (name) => resolveHostMcpServer(ctx, name),
++          resolveApiKey: async (ref) => {
++            const credentials = ctx.get("credentials");
++            if (credentials !== undefined) return (await credentials.resolve(credentialRef(ref)))?.value;
++            const ambient = launchEnvironmentOf(ctx).get(ref);
++            return ambient !== undefined && ambient.value.length > 0 ? ambient.value : undefined;
++          },
++        }),
 +        // Settings bridge for the browser card on 0.2.x builds (no legacy
 +        // settingsScope service). Fenced by the host connection admission;
 +        // writes land in the volatile config entry above.
@@ -5064,6 +5531,167 @@ index 99230ce..c33b8ef 100644
 +    }, "unified-search: web routes");
    });
  }
+diff --git a/lib/inspect-api.js b/lib/inspect-api.js
+new file mode 100644
+index 0000000..f38a9bb
+--- /dev/null
++++ b/lib/inspect-api.js
+@@ -0,0 +1,155 @@
++/**
++ * Discover endpoint: resolve an MCP server's tool list and result mapping.
++ *
++ * A custom search backend needs an endpoint, a tool name, and five field paths
++ * that describe the *server's* response. Asking the user to type those was the
++ * main reason a custom backend stayed configured-but-wrong. This route answers
++ * them from the server itself.
++ *
++ * `POST /api/unified-search/mcp-inspect`
++ *   body `{ endpoint?, server?, authRef?, tool?, sampleQuery?, timeoutMs? }`
++ *   -> 200 `{ ok, endpoint, tools, truncated, stateless, tool?, mapping?, count?, note?, error? }`
++ *   -> 400 `{ ok: false, error }` for a malformed body
++ *   -> 503 `{ ok: false, error: 'admission unavailable' }` when the host fence fails
++ *
++ * `server` names a server configured in the host's MCP connectors; the route
++ * resolves it through `deps.resolveServer` (the same lookup the provider uses)
++ * so a card editing the connector-reference form can discover without retyping
++ * the URL. Nothing is written: the card applies the answer to the pending form,
++ * so a probe cannot change
++ * configuration on its own.
++ *
++ * Probe cost is bounded: one listing and at most one tool call, each under the
++ * request's timeout, and the credential (when `authRef` is set) is resolved
++ * here and never echoed back.
++ *
++ * @module lib/inspect-api.js
++ */
++import { rejectionFor, rejectionBody } from "./trust.js";
++import { inspectEndpoint } from "./custom/inspect.js";
++
++const INSPECT_PATH = "/api/unified-search/mcp-inspect";
++const MAX_BODY_BYTES = 8 * 1024;
++
++/**
++ * Register the (exact) inspect route on the late-mounted webServer.
++ * @param {{ register?: (route: { kind: string, path: string, handler: Function }) => void }} ws
++ * @param {{
++ *   getConnection?: () => unknown,
++ *   resolveApiKey?: (ref: string) => Promise<string|undefined>,
++ *   resolveServer?: (name: string) => { ok: true, url: string, headers?: Record<string,string> } | { ok: false, error: string },
++ *   inspect?: Function,
++ * }} deps
++ * @returns {Function[]} disposers
++ */
++export function registerInspectRoute(ws, deps = {}) {
++  if (!ws || typeof ws.register !== "function") return [];
++  const disposer = ws.register({
++    kind: "exact",
++    path: INSPECT_PATH,
++    handler: guarded(deps, (req, res) => {
++      const url = new URL(String(req.url ?? "/"), "http://localhost");
++      if (url.pathname !== INSPECT_PATH) {
++        sendJson(res, 404, { ok: false, error: "not found" });
++        return;
++      }
++      if (req.method === "POST") return inspect(req, res, deps);
++      res.setHeader("allow", "POST");
++      sendJson(res, 405, { ok: false, error: "method not allowed (POST)" });
++    }),
++  });
++  return typeof disposer === "function" ? [disposer] : [];
++}
++
++function guarded(deps, handler) {
++  return (req, res) => {
++    const rejection = rejectionFor(req, typeof deps.getConnection === "function" ? deps.getConnection() : undefined);
++    if (rejection !== undefined) {
++      sendJson(res, rejection, rejectionBody(rejection));
++      return;
++    }
++    Promise.resolve()
++      .then(() => handler(req, res))
++      .catch((err) => sendJson(res, 500, { ok: false, error: sanitize(err) }));
++  };
++}
++
++async function inspect(req, res, deps) {
++  const text = await readBody(req);
++  let body;
++  try {
++    body = JSON.parse(text);
++  } catch {
++    sendJson(res, 400, { ok: false, error: "body must be a JSON object" });
++    return;
++  }
++  if (body === null || typeof body !== "object" || Array.isArray(body)) {
++    sendJson(res, 400, { ok: false, error: "body must be a JSON object" });
++    return;
++  }
++  const endpoint = typeof body.endpoint === "string" ? body.endpoint.trim() : "";
++  const server = typeof body.server === "string" ? body.server.trim() : "";
++  if (endpoint === "" && server === "") {
++    sendJson(res, 400, { ok: false, error: "endpoint or server is required" });
++    return;
++  }
++  if (endpoint !== "" && server !== "") {
++    sendJson(res, 400, { ok: false, error: "use either endpoint or server, not both" });
++    return;
++  }
++  let resolved;
++  if (server !== "") {
++    resolved = typeof deps.resolveServer === "function" ? deps.resolveServer(server) : undefined;
++    if (resolved === undefined || resolved.ok !== true) {
++      sendJson(res, 400, { ok: false, error: resolved?.error ?? `no host MCP connector named "${server}"` });
++      return;
++    }
++  }
++  const run = typeof deps.inspect === "function" ? deps.inspect : inspectEndpoint;
++  const request = resolved === undefined
++    ? body
++    : { ...body, endpoint: resolved.url, server: { url: resolved.url, headers: resolved.headers } };
++  const outcome = await run(request, {
++    resolveApiKey: typeof deps.resolveApiKey === "function" ? deps.resolveApiKey : undefined,
++  });
++  // A probe outcome is data, not a transport failure: the card renders the
++  // message and keeps the draft. 503 stays reserved for the fence.
++  sendJson(res, 200, outcome);
++}
++
++function readBody(req) {
++  return new Promise((resolveBody, rejectBody) => {
++    const chunks = [];
++    let size = 0;
++    const onEnd = () => resolveBody(Buffer.concat(chunks).toString("utf8"));
++    const onError = rejectBody;
++    req.on("data", (chunk) => {
++      size += chunk.length;
++      if (size > MAX_BODY_BYTES) {
++        const oversize = new Error("request body too large");
++        oversize.status = 413;
++        rejectBody(oversize);
++        req.removeAllListeners("data");
++        req.removeListener("end", onEnd);
++        req.removeListener("error", onError);
++        req.resume();
++        return;
++      }
++      chunks.push(chunk);
++    });
++    req.on("end", onEnd);
++    req.on("error", onError);
++  });
++}
++
++function sendJson(res, status, payload) {
++  if (res.writableEnded === true) return;
++  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
++  res.end(JSON.stringify(payload));
++}
++
++/** Fixed-shape diagnostics only: never echo credentials or raw error details. */
++function sanitize(err) {
++  const raw = err === null || err === undefined ? "" : String(err && err.message ? err.message : err);
++  return raw.replace(/\s+/g, " ").trim().slice(0, 160);
++}
 diff --git a/lib/multiquery.js b/lib/multiquery.js
 index 7e22e8d..cbe486e 100644
 --- a/lib/multiquery.js

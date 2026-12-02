@@ -64,25 +64,26 @@ test("apply registers one search provider and one fetch provider", () => {
   assert.equal(ctx.providers.fetch[0].id, "unified-fetch");
 });
 
-test("all four routes are acquired inside one effect", () => {
+test("all five routes are acquired inside one effect", () => {
   const ctx = context();
   apply(ctx, CONFIG);
   // settings + skills + systemPrompt + webServer injections; only the webServer
   // one registers routes, and it must hand exactly one disposer to the fiber.
   assert.deepEqual(ctx.routes.map((r) => r.path).sort(), [
     "/api/unified-search/health",
+    "/api/unified-search/inspect",
     "/api/unified-search/settings",
     "/api/websearch/history",
     "/api/websearch/history/clear",
-  ]);
-  assert.equal(ctx.effects.length, 1, "all four routes must share one effect disposer");
+  ].map((path) => path.replace("/inspect", "/mcp-inspect")));
+  assert.equal(ctx.effects.length, 1, "all five routes must share one effect disposer");
   assert.equal(typeof ctx.effects[0], "function");
 });
 
 test("the effect disposer removes every route it registered", () => {
   const ctx = context();
   apply(ctx, CONFIG);
-  assert.equal(ctx.routes.length, 4);
+  assert.equal(ctx.routes.length, 5);
   ctx.effects[0]();
   assert.deepEqual(ctx.routes, [], "a disposer that misses a route leaks it across reloads");
 });

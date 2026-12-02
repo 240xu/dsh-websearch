@@ -37,6 +37,15 @@ function loadModule() {
       createElement: (type, props) => ({ type, props }),
       useEffect: (fn) => { fn(); },
       useRef: (initial) => ({ current: initial }),
+      // The card keeps discovery progress in component state; the render
+      // harness re-renders only when it asks to, so a setter that records the
+      // value is enough to render the same projection the browser would.
+      useState: (initial) => {
+        const cell = { value: initial };
+        return [cell.value, (next) => {
+          cell.value = typeof next === "function" ? next(cell.value) : next;
+        }];
+      },
     };
     throw new Error(`unexpected require: ${name}`);
   });
@@ -1666,4 +1675,85 @@ test("R4-3 provider diagnostics render under the editor", async () => {
   walk(component(hostProps));
   assert.ok(texts.some((line) => line.includes("customEntryInvalid") && line.includes("endpoint must be HTTPS")), texts.filter((l) => l.includes("customEntry")).join(" | "));
   assert.ok(texts.some((line) => line.includes("domainsInvalid") && line.includes("exceeds 20")), "the domain-filter error must be visible");
+});
+
+test("the discover button fills a custom backend from the endpoint, without saving", async () => {
+  const settings = {
+    ok: true, writable: true, revision: 3, base: {}, user: {},
+    value: {
+      numResults: 8,
+      customBackends: [{ id: "team", label: "Team", endpoint: "https://mcp.example.com/mcp", enabled: false }],
+    },
+  };
+  const { props, store, component, requests } = bootCard({
+    settings,
+    onWrite: ({ url }) => (url.includes("mcp-inspect")
+      ? {
+        ok: true, endpoint: "https://mcp.example.com/mcp", tools: ["search"], truncated: false, stateless: true,
+        tool: "search",
+        mapping: { resultsPath: "data.items", urlField: "link", titleField: "name", snippetField: "text", dateField: "date" },
+        count: 4,
+      }
+      : { ok: true }),
+  });
+  // apply() starts bridge.load() without awaiting it; the card renders a
+  // placeholder until that resolves.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const injected = props;
+  const hostProps = { ...injected, t: (key) => key };
+  hostProps.useUnifiedSearchCard = () => store.getSnapshot();
+  const found = [];
+  const walk = (node) => {
+    if (node === null || typeof node !== "object") return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (typeof node.type === "function") { walk(node.type(node.props ?? {})); return; }
+    if (node.props?.id === "wsc-customDiscover") found.push(node);
+    walk(node.props?.children ?? []);
+  };
+  walk(component(hostProps));
+  assert.equal(found.length, 1, "the editor must render exactly one discover control");
+  const button = found[0];
+  assert.equal(button.props.disabled, false, "an entry without a tool or mapping is discoverable");
+
+  await button.props.onClick();
+  const probe = requests.filter((r) => r.method === "POST" && r.url.includes("mcp-inspect"));
+  assert.equal(probe.length, 1);
+  assert.deepEqual(JSON.parse(probe[0].body), { endpoint: "https://mcp.example.com/mcp" });
+
+  const staged = store.getSnapshot().stagedText("customBackends");
+  assert.ok(staged !== undefined, "the result fills the pending draft");
+  const entries = JSON.parse(staged);
+  assert.equal(entries[0].tool, "search");
+  assert.equal(entries[0].stateless, true);
+  assert.equal(entries[0].resultsPath, "data.items");
+  assert.equal(entries[0].urlField, "link");
+  assert.equal(entries[0].enabled, false, "discovery must not enable a backend");
+  assert.equal(requests.filter((r) => r.url.endsWith("/api/unified-search/settings") && r.method === "POST").length, 0,
+    "discovery must not write settings; the operator still saves");
+});
+
+test("the discover button stays disabled when every entry is complete", async () => {
+  const settings = {
+    ok: true, writable: true, revision: 3, base: {}, user: {},
+    value: {
+      customBackends: [{
+        id: "team", label: "Team", endpoint: "https://mcp.example.com/mcp", tool: "search",
+        resultsPath: "results", urlField: "url", titleField: "title", snippetField: "snippet", dateField: "date",
+      }],
+    },
+  };
+  const { props, store, component } = bootCard({ settings });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const hostProps = { ...props, t: (key) => key };
+  hostProps.useUnifiedSearchCard = () => store.getSnapshot();
+  const found = [];
+  const walk = (node) => {
+    if (node === null || typeof node !== "object") return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (typeof node.type === "function") { walk(node.type(node.props ?? {})); return; }
+    if (node.props?.id === "wsc-customDiscover") found.push(node);
+    walk(node.props?.children ?? []);
+  };
+  walk(component(hostProps));
+  assert.equal(found[0]?.props.disabled, true);
 });
