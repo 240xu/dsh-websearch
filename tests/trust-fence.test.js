@@ -83,9 +83,20 @@ test("a mounted connection service decides, and its rejection wins over the repl
     "a mounted Host that admits is authoritative");
 });
 
-test("a throwing connection service is a 503, never a bypass", () => {
+test("a throwing admission service yields no verdict instead of a 503", () => {
+  // dsh 0.2.3 reads `connection.authentication` under the requesting fiber, so a
+  // plugin that does not inject it gets "cannot get property
+  // connection.authentication without inject" from inside admit(). Answering 503
+  // turned that into a dead settings panel, health endpoint and history feed,
+  // while the Host had already rejected untrusted and unauthenticated requests
+  // before the handler ran. A fault is not a verdict: fall through and let the
+  // Host's own gate stand. The structural replica must not take over either — it
+  // requires a loopback Host and would reject a --trusted-host deployment.
   const broken = { admit: () => { throw new Error("auth backend down"); } };
-  assert.equal(rejectionFor(req(), broken), 503);
+  assert.equal(rejectionFor(req(), broken), undefined);
+  // The public entry point is a trusted host, not loopback; a degrade must not
+  // fall back to the loopback-only replica.
+  assert.equal(rejectionFor(req({ host: "dsh.example.com" }), broken), undefined);
   assert.deepEqual(rejectionBody(503), { ok: false, error: "admission unavailable" });
   assert.deepEqual(rejectionBody(403), { ok: false, error: "untrusted request" });
 });
@@ -96,7 +107,7 @@ test("hosts before dsh 0.1.7 speak requestRejection instead of admit", () => {
   const legacyAllowing = { requestRejection: () => undefined };
   assert.equal(rejectionFor(req(), legacyAllowing), undefined);
   const legacyThrowing = { requestRejection: () => { throw new Error("boom"); } };
-  assert.equal(rejectionFor(req(), legacyThrowing), 503);
+  assert.equal(rejectionFor(req(), legacyThrowing), undefined, "a legacy fault is also not a verdict");
 });
 
 test("a mounted admission service cannot fail open by returning an unexpected shape", () => {
@@ -130,4 +141,17 @@ test("an unreadable Origin/Referer value is a rejection, not an absent header", 
 test("isLoopbackHost decides which interfaces the forward listener may bind", () => {
   for (const ok of ["127.0.0.1", "localhost", "[::1]", "::1", "127.0.0.1:8899"]) assert.equal(isLoopbackHost(ok), true, ok);
   for (const bad of ["0.0.0.0", "::", "192.168.1.5", "example.com", "", undefined]) assert.equal(isLoopbackHost(bad), false, String(bad));
+});
+
+test("a Host allow is authoritative even when it is not a loopback host", () => {
+  // The structural replica demands a loopback Host. Consulting it after an
+  // explicit Host allow answered 403 to every `--trusted-host` deployment
+  // (dsh.sepic.space and friends) even though the Host had applied its own
+  // trust fence and the browser-auth cookie.
+  const allowing = { admit: () => ({ peer: {} }) };
+  assert.equal(rejectionFor(req({ host: "dsh.example.com" }), allowing), undefined);
+  assert.equal(rejectionFor(req({ host: "dsh.example.com", origin: "https://dsh.example.com" }), allowing), undefined);
+  // Without the service the replica still owns the decision.
+  assert.equal(rejectionFor(req({ host: "dsh.example.com" }), undefined), 403);
+  assert.equal(rejectionFor(req({ host: "127.0.0.1:3080" }), undefined), undefined);
 });

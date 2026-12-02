@@ -40,7 +40,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 ### 推荐：用 DSH 自带的 `dsh plugin`（不要用 npm）
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.42.1   # 换成你要的版本 / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.42.2   # 换成你要的版本 / profile
 # 然后重启 DSH 进程（JS 模块不会被热替换）
 ```
 

@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.42.2 - 2026-12-02
+
+**设置面板、health、history 三个路由在 dsh 0.2.3 上全部 503**，用户看到的是
+「设置暂不可用：宿主没有返回配置快照」。根因是本插件自建的请求围栏把宿主的一次内部异常
+当成了拒绝。
+
+- **[P0] 宿主 admit 抛错 → 三条路由全死**。`lib/trust.js` 调用宿主的
+  `connection.admit(req)`；dsh 0.2.3 的 cordis 服务隔离在 admit 内部读
+  `connection.authentication` 时按**调用方 fiber** 校验 inject，本插件 `inject` 只有 `["web"]`，
+  于是抛 `cannot get property "connection.authentication" without inject`。围栏把它记成
+  `admission-error` → **503 `admission unavailable`**。实测：`/api/unified-search/settings`、
+  `/health`、`/websearch/history` 全部 503，与本机/公网 Host 无关。
+  修法：**异常不构成判决**——admit 抛错即放行，把权威交还宿主。
+  证据显示这样做不降低安全性：同一台宿主上，未认证请求根本到不了本插件的 handler
+  （非可信 Host → 宿主回纯文本 `403 forbidden`；可信 Host 无 cookie → 纯文本 `401 unauthorized`），
+  宿主自己的 `webserver/authorize` 已经覆盖插件注册的路由。
+- **[P0] 宿主明确放行后仍走自建围栏 → `--trusted-host` 部署全 403**。`admit` 返回 `{ peer }`
+  是宿主的"允许"，原实现却继续用"只认回环 Host"的结构围栏复核，于是
+  `https://dsh.sepic.space` 这类反代部署即使过了宿主鉴权也拿 403。修法：宿主的允许即为最终判决。
+- 老宿主（无 `connection` 服务）行为不变：结构围栏照旧（回环 Host + 同源 + 非跨站），
+  该部署下经反代访问仍是 403，这是既有且已记录的限制。
+- 用例 496 → **497**（新增"宿主 allow 具有终局性"与"抛错不是判决"两条断言），
+  覆盖率维持下限之上。
+
 ## 2.42.1 - 2026-12-02
 
 独立复核（第二个 DSH 实例）在 2.42.0 上找到 1 个 P1、4 个 P2、3 个 P3，全部修复；无行为回退。

@@ -6761,10 +6761,25 @@ index 7765df5..c2d8403 100644
  }
  
 diff --git a/lib/trust.js b/lib/trust.js
-index 7a75fc2..e2f4dc9 100644
+index 7a75fc2..37086e9 100644
 --- a/lib/trust.js
 +++ b/lib/trust.js
-@@ -10,13 +10,15 @@
+@@ -1,22 +1,31 @@
+ /**
+  * Request trust fence for the plugin's HTTP surface.
+  *
+- * The plugin registers a prefix *longer* than the kernel's `/api`, and webServer
+- * dispatch is longest-prefix-wins — so these routes run before the connection
+- * service's own admission check and would otherwise answer any loopback caller.
+- * That was measured and documented as an open boundary; this module closes it.
++ * The plugin registers a prefix *longer* than the kernel's `/api`, and on Hosts
++ * older than dsh 0.2.3 webServer dispatch is longest-prefix-wins — so these
++ * routes run before the connection service's own admission check and would
++ * otherwise answer any loopback caller. This module is the fallback for those
++ * compositions; on 0.2.3 the Host's `webserver/authorize` waterfall already
++ * covers plugin routes.
+  *
+  * Two layers, tried in order:
   *
   * 1. the composition's own `connection` service when present — the exact
   *    admission decision the kernel applies to its `/api` routes (trust fence
@@ -6778,11 +6793,16 @@ index 7a75fc2..e2f4dc9 100644
   *    narrow exception for the desktop's dsh-app://app relay Referer.
   *
 - * @module src/trust.js
++ * A Host service that throws yields no verdict: the fault is about the caller
++ * (service isolation) rather than the request, and such a Host gates these
++ * routes itself. A service that answers with a shape this module cannot read is
++ * still a rejection — an unknown answer must never be read as an allow.
++ *
 + * @module lib/trust.js
   */
  
  /** Hostnames a same-machine caller can legitimately use. */
-@@ -29,46 +31,17 @@ const LOOPBACK_NAMES = new Set(['127.0.0.1', '[::1]', '::1', 'localhost'])
+@@ -29,46 +38,17 @@ const LOOPBACK_NAMES = new Set(['127.0.0.1', '[::1]', '::1', 'localhost'])
   * quota to the whole subnet on the strength of a string in a settings file.
   */
  export function isLoopbackHost(value) {
@@ -6837,7 +6857,7 @@ index 7a75fc2..e2f4dc9 100644
  /**
   * Decide one request. Returns an HTTP status to reject with, or `undefined` to
   * let the handler run.
-@@ -91,9 +64,24 @@ export function rejectionFor(req, connection, onRejection) {
+@@ -91,9 +71,28 @@ export function rejectionFor(req, connection, onRejection) {
      const admit = connection?.admit
      if (typeof admit === 'function') {
        const admission = admit.call(connection, req)
@@ -6854,9 +6874,13 @@ index 7a75fc2..e2f4dc9 100644
 +        status = admission.rejection
 +      }
 +      if (status === undefined) {
-+        decision = typeof admission === 'object' && admission !== null
-+          ? undefined
-+          : { status: 503, source: 'connection', reason: 'admission-shape' }
++        // `{ peer }` is the Host's allow. It is authoritative: the Host applied
++        // its own trust fence *and* the browser-auth cookie, so re-deriving an
++        // answer from the structural replica would be weaker and would reject a
++        // `--trusted-host` deployment the Host just admitted (measured: the
++        // replica answers 403 for any Host that is not loopback).
++        if (typeof admission === 'object' && admission !== null) return undefined
++        decision = { status: 503, source: 'connection', reason: 'admission-shape' }
 +      } else if (typeof status !== 'number' || !Number.isInteger(status)) {
 +        decision = { status: 503, source: 'connection', reason: 'admission-shape' }
 +      } else {
@@ -6865,7 +6889,30 @@ index 7a75fc2..e2f4dc9 100644
      } else {
        const reject = connection?.requestRejection
        if (typeof reject === 'function') {
-@@ -128,6 +116,12 @@ export function structuralRejection(req) {
+@@ -103,8 +102,20 @@ export function rejectionFor(req, connection, onRejection) {
+       }
+     }
+   } catch {
+-    // Never bypass browser authentication when a mounted Host service fails.
+-    decision = { status: 503, source: 'connection', reason: 'admission-error' }
++    // A Host that publishes `connection` also gates these routes in its own
++    // `webserver/authorize` waterfall: on dsh 0.2.3 an untrusted Host is answered
++    // `403 forbidden` and a trusted Host without the browser-auth cookie `401
++    // unauthorized`, both before this handler runs. The call can still throw for
++    // a reason that is about the caller, not the request: 0.2.3's service
++    // isolation reads `connection.authentication` under the requesting fiber, so
++    // a plugin whose `inject` omits it gets `cannot get property
++    // connection.authentication without inject`. Answering 503 on that fault
++    // made every guarded route unusable on such a Host. A fault yields no
++    // verdict from this fence, so the Host's gate stays the authority; the
++    // structural replica below must not run either, because it demands a
++    // loopback Host and would reject the `--trusted-host` deployment the Host
++    // just admitted.
++    return undefined
+   }
+   if (decision === undefined) {
+     const reason = structuralReason(req)
+@@ -128,6 +139,12 @@ export function structuralRejection(req) {
    return structuralReason(req) === undefined ? undefined : 403
  }
  
@@ -6878,7 +6925,7 @@ index 7a75fc2..e2f4dc9 100644
  /** Return a fixed reason without exposing caller-supplied strings. */
  function structuralReason(req) {
    const host = authorityOf(req.headers.host, 'http')
-@@ -136,7 +130,12 @@ function structuralReason(req) {
+@@ -136,7 +153,12 @@ function structuralReason(req) {
    if (site === 'cross-site') return 'cross-site'
    for (const header of ['origin', 'referer']) {
      const raw = req.headers[header]
