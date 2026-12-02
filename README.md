@@ -100,50 +100,77 @@ SearXNG 默认指向 `https://searx.be`；公共实例可用性随网络环境�
 
 ## Install | 安装
 
-### 方式一：作为 profile 依赖安装（推荐，规范做法）
+### 推荐：用 DSH 自带的 `dsh plugin`（不要用 npm）
 
 ```bash
-cd ~/.dsh/profiles/web
-# 在 package.json 的 dependencies 里加入：
-#   "@240xu/dsh-websearch": "file:/path/to/@240xu/dsh-websearch"
-pnpm install
+dsh plugin --profile web add @240xu/dsh-websearch@2.41.1   # 换成你要的版本 / profile
+# 然后重启 DSH 进程（JS 模块不会被热替换）
 ```
 
-插件自带 `dsh.bundle` 元数据（package.json 声明 `"dsh": {"bundle": {"patch": "./cordis.patch.yml"}}`），把它加入 profile package.json 的 `dsh.profile.bundles` 列表后即自动注册，**无需**在 cordis.patch.yml 手写条目。
+`dsh plugin` 是 DSH 的官方安装入口。它内部调用 pnpm，但补上了 npm 和裸 `pnpm add` 都没有的东西：
 
-插件安装后**自动接管官方 `ctx.web` 的两条 seam**（通过官方 provider 选择配置，不是隐藏 hack）：
+| 能力 | 说明 |
+|---|---|
+| 兼容性预检 | 下载前读 `engines.dsh`，不满足直接拒绝，不动现场 |
+| bundle 自动选中 | 把包追加到 profile 的 `dsh.profile.bundles`，插件的 `dsh.bundle.patch` 才会生效 |
+| 失败回滚 | 回滚 `package.json` + `pnpm-lock.yaml` |
+| 文件锁 | 避免两个安装并发写坏 profile |
+
+本包声明了 `dsh.bundle.patch = ./cordis.patch.yml`，所以**装完即接管两条 seam，无需手写 profile 配置**：
 
 | seam | 选择值 | 效果 |
 |---|---|---|
-| 搜索 `searchProvider` | `unified` | 内置 `web_search` 工具走本插件的聚合 provider |
-| 抓取 `fetchProvider` | `unified-fetch` | 内置 `web_fetch` 工具走本插件的出网通道 |
+| 搜索 `searchProvider` | `unified` | 内置 `web_search` 走本插件的聚合 provider |
+| 抓取 `fetchProvider` | `unified-fetch` | 内置 `web_fetch` 走本插件的出网通道 |
 
 两者都出现在「设置 → 插件 → 网页搜索与获取」的提供方下拉里，标题分别是
-`dsh-websearch` / `dsh-websearch · fetch`，一眼能看出属于哪个插件。
+`dsh-websearch` / `dsh-websearch · fetch`。
 
-手工配置时需要在 `~/.dsh/profiles/web/cordis.patch.yml` 里同时写两项：
+**为什么不要用 `npm install` 装 DSH 插件**（实测，不是风格偏好）：
+
+1. `dsh plugin` 只认 pnpm——移除 pnpm 后直接 `ENOENT: pnpm add`，它**不会**回退 npm，所以 npm 装等于绕开 DSH 的全部安装逻辑；
+2. npm 会自动装 peer 依赖，profile 里出现多份 `@deepseek-ai/*` 副本 → **两个 Cordis 实例**（`Context` 类不相等），插件注册的能力落进自己的容器、宿主看不见；
+3. npm 不读 `pnpm-workspace.yaml`，`nodeLinker: hoisted`、`autoInstallPeers: false`、`patchedDependencies` 全部失效（补丁会**静默蒸发**）；
+4. npm 不写 `dsh.profile.bundles`，插件装了也不会加载；而且事后对同一个包再 `add` 也不会补进 bundles，必须先 `remove` 再 `add`。
+
+**升级**（`install` 与重复 `add` 都不会把插件重新加回 bundles，必须走 remove → add）：
+
+```bash
+dsh plugin --profile web remove @240xu/dsh-websearch
+dsh plugin --profile web add @240xu/dsh-websearch@<新版本>
+# 重启 DSH
+```
+
+**验收**：
+
+```bash
+node -e "console.log(require(process.env.HOME+'/.dsh/profiles/web/package.json').dsh.profile.bundles)"   # 含 @240xu/dsh-websearch
+ls ~/.dsh/profiles/web/node_modules/@deepseek-ai/* 2>/dev/null | wc -l                                   # 应为 0（不该有宿主包副本）
+dsh --profile web --dump-config | grep '^# == @240xu/dsh-websearch'
+```
+
+### 手工方式：仅在无法使用 `dsh plugin` 时（离线 / CI / 嵌入式）
+
+把包写进 profile 的 `dependencies` 后 `pnpm install`，并自行确认它出现在 `dsh.profile.bundles` 里，
+否则插件代码不会被加载。pnpm 期望本地路径写成 `link:/abs/path`；npm 风格的 `file:<相对路径>`
+会导致 `ERR_PNPM_LINKED_PKG_DIR_NOT_FOUND`（离线镜像可用 `file:` + `*.tgz`）。
+
+### 想换回官方抓取 / 用 DeepSeek Fetch API
+
+在 profile 的更晚 patch 层里覆盖 `web` 行即可（Loader patch 是**整对象覆盖** `config`，
+所以要同时重述 `searchProvider`）：
 
 ```yaml
 - id: web
   name: '@deepseek-ai/dsh-web'
   config:
     searchProvider: unified
-    fetchProvider: unified-fetch
-- id: web-search-deepseek
-  name: '@deepseek-ai/dsh-web-search-deepseek'
-  disabled: true
+    fetchProvider: http          # 或 deepseek-fetch-api
 ```
 
-重启 `dsh web` 即生效。
-
-> **必须同时写 `fetchProvider`。** Loader patch 是**整对象覆盖** `config`
-> （`cordis-plugin-include` 的 `applyPatches` 按顶层键 last-wins）：只写
-> `searchProvider` 会把基础 bundle 的 `fetchProvider` 一起抹掉，运行时多个
-> fetch provider 同时可用，`web_fetch` 报 `WEB_PROVIDER_AMBIGUOUS`。本插件的
-> bundle patch 与示例都已 restate 两项。
-> **想用回官方抓取**：在更晚的 patch 层写 `fetchProvider: http`（或在下拉里选
-> 「本机直接获取」）；**想用 DeepSeek Fetch API** 同理改成 `deepseek-fetch-api`。
-> **Host 没有 fetch seam 时**（更老的 DSH 行），请在 bundle patch 里删掉
+> **必须同时写 `fetchProvider`。** 只写 `searchProvider` 会把基础 bundle 的
+> `fetchProvider` 抹掉，多个 fetch provider 同时可用时 `web_fetch` 报
+> `WEB_PROVIDER_AMBIGUOUS`。**Host 没有 fetch seam 时**（更老的 DSH 行）请删掉
 > `fetchProvider` 一行——未知 config 键会直接加载失败，而不是静默跳过。
 
 ## Settings | 配置

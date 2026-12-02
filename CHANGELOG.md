@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.41.1 - 2026-12-02
+
+Docs-only release: the install instructions now describe the DSH-native path.
+
+- README: lead with `dsh plugin --profile web add @240xu/dsh-websearch@<version>` instead of
+  a manual `file:` dependency + `pnpm install`. The native path is the officially supported
+  one: it pre-checks `engines.dsh`, writes the version into `dependencies`, appends the package
+  to `dsh.profile.bundles` (which is what makes `dsh.bundle.patch` take effect), and rolls
+  back on failure.
+- README: documents why `npm install` must not be used for DSH plugins — `dsh plugin` never
+  falls back to npm; npm auto-installs peers (two `@deepseek-ai/*` copies → two Cordis
+  instances); npm ignores `pnpm-workspace.yaml`, so `patchedDependencies` silently disappear;
+  npm does not write `dsh.profile.bundles`, so the plugin is not loaded and a later `add`
+  cannot repair it (remove → add is required).
+- README: the upgrade recipe is now remove → add → restart, and the acceptance checks are
+  listed as runnable commands (bundles list, zero `@deepseek-ai/*` copies, `--dump-config`
+  layer line).
+- README: the provider-pinning note stays, but it is now described as an override
+  (switch back to `http` / `deepseek-fetch-api`) — the bundle patch already pins both seams,
+  so a normal install needs no manual profile edit.
+- Tests: 434/434 unchanged (no code change).
+
 ## 2.41.0 - 2026-12-01
 
 - Fix: GitHub fetches failed with a bare `fetch failed`. Measured on this host:
