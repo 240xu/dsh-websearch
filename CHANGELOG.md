@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.42.0 - 2026-12-02
+
+行为修复 + 文档对齐。三处"一直在红"的运行时问题，加上一份自相矛盾的 README。
+
+- **Fix [P0] Mojeek 端点回归**：`DEFAULT_BASE_URLS.mojeek` 仍是 `/v1/search`（404），而 2.40.0 已把模块常量改成
+  `/search`。运行时 `resolveOptions()` 永远把 Config 默认值塞给后端，所以**正确常量成了死代码**，任何配了 Mojeek Key 的
+  用户都会拿到 404。实测 `/search` → 403（端点存在，需 Key），`/v1/search` → 404。默认值改正，并新增
+  `tests/endpoint-defaults.test.js`：每个后端的 Config 默认值必须等于模块端点常量（附加路径型断言前缀），
+  另加一条行为断言——不带显式 baseURL 时 Exa/Mojeek 必须打到文档端点。
+- **Fix [P0] Exa 免 Key 限流被误判为 HTTP 429**：Exa 用 HTTP 200 + `result._meta["ai.exa/rateLimited"]=true` +
+  `isError` 表示匿名层限流，插件只看了 `isError`、丢掉了结构化标记，随后标签正则把英文文案里的 "rate limit"
+  猜成 `rate-limited (HTTP 429)`——用户看到的 429 从不存在。现在命中该标记即抛带 `rateLimited` 的
+  `RATE_LIMIT` 错误（照常进入熔断冷却），标签区分 `rate-limited (free tier)` 与真 429。
+- **Feature [P0] Exa 可选 Key**：新增 `exaApiKeyEnv`（默认 `EXA_API_KEY`，标为 optional）与 `exaBaseURL`。
+  有 Key 时走 `x-api-key` 头（上游最高优先级、且不进 URL）；无 Key 行为不变（零配置体验保留）。
+  设置卡片据此渲染「Exa Key（可选）」输入框。
+- **Fix [P0] Firecrawl 免 Key 墙分类过期**：其文案已改成 "You've reached Firecrawl's daily limit without an account"，
+  旧分类器只认 "Anonymous keyless access is unavailable"，于是每次搜索都当成普通故障计入熔断。
+  现在两种文案都归为 keyless 权限拒绝。
+- **Chore 文档重建**：README 删掉 8 个 2.7/2.8 时代的 "What's new" 段落（其中的有效契约先迁进正文），
+  修正 Mojeek 的"改走 Authorization 头"错误陈述与三个自相矛盾的测试计数（329/241/76+），
+  新增「抓取出网通道」与「选可用的后端」两节，架构树改成磁盘上的真实文件，并补上从未写进 README 的
+  `GET /api/unified-search/health`。Settings 章节改为覆盖全部 74 个字段的参照表。
+- **Chore 随包 example 重写**：`examples/cordis.patch.yml` 不再是 v2.0.3 时代的"安装+手写两条 seam"教程，
+  改为"包自带 bundle patch 已钉两条 seam，本文件只示范覆盖"。
+- **Test**：新增 `docs-consistency` / `endpoint-defaults` / `mcp-rate-limit` / `anthropic-like-fakes` /
+  `health-route` / `history-route` / `plugin-wiring` 七个文件，用例 434 → 485；新增 `npm run test:coverage`
+  覆盖率下限。门禁把本轮的漂移变成会失败的测试：README 字段覆盖、数字、版本、架构树、example、后端数。
+
 ## 2.41.1 - 2026-12-02
 
 Docs-only release: the install instructions now describe the DSH-native path.

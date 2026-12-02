@@ -1,0 +1,112 @@
+// tests/plugin-wiring.test.js — the webServer route wiring in apply().
+//
+// All three routes (health / history / settings) are acquired inside ONE
+// ctx.effect, and a failure part-way through rolls the acquired ones back:
+// WebServer.register throws on a duplicate (kind, path), so a leaked route
+// would make every later plugin reload fail.
+//
+// Run: node --test tests/plugin-wiring.test.js
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { apply } from "../lib/index.js";
+
+/** Minimal Cordis-shaped context: inject/effect/get plus the two web seams. */
+function context({ failOnRoute = Infinity } = {}) {
+  const effects = [];
+  const routes = [];
+  const injections = [];
+  const providers = { search: [], fetch: [] };
+  let registrations = 0;
+  const webServer = {
+    register(route) {
+      registrations += 1;
+      if (registrations === failOnRoute) throw new Error(`duplicate route ${route.path}`);
+      routes.push(route);
+      return () => { routes.splice(routes.indexOf(route), 1); };
+    },
+  };
+  const ctx = {
+    routes,
+    effects,
+    injections,
+    providers,
+    get(name) {
+      if (name === "connection") return { admit: () => ({}) };
+      return undefined;
+    },
+    inject(deps, callback) {
+      injections.push(deps);
+      if (deps.includes("webServer")) callback({ webServer, effect: ctx.effect });
+      return () => {};
+    },
+    effect(callback) {
+      const disposer = callback();
+      effects.push(disposer);
+      return () => {};
+    },
+    web: {
+      registerSearchProvider: (provider) => providers.search.push(provider),
+      registerFetchProvider: (provider) => providers.fetch.push(provider),
+    },
+  };
+  return ctx;
+}
+
+const CONFIG = { enableExa: true, enableParallel: true, numResults: 5 };
+
+test("apply registers one search provider and one fetch provider", () => {
+  const ctx = context();
+  apply(ctx, CONFIG);
+  assert.equal(ctx.providers.search.length, 1);
+  assert.equal(ctx.providers.fetch.length, 1);
+  assert.equal(ctx.providers.search[0].id, "unified");
+  assert.equal(ctx.providers.fetch[0].id, "unified-fetch");
+});
+
+test("all four routes are acquired inside one effect", () => {
+  const ctx = context();
+  apply(ctx, CONFIG);
+  // settings + skills + systemPrompt + webServer injections; only the webServer
+  // one registers routes, and it must hand exactly one disposer to the fiber.
+  assert.deepEqual(ctx.routes.map((r) => r.path).sort(), [
+    "/api/unified-search/health",
+    "/api/unified-search/settings",
+    "/api/websearch/history",
+    "/api/websearch/history/clear",
+  ]);
+  assert.equal(ctx.effects.length, 1, "all four routes must share one effect disposer");
+  assert.equal(typeof ctx.effects[0], "function");
+});
+
+test("the effect disposer removes every route it registered", () => {
+  const ctx = context();
+  apply(ctx, CONFIG);
+  assert.equal(ctx.routes.length, 4);
+  ctx.effects[0]();
+  assert.deepEqual(ctx.routes, [], "a disposer that misses a route leaks it across reloads");
+});
+
+test("a failure part-way through the registration rolls back the acquired routes", () => {
+  // Second registration throws: the first must be released before the error
+  // escapes the effect, otherwise the effect exits without a disposer.
+  const ctx = context({ failOnRoute: 2 });
+  assert.throws(() => apply(ctx, CONFIG), (err) => {
+    assert.match(String(err?.message), /duplicate route/);
+    return true;
+  });
+  assert.deepEqual(ctx.routes, [], "the route acquired before the failure must not survive");
+});
+
+test("a composition without a webServer still loads the providers", () => {
+  const ctx = context();
+  ctx.inject = (deps, callback) => {
+    ctx.injections.push(deps);
+    if (!deps.includes("webServer")) return () => {};
+    return () => {};
+  };
+  apply(ctx, CONFIG);
+  assert.equal(ctx.providers.search.length, 1);
+  assert.equal(ctx.providers.fetch.length, 1);
+  assert.equal(ctx.routes.length, 0);
+});

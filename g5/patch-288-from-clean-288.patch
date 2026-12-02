@@ -305,28 +305,46 @@ index 3d122f8..8950c96 100644
  
      const source = { url };
 diff --git a/lib/backends/exa.js b/lib/backends/exa.js
-index 3b80319..c2891d0 100644
+index 3b80319..aa1133d 100644
 --- a/lib/backends/exa.js
 +++ b/lib/backends/exa.js
-@@ -7,29 +7,13 @@
+@@ -1,33 +1,34 @@
+-// exa.js — Exa search backend (streamable-http MCP, keyless).
++// exa.js — Exa search backend (streamable-http MCP, keyless by default).
+ // Exa's MCP server is at https://mcp.exa.ai/mcp. It exposes:
+ //   - web_search_exa   { query, numResults }  -> searching
+ //   - web_fetch_exa    { urls, maxCharacters } -> page content (not used here)
+ // Responses come back as text/event-stream where the JSON envelope holds
+ // result.content[0].text as human-readable blocks of "Title:/URL:/Published:
  // .../Highlights: .../  ..." separated by "\n\n---\n\n"; we split into source objects.
- // Exa is keyless — its public MCP endpoint requires no API key.
+-// Exa is keyless — its public MCP endpoint requires no API key.
++// Exa is keyless, but the anonymous tier is rate limited per client IP. An Exa
++// API key raises the ceiling and is accepted as `x-api-key` (the highest-priority
++// form upstream documents) or `?exaApiKey=`; the header keeps it out of URLs.
  
 -import { mcpCall } from "../util/mcp-client.js";
 +import { mcpCall, mcpText } from "../util/mcp-client.js";
  import { WebError } from "@deepseek-ai/dsh-web";
  import { describeError } from "../util/describe-error.js";
++import { RATE_LIMIT_CODE } from "../util/web-error.js";
  
- const EXA_ENDPOINT = "https://mcp.exa.ai/mcp";
+-const EXA_ENDPOINT = "https://mcp.exa.ai/mcp";
++export const EXA_ENDPOINT = "https://mcp.exa.ai/mcp";
  const EXA_TOOL = "web_search_exa";
  
--/**
+ /**
 - * Infer an Exa data category from the query (v2.8.0). Only high-confidence
 - * patterns map — Exa rejects unknown categories with a 400, so this returns
 - * undefined unless a signal is explicit. Valid values per the Exa OpenAPI
 - * enum: github / "research paper" / news / pdf / company / people /
 - * "personal site" / "financial report".
-- */
++ * Exa reports its anonymous-tier limit as an HTTP 200 body carrying
++ * `result._meta["ai.exa/rateLimited"] = true` plus `isError: true`. The prose
++ * message is the fallback signal only: it changes wording between releases.
++ *
++ * @param {unknown} result - `tools/call` result envelope.
++ * @returns {boolean} true when the server flagged the free-tier limit.
+  */
 -export function inferExaCategory(query) {
 -  const q = typeof query === "string" ? query.toLowerCase() : "";
 -  if (!q) return undefined;
@@ -334,13 +352,21 @@ index 3b80319..c2891d0 100644
 -  if (/\barxiv\b|\bpaper\b|论文|研究文献|preprint/.test(q)) return "research paper";
 -  if (/\bnews\b|新闻|最新消息|动态/.test(q)) return "news";
 -  return undefined;
--}
--
++export function exaRateLimited(result) {
++  const meta = result?._meta;
++  if (meta === null || typeof meta !== "object") return false;
++  return meta["ai.exa/rateLimited"] === true;
+ }
+ 
  export const exaBackend = {
-   id: "exa",
-   requiresCredential: false,
-@@ -41,16 +25,9 @@ export const exaBackend = {
+@@ -39,20 +40,18 @@ export const exaBackend = {
+   },
+ 
    async search(request, signal, options, hooks = {}) {
++    const backendOpts = options ?? {};
++    const baseURL = backendOpts.baseURL ?? EXA_ENDPOINT;
++    const apiKey = await backendOpts.resolveApiKey?.();
++    const headers = typeof apiKey === "string" && apiKey.length > 0 ? { "x-api-key": apiKey } : {};
      const args = {
        query: request.query,
 -      numResults: request.maxResults ?? 8,
@@ -355,23 +381,39 @@ index 3b80319..c2891d0 100644
 -      const category = inferExaCategory(request.query);
 -      if (category) args.category = category;
 -    }
++    // The credential never lands in recorded request metadata.
      hooks.recordRequest?.({
-       endpoint: EXA_ENDPOINT,
+-      endpoint: EXA_ENDPOINT,
++      endpoint: baseURL,
        toolName: EXA_TOOL,
-@@ -60,7 +37,9 @@ export const exaBackend = {
+       body: args,
+       headers: {},
+@@ -60,7 +59,9 @@ export const exaBackend = {
  
      let result;
      try {
 -      result = await mcpCall(EXA_ENDPOINT, EXA_TOOL, args, {}, signal);
 +      // The public Exa MCP endpoint is stateless; the official provider sends
 +      // a single tools/call with no initialize round-trip.
-+      result = await mcpCall(EXA_ENDPOINT, EXA_TOOL, args, {}, signal, { skipInitialize: true });
++      result = await mcpCall(baseURL, EXA_TOOL, args, headers, signal, { skipInitialize: true });
      } catch (err) {
        if (err instanceof WebError) throw err;
        throw new WebError(
-@@ -71,12 +50,12 @@ export const exaBackend = {
+@@ -70,13 +71,24 @@ export const exaBackend = {
+       );
      }
  
++    if (exaRateLimited(result)) {
++      // Structured flag first: the label must not claim an HTTP 429 that never
++      // happened, and the breaker may cool this backend like any other limit.
++      const message = "Exa free-tier rate limit (wait for the window to reset, or set EXA_API_KEY)";
++      hooks.recordOutcome?.({ status: "error", message });
++      // HarnessError only consumes `cause`; attach the routable flag afterwards.
++      const err = new WebError(message, RATE_LIMIT_CODE);
++      err.rateLimited = true;
++      throw err;
++    }
++
      if (result?.isError === true) {
 -      const message = String(result.content?.[0]?.text ?? "unknown");
 +      const message = mcpText(result) || "unknown";
@@ -384,7 +426,7 @@ index 3b80319..c2891d0 100644
      hooks.recordOutcome?.({ status: "ok", count: sources.length });
  
      return { sources, content: undefined, truncated: false };
-@@ -84,7 +63,7 @@ export const exaBackend = {
+@@ -84,7 +96,7 @@ export const exaBackend = {
  };
  
  export function parseExaResult(result, maxResults) {
@@ -393,7 +435,7 @@ index 3b80319..c2891d0 100644
    if (typeof text !== "string" || text.length === 0) return [];
    const blocks = text.split("\n\n---\n\n");
    const sources = [];
-@@ -96,8 +75,9 @@ export function parseExaResult(result, maxResults) {
+@@ -96,8 +108,9 @@ export function parseExaResult(result, maxResults) {
      if (title) source.title = title.trim();
      const published = matchField(block, /^Published:\s*(.+)$/m);
      if (published) source.publishedAt = published.trim();
@@ -405,7 +447,7 @@ index 3b80319..c2891d0 100644
      sources.push(source);
      if (sources.length >= maxResults) break;
    }
-@@ -109,13 +89,17 @@ function matchField(block, re) {
+@@ -109,13 +122,17 @@ function matchField(block, re) {
    return m ? m[1].trim() : undefined;
  }
  
@@ -429,7 +471,7 @@ index 3b80319..c2891d0 100644
  export default exaBackend;
 diff --git a/lib/backends/firecrawl.js b/lib/backends/firecrawl.js
 new file mode 100644
-index 0000000..6be357e
+index 0000000..b2a8f6a
 --- /dev/null
 +++ b/lib/backends/firecrawl.js
 @@ -0,0 +1,145 @@
@@ -460,7 +502,7 @@ index 0000000..6be357e
 +import { mcpCall, mcpText } from "../util/mcp-client.js";
 +import { WebError } from "@deepseek-ai/dsh-web";
 +
-+const FIRECRAWL_ENDPOINT = "https://mcp.firecrawl.dev/v2/mcp";
++export const FIRECRAWL_ENDPOINT = "https://mcp.firecrawl.dev/v2/mcp";
 +const FIRECRAWL_TOOL = "firecrawl_search";
 +
 +export const firecrawlBackend = {
@@ -808,10 +850,10 @@ index 037ea85..4cb3495 100644
          { cause: err },
        );
 diff --git a/lib/backends/parallel.js b/lib/backends/parallel.js
-index 37a439d..5e7c3be 100644
+index 37a439d..e967eca 100644
 --- a/lib/backends/parallel.js
 +++ b/lib/backends/parallel.js
-@@ -14,7 +14,7 @@
+@@ -14,11 +14,11 @@
  // Parallel is keyless — its public MCP endpoint requires no API key.
  
  import { randomUUID } from "node:crypto";
@@ -820,6 +862,11 @@ index 37a439d..5e7c3be 100644
  import { WebError } from "@deepseek-ai/dsh-web";
  import { describeError } from "../util/describe-error.js";
  
+-const PARALLEL_ENDPOINT = "https://search.parallel.ai/mcp";
++export const PARALLEL_ENDPOINT = "https://search.parallel.ai/mcp";
+ const PARALLEL_TOOL = "web_search";
+ 
+ /** Per-process session id - stable so Parallel free-tier rate limiting correlates calls. */
 @@ -27,6 +27,9 @@ const SESSION_ID = "dsh-websearch-" + randomUUID().slice(0, 8);
  export const parallelBackend = {
    id: "parallel",
@@ -1417,7 +1464,7 @@ index 23f0219..87e5b8b 100644
    return { sources, ...(answer ? { content: answer } : {}) };
 diff --git a/lib/backends/tinyfish.js b/lib/backends/tinyfish.js
 new file mode 100644
-index 0000000..5055a0c
+index 0000000..bb6102f
 --- /dev/null
 +++ b/lib/backends/tinyfish.js
 @@ -0,0 +1,124 @@
@@ -1449,7 +1496,7 @@ index 0000000..5055a0c
 +import { mcpCall, mcpText } from "../util/mcp-client.js";
 +import { WebError } from "@deepseek-ai/dsh-web";
 +
-+const TINYFISH_ENDPOINT = "https://agent.tinyfish.ai/mcp";
++export const TINYFISH_ENDPOINT = "https://agent.tinyfish.ai/mcp";
 +const TINYFISH_TOOL = "search";
 +
 +export const tinyfishBackend = {
@@ -1799,10 +1846,10 @@ index 88dc8c3..f8f71ad 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..9038edc 100644
+index 783cbe6..38359b2 100644
 --- a/lib/client.js
 +++ b/lib/client.js
-@@ -8,6 +8,7 @@ window.__ModuleLoader__.load({
+@@ -8,11 +8,12 @@ window.__ModuleLoader__.load({
  		let react = require("react");
  
  		const NS = "websearch.settings";
@@ -1810,7 +1857,13 @@ index 783cbe6..9038edc 100644
  		const PLUGIN_NS = "unified-search";
  
  		/** Backend metadata: id, default credential env ref, label. */
-@@ -23,16 +24,44 @@ window.__ModuleLoader__.load({
+ 		const BACKENDS = [
+-			{ id: "exa", keyEnv: null, label: "Exa (MCP, 免费)" },
++			{ id: "exa", keyEnv: "EXA_API_KEY", optionalKey: true, label: "Exa (MCP, 免 Key · 可选 Key 提额)" },
+ 			{ id: "parallel", keyEnv: null, label: "Parallel (MCP, 免费)" },
+ 			{ id: "ddg", keyEnv: null, label: "DuckDuckGo (HTML)" },
+ 			{ id: "searxng", keyEnv: "SEARXNG_API_KEY", optionalKey: true, label: "SearXNG (元搜索)" },
+@@ -23,21 +24,50 @@ window.__ModuleLoader__.load({
  			{ id: "deepseek", keyEnv: "DEEPSEEK_API_KEY", label: "DeepSeek" },
  			{ id: "anthropic", keyEnv: "ANTHROPIC_API_KEY", label: "Anthropic" },
  			{ id: "openai", keyEnv: "OPENAI_API_KEY", label: "OpenAI" },
@@ -1858,7 +1911,13 @@ index 783cbe6..9038edc 100644
  		const KEYED = BACKENDS.filter((b) => b.keyEnv && !b.optionalKey);
  		const OPTIONAL_KEYS = BACKENDS.filter((b) => b.keyEnv && b.optionalKey);
  
-@@ -45,18 +74,41 @@ window.__ModuleLoader__.load({
+ 		/** Where the user goes to get/rotate each key. */
+ 		const KEY_URLS = {
++			exa: "https://dashboard.exa.ai/api-keys",
+ 			brave: "https://api-dashboard.search.brave.com/app/keys",
+ 			tavily: "https://app.tavily.com/home",
+ 			serper: "https://serper.dev/api-key",
+@@ -45,18 +75,41 @@ window.__ModuleLoader__.load({
  			deepseek: "https://platform.deepseek.com/api_keys",
  			anthropic: "https://console.anthropic.com/settings/keys",
  			openai: "https://platform.openai.com/api-keys",
@@ -1901,7 +1960,7 @@ index 783cbe6..9038edc 100644
  			save: "保存",
  			discard: "放弃修改",
  			dirty: "有未保存修改",
-@@ -67,12 +119,24 @@ window.__ModuleLoader__.load({
+@@ -67,12 +120,24 @@ window.__ModuleLoader__.load({
  			overridden: "已自定义",
  			keyLabel: "{id} API Key",
  			getKey: "获取 Key ↗",
@@ -1928,7 +1987,7 @@ index 783cbe6..9038edc 100644
  			shapingTitle: "结果策略",
  			recencyLabel: "时间范围",
  			langLabel: "搜索语言",
-@@ -90,22 +154,100 @@ window.__ModuleLoader__.load({
+@@ -90,22 +155,100 @@ window.__ModuleLoader__.load({
  			dedupTitle: "链接 + 标题（合并转载）",
  			langPlaceholder: "如 en、zh-CN，留空为默认",
  						envProvided: "环境变量提供",			readOnly: "只读，无需填写",			conflict: "设置已在其他端被修改，请重试",			keyFailed: "该 Key 保存失败",
@@ -2032,7 +2091,7 @@ index 783cbe6..9038edc 100644
  			save: "Save",
  			discard: "Discard",
  			dirty: "Unsaved changes",
-@@ -116,12 +258,25 @@ window.__ModuleLoader__.load({
+@@ -116,12 +259,25 @@ window.__ModuleLoader__.load({
  			overridden: "customized",
  			keyLabel: "{id} API Key",
  			getKey: "Get key ↗",
@@ -2060,7 +2119,7 @@ index 783cbe6..9038edc 100644
  			shapingTitle: "Result shaping",
  			recencyLabel: "Recency",
  			langLabel: "Language",
-@@ -142,15 +297,73 @@ window.__ModuleLoader__.load({
+@@ -142,15 +298,73 @@ window.__ModuleLoader__.load({
  			readOnly: "read-only, nothing to fill",
  			conflict: "Changed elsewhere - please retry",
  			keyFailed: "failed to save this key",
@@ -2137,7 +2196,7 @@ index 783cbe6..9038edc 100644
  		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=\"dsh-websearch/card\"]") === null) {
  			const tag = document.createElement("style");
  			tag.dataset.plugin = "@240xu/dsh-websearch";
-@@ -188,17 +401,71 @@ window.__ModuleLoader__.load({
+@@ -188,17 +402,71 @@ window.__ModuleLoader__.load({
  					user: undefined,
  					revision: undefined,
  					mode: "routes",
@@ -2213,7 +2272,7 @@ index 783cbe6..9038edc 100644
  					return;
  				}
  				this.store.set({
-@@ -208,21 +475,34 @@ window.__ModuleLoader__.load({
+@@ -208,21 +476,34 @@ window.__ModuleLoader__.load({
  					base: payload.base,
  					user: payload.user,
  					revision: payload.revision,
@@ -2253,7 +2312,7 @@ index 783cbe6..9038edc 100644
  				const expectedRevision = this.store.getSnapshot().revision;
  				const response = await fetch("/api/unified-search/settings", {
  					method: "POST",
-@@ -236,17 +516,27 @@ window.__ModuleLoader__.load({
+@@ -236,17 +517,27 @@ window.__ModuleLoader__.load({
  				if (!response.ok || payload === undefined || payload.ok !== true) {
  					throw new Error(payload !== undefined && payload.error !== undefined ? String(payload.error) : "settings request failed (" + response.status + ")");
  				}
@@ -2281,7 +2340,7 @@ index 783cbe6..9038edc 100644
  		class UnifiedSearchCardController {
  			constructor(scope, connection, remote) {
  				this.scope = scope;
-@@ -258,11 +548,32 @@ window.__ModuleLoader__.load({
+@@ -258,11 +549,32 @@ window.__ModuleLoader__.load({
  				this.saving = false;
  				this.failed = false;
  				this.conflict = false;
@@ -2315,7 +2374,7 @@ index 783cbe6..9038edc 100644
  			}
  
  			sectionValue(field) {
-@@ -276,15 +587,37 @@ window.__ModuleLoader__.load({
+@@ -276,15 +588,37 @@ window.__ModuleLoader__.load({
  				return { text: staged.clear ? "" : staged.text, overridden: !staged.clear };
  			}
  
@@ -2353,7 +2412,7 @@ index 783cbe6..9038edc 100644
  					savedAt: this.savedAt,
  					stagedText: (field) => {
  						const s = this.staged.get(field);
-@@ -292,59 +625,242 @@ window.__ModuleLoader__.load({
+@@ -292,59 +626,242 @@ window.__ModuleLoader__.load({
  					},
  					conflict: this.conflict,
  					failedKeys: [...this.failedKeys].map(([ref, reason]) => ({ ref, reason })),
@@ -2618,7 +2677,7 @@ index 783cbe6..9038edc 100644
  					return;
  				}
  				throw new Error("credentials service unavailable");
-@@ -354,73 +870,188 @@ window.__ModuleLoader__.load({
+@@ -354,73 +871,188 @@ window.__ModuleLoader__.load({
  				for (const b of BACKENDS) if (b.keyEnv) this.readCredential(b.keyEnv);
  			}
  
@@ -2824,7 +2883,7 @@ index 783cbe6..9038edc 100644
  			inject() {
  				// Slot contract: hooks.{name} must be an observable store; the renderer
  				// converts it into props.use{Name} (observableHook). Actions go top-level.
-@@ -431,12 +1062,15 @@ window.__ModuleLoader__.load({
+@@ -431,12 +1063,15 @@ window.__ModuleLoader__.load({
  					reset: (f) => this.reset(f),
  					editKey: (r, t) => this.editKey(r, t),
  					save: () => this.save(),
@@ -2842,7 +2901,7 @@ index 783cbe6..9038edc 100644
  		function ToggleRow(props) {
  			const b = props.backend;
  			// The Host serves schema-resolved values, so defaults arrive materialized;
-@@ -444,16 +1078,94 @@ window.__ModuleLoader__.load({
+@@ -444,16 +1079,94 @@ window.__ModuleLoader__.load({
  			const checked = props.value === true;
  			// Status dot: green keyless-or-keyed, amber enabled-but-key-missing.
  			const needsKey = !!b.keyEnv && !b.optionalKey && !props.keyConfigured;
@@ -2945,7 +3004,7 @@ index 783cbe6..9038edc 100644
  			] });
  		}
  
-@@ -463,6 +1175,11 @@ window.__ModuleLoader__.load({
+@@ -463,6 +1176,11 @@ window.__ModuleLoader__.load({
  				react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: props.label }) }),
  				react_jsx_runtime.jsx("select", {
  					className: "wsc-input",
@@ -2957,7 +3016,7 @@ index 783cbe6..9038edc 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,181 +1189,532 @@ window.__ModuleLoader__.load({
+@@ -472,181 +1190,532 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -3618,7 +3677,7 @@ index 783cbe6..9038edc 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -672,12 +1740,15 @@ window.__ModuleLoader__.load({
+@@ -672,12 +1741,15 @@ window.__ModuleLoader__.load({
  				ctx.get("connection"),
  				ctx.get("remote"),
  			);
@@ -3635,7 +3694,7 @@ index 783cbe6..9038edc 100644
  				} catch (_noEventFace) { /* this build does not forward that event */ }
  			}
  			// Re-read when another client saves this namespace (settings document
-@@ -705,22 +1776,25 @@ window.__ModuleLoader__.load({
+@@ -705,22 +1777,25 @@ window.__ModuleLoader__.load({
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });
@@ -4232,7 +4291,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 99230ce..8762e5d 100644
+index 99230ce..57a25d5 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -4276,7 +4335,18 @@ index 99230ce..8762e5d 100644
  import { createUnifiedSearchProvider, getLatestBackendHealth } from "./provider.js";
  import { registerHealthRoute } from "./health.js";
  import { createSearchCache, CACHE_DEFAULTS } from "./cache.js";
-@@ -63,12 +74,21 @@ const BACKENDS = {
+@@ -51,7 +62,9 @@ export const inject = ["web"];
+ const NAMESPACE = "unified-search";
+ 
+ /** Full backend registry. Order = default fan-out priority. */
+-const BACKENDS = {
++/** Backend registry keyed by id. Exported for `tests/docs-consistency.test.js`, which
++ *  checks that the README's backend count matches what the plugin actually registers. */
++export const BACKENDS = {
+   exa: exaBackend,
+   parallel: parallelBackend,
+   ddg: ddgBackend,
+@@ -63,27 +76,56 @@ const BACKENDS = {
    deepseek: deepseekBackend,
    anthropic: anthropicBackend,
    openai: openaiBackend,
@@ -4297,8 +4367,14 @@ index 99230ce..8762e5d 100644
 +// explicitly via the Settings toggles once their keyless quotas are reviewed.
  const DEFAULT_ENABLED = ["exa", "parallel", "ddg", "searxng"];
  
- /** Environment-variable names each key-gated backend reads. */
-@@ -76,12 +96,22 @@ const DEFAULT_KEY_ENV = {
+-/** Environment-variable names each key-gated backend reads. */
+-const DEFAULT_KEY_ENV = {
++/**
++ * Environment-variable names each key-gated backend reads.
++ * Exported for `tests/endpoint-defaults.test.js`, which keeps this table and
++ * the Config field defaults from drifting apart.
++ */
++export const DEFAULT_KEY_ENV = {
    deepseek: "DEEPSEEK_API_KEY",
    anthropic: "ANTHROPIC_API_KEY",
    openai: "OPENAI_API_KEY",
@@ -4308,20 +4384,36 @@ index 99230ce..8762e5d 100644
    serper: "SERPER_API_KEY",
    mojeek: "MOJEEK_API_KEY",
 +  // Optional keys; keyless works without them.
++  // Exa's anonymous MCP tier is limited per client IP; a key raises the ceiling.
++  exa: "EXA_API_KEY",
 +  firecrawl: "FIRECRAWL_API_KEY",
 +  tinyfish: "TINYFISH_API_KEY",
 +  perplexity: "PERPLEXITY_API_KEY",
  };
  
+-/** Default base URLs. */
+-const DEFAULT_BASE_URLS = {
 +/** Backends whose key only raises the hosted tier's limits, not a prerequisite. */
-+const OPTIONAL_KEY_IDS = new Set(["searxng", "firecrawl", "tinyfish"]);
++const OPTIONAL_KEY_IDS = new Set(["searxng", "exa", "firecrawl", "tinyfish"]);
 +/** Metered, opt-in backends surfaced separately in the card. */
 +const METERED_IDS = new Set(["firecrawl", "tinyfish"]);
 +
- /** Default base URLs. */
- const DEFAULT_BASE_URLS = {
++/**
++ * Default base URLs. Exported for `tests/endpoint-defaults.test.js`: the
++ * provider feeds this table to backends that have no `${id}BaseURL` field, so
++ * a stale entry here wins over a backend module's own endpoint constant.
++ */
++export const DEFAULT_BASE_URLS = {
    exa: "https://mcp.exa.ai/mcp",
-@@ -95,6 +125,12 @@ const DEFAULT_BASE_URLS = {
+   parallel: "https://search.parallel.ai/mcp",
+   ddg: "https://html.duckduckgo.com/html/",
+@@ -91,10 +133,17 @@ const DEFAULT_BASE_URLS = {
+   brave: "https://api.search.brave.com/res/v1/web/search",
+   tavily: "https://api.tavily.com/search",
+   serper: "https://google.serper.dev/search",
+-  mojeek: "https://api.mojeek.com/v1/search",
++  // Mojeek documents `GET /search`; `/v1/search` answers 404.
++  mojeek: "https://api.mojeek.com/search",
    deepseek: "https://api.deepseek.com/anthropic/v1",
    anthropic: "https://api.anthropic.com/v1",
    openai: "https://api.openai.com/v1",
@@ -4334,7 +4426,7 @@ index 99230ce..8762e5d 100644
  };
  
  /** Env var that overrides the default backend sweep order / enabled set. */
-@@ -105,6 +141,7 @@ const DEFAULT_MODELS = {
+@@ -105,6 +154,7 @@ const DEFAULT_MODELS = {
    deepseek: "deepseek-v4-flash",
    anthropic: "claude-sonnet-4-6",
    openai: "gpt-4o",
@@ -4342,7 +4434,7 @@ index 99230ce..8762e5d 100644
  };
  
  /**
-@@ -122,6 +159,12 @@ const DEFAULT_LABELS = {
+@@ -122,6 +172,12 @@ const DEFAULT_LABELS = {
    deepseek: "DeepSeek (原生 web_search, 需 Key)",
    anthropic: "Anthropic (Claude 原生 web_search, 需 Key)",
    openai: "OpenAI (Responses API web_search, 需 Key)",
@@ -4355,7 +4447,7 @@ index 99230ce..8762e5d 100644
  };
  
  /**
-@@ -132,13 +175,20 @@ const DEFAULT_LABELS = {
+@@ -132,13 +188,20 @@ const DEFAULT_LABELS = {
   */
  export const Config = z.object({
    // Global
@@ -4381,7 +4473,7 @@ index 99230ce..8762e5d 100644
    // v2.1 result shaping
    recency: z.union(["any", "day", "week", "month", "year"]).default("any")
      .description("时间范围过滤（映射到各后端原生参数；any=不过滤）"),
-@@ -146,12 +196,18 @@ export const Config = z.object({
+@@ -146,12 +209,18 @@ export const Config = z.object({
      .description("搜索语言（如 en、zh-CN；留空用各后端默认）"),
    safeSearch: z.boolean().default(true)
      .description("安全搜索（SearXNG / Brave 支持开关，其余后端忽略）"),
@@ -4402,7 +4494,7 @@ index 99230ce..8762e5d 100644
  
    // v2.7.0 disk cache / circuit breaker / search history
    // W1 (fe-ui review): labels speak user language with a group prefix
-@@ -159,22 +215,33 @@ export const Config = z.object({
+@@ -159,22 +228,33 @@ export const Config = z.object({
    // spelled out (秒 / 毫秒) and grouping follows the field order below.
    cacheEnabled: z.boolean().default(true)
      .description("启用搜索结果缓存【缓存】：相同查询+过滤+条数在有效期内直接命中，不再请求后端"),
@@ -4441,7 +4533,7 @@ index 99230ce..8762e5d 100644
  
    // Enable toggles (one per backend)
    enableExa: z.boolean().default(true).description(DEFAULT_LABELS.exa),
-@@ -188,24 +255,39 @@ export const Config = z.object({
+@@ -188,26 +268,45 @@ export const Config = z.object({
    enableDeepseek: z.boolean().default(false).description(DEFAULT_LABELS.deepseek),
    enableAnthropic: z.boolean().default(false).description(DEFAULT_LABELS.anthropic),
    enableOpenai: z.boolean().default(false).description(DEFAULT_LABELS.openai),
@@ -4480,6 +4572,8 @@ index 99230ce..8762e5d 100644
      .description("SearXNG 私有实例的 API Key 凭证引用（公共实例留空）"),
 +  // Optional: both backends work keyless. Supplying a key only raises the
 +  // hosted tier's limits (and for TinyFish activates the session handshake).
++  exaApiKeyEnv: z.string().role("credential-ref").pattern(/^[A-Za-z_][A-Za-z0-9_]*$/).min(1).default(DEFAULT_KEY_ENV.exa)
++    .description("Exa 可选的凭证引用（留空走匿名免费层，受共享出口 IP 限额；填入后限流按你的账号计）"),
 +  firecrawlApiKeyEnv: z.string().role("credential-ref").pattern(/^[A-Za-z_][A-Za-z0-9_]*$/).min(1).default(DEFAULT_KEY_ENV.firecrawl)
 +    .description("Firecrawl API key credential reference (optional; blank uses the hosted keyless tier)"),
 +  tinyfishApiKeyEnv: z.string().role("credential-ref").pattern(/^[A-Za-z_][A-Za-z0-9_]*$/).min(1).default(DEFAULT_KEY_ENV.tinyfish)
@@ -4488,8 +4582,12 @@ index 99230ce..8762e5d 100644
 +    .description("Perplexity Search API key credential reference"),
  
    // Base URLs (defaults from built-in registry)
++  exaBaseURL: z.string().default(DEFAULT_BASE_URLS.exa)
++    .description("Exa MCP 端点（默认官方；指向自建/代理实例时改此项）"),
    braveBaseURL: z.string().default(DEFAULT_BASE_URLS.brave)
-@@ -226,6 +308,16 @@ export const Config = z.object({
+     .description("Brave API 端点（默认官方；自托管/代理实例改此项）"),
+   tavilyBaseURL: z.string().default(DEFAULT_BASE_URLS.tavily)
+@@ -226,6 +325,16 @@ export const Config = z.object({
      .description("Anthropic API 端点（默认官方；自托管/代理实例改此项）"),
    openaiBaseURL: z.string().default(DEFAULT_BASE_URLS.openai)
      .description("OpenAI API 端点（默认官方；自托管/代理实例改此项）"),
@@ -4506,7 +4604,7 @@ index 99230ce..8762e5d 100644
  
    // Models
    deepseekModel: z.string().default(DEFAULT_MODELS.deepseek)
-@@ -234,9 +326,32 @@ export const Config = z.object({
+@@ -234,9 +343,32 @@ export const Config = z.object({
      .description("Anthropic 后端使用的模型名"),
    openaiModel: z.string().default(DEFAULT_MODELS.openai)
      .description("OpenAI 后端使用的模型名"),
@@ -4539,7 +4637,7 @@ index 99230ce..8762e5d 100644
    // Legacy compatibility: explicit enabled-backend list overrides toggles
    enabledBackends: z.array(z.string())
      .description("显式启用后端列表（优先于上方开关；留空则用开关）"),
-@@ -260,8 +375,9 @@ Config.meta = { ...Config.meta, volatile: true };
+@@ -260,8 +392,9 @@ Config.meta = { ...Config.meta, volatile: true };
   * provides the field regardless.
   */
  const FIELD_LABELS = {
@@ -4550,7 +4648,7 @@ index 99230ce..8762e5d 100644
    breakerEnabled: "后端熔断器",
    breakerThreshold: "熔断阈值（连续失败次数）",
    breakerCooldownMs: "熔断冷却时长（毫秒）",
-@@ -280,8 +396,35 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
+@@ -280,8 +413,35 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
   * serves its NEXT search with. Key resolution: credentialRef -> credentials
   * service -> env.
   */
@@ -4587,7 +4685,7 @@ index 99230ce..8762e5d 100644
    let enabledBackends = [];
  
    if (config?.enabledBackends && config.enabledBackends.length > 0) {
-@@ -289,20 +432,9 @@ export function resolveOptions(ctx, config) {
+@@ -289,20 +449,9 @@ export function resolveOptions(ctx, config) {
    }
  
    if (enabledBackends.length === 0) {
@@ -4611,7 +4709,7 @@ index 99230ce..8762e5d 100644
    }
  
    if (enabledBackends.length === 0) {
-@@ -318,8 +450,22 @@ export function resolveOptions(ctx, config) {
+@@ -318,8 +467,22 @@ export function resolveOptions(ctx, config) {
    if (enabledBackends.length === 0) {
      enabledBackends = [...DEFAULT_ENABLED];
    }
@@ -4634,7 +4732,7 @@ index 99230ce..8762e5d 100644
    const backends = {};
    for (const id of ALL_BACKENDS) {
      const keyEnvName = config?.[`${id}ApiKeyEnv`] ?? DEFAULT_KEY_ENV[id];
-@@ -336,8 +482,12 @@ export function resolveOptions(ctx, config) {
+@@ -336,8 +499,12 @@ export function resolveOptions(ctx, config) {
            : [],
        } : {}),
        safeSearch: config?.safeSearch !== false,
@@ -4648,7 +4746,7 @@ index 99230ce..8762e5d 100644
        resolveApiKey: async () => {
          const credentials = ctx.get("credentials");
          if (credentials !== undefined) return (await credentials.resolve(ref))?.value;
-@@ -347,33 +497,120 @@ export function resolveOptions(ctx, config) {
+@@ -347,33 +514,120 @@ export function resolveOptions(ctx, config) {
      };
    }
  
@@ -4786,7 +4884,7 @@ index 99230ce..8762e5d 100644
      backends,
      ctx,
    };
-@@ -414,11 +651,28 @@ export function apply(ctx, config) {
+@@ -414,11 +668,28 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -4820,7 +4918,7 @@ index 99230ce..8762e5d 100644
    });
  
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -440,10 +694,9 @@ export function apply(ctx, config) {
+@@ -440,10 +711,9 @@ export function apply(ctx, config) {
      ctx,
      resolveOptions: () => resolveOptions(ctx, current()),
      backends: BACKENDS,
@@ -4834,7 +4932,7 @@ index 99230ce..8762e5d 100644
      history: {
        record: (entry) => {
          if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -454,6 +707,47 @@ export function apply(ctx, config) {
+@@ -454,6 +724,47 @@ export function apply(ctx, config) {
  
    ctx.web.registerSearchProvider(provider);
  
@@ -4882,7 +4980,7 @@ index 99230ce..8762e5d 100644
    // Read-only health route: webServer is an optional, late-mounted host
    // service (same pattern as dsh-chat-import's panel routes). Headless / CI
    // profiles never mount it and the callback simply never runs. The route
-@@ -467,26 +761,59 @@ export function apply(ctx, config) {
+@@ -467,26 +778,59 @@ export function apply(ctx, config) {
          return undefined;
        }
      };
@@ -5148,7 +5246,7 @@ index 105fff8..6b5e1f2 100644
  
  /**
 diff --git a/lib/provider.js b/lib/provider.js
-index 7242a56..a440144 100644
+index 7242a56..0fd188c 100644
 --- a/lib/provider.js
 +++ b/lib/provider.js
 @@ -12,38 +12,42 @@
@@ -5340,7 +5438,7 @@ index 7242a56..a440144 100644
    return { collected, mergedContent, hardAborted, hardError, failures };
  }
  
-@@ -171,9 +242,52 @@ function collectFanoutResults(results, eligible, signal) {
+@@ -171,9 +242,53 @@ function collectFanoutResults(results, eligible, signal) {
   * @param {Function} deps.resolveOptions  () => resolved options snapshot
   * @param {object} deps.backends     keyed backend registry
   */
@@ -5360,7 +5458,8 @@ index 7242a56..a440144 100644
 +  const parts = folded.slice(0, 12).map((t) => {
 +    if (annotateSkipped && t.skipped === true) return t.id + " ⏭budget";
 +    if (t.ok) return t.id + " ✓" + t.ms + "ms/" + t.count;
-+    const label = failureLabel(t.id, t.error) ?? (t.error ? String(t.error).slice(0, 40) : "");
++    const label = failureLabel(t.id, t.error, latestBackendHealth.get(t.id))
++      ?? (t.error ? String(t.error).slice(0, 40) : "");
 +    if (!annotateCooled) return t.id + " ✗" + t.ms + "ms" + (label ? " (" + label + ")" : "");
 +    const cooledNow = cooledAnnotation(latestBackendHealth.get(t.id), Date.now());
 +    return t.id + " ✗" + t.ms + "ms" + (label ? " (" + label + ")" : "") + (cooledNow ? " " + cooledNow : "");
@@ -5393,7 +5492,7 @@ index 7242a56..a440144 100644
  
      available() {
        const opts = resolveOptions();
-@@ -182,7 +296,31 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -182,7 +297,31 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          const be = backends[id];
          if (!be) continue;
          const beOpts = opts.backends?.[id] ?? {};
@@ -5426,7 +5525,7 @@ index 7242a56..a440144 100644
        }
        return false;
      },
-@@ -198,69 +336,139 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -198,69 +337,139 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
      async search(request, signal) {
        throwIfSearchAborted(signal);
        const opts = resolveOptions();
@@ -5601,7 +5700,7 @@ index 7242a56..a440144 100644
            return {
              sources: safeSources,
              ...(hitContent !== undefined ? { content: hitContent } : {}),
-@@ -290,22 +498,66 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -290,22 +499,66 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          candidates.push({ id, backend: be, beOpts });
        }
        const cooled = new Map();
@@ -5673,7 +5772,7 @@ index 7242a56..a440144 100644
            "WEB_PROVIDER_UNAVAILABLE",
          );
        }
-@@ -313,8 +565,12 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -313,8 +566,12 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        // Run ONE query variant through the full fan-out: breaker-aware backend
        // execution under the per-variant limiter, then PHASE 1 collect. The
        // internal abort/timeout semantics are unchanged from v2.7.
@@ -5687,7 +5786,7 @@ index 7242a56..a440144 100644
          const limit = createLimiter(concurrency);
          const runBackend = ({ id, backend, beOpts, hooks }) => {
            const startedAtMs = Date.now();
-@@ -322,29 +578,84 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -322,29 +579,84 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            // Enforce http(s); plain http only for private hosts (self-hosted SearXNG).
            // Reject embedded credentials. Failure is a per-backend soft error.
            if (beOpts.baseURL !== undefined) {
@@ -5783,7 +5882,7 @@ index 7242a56..a440144 100644
                  // Timeout classification happens BEFORE telemetry/health are
                  // recorded (route6 P6): backends surface an internal timeout
                  // as their own abort-flavored error ("unified search aborted",
-@@ -353,22 +664,50 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -353,22 +665,50 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
                  // thrown error said "timed out after Nms" — the two disagreed
                  // and "(unified search aborted)" read as if the USER cancelled.
                  const timedOut = controller.signal.aborted && !(signal && signal.aborted);
@@ -5842,7 +5941,7 @@ index 7242a56..a440144 100644
              const hooks = {
                recordRequest: (req) => recordBackendRequest(ctx, id, req),
                recordOutcome: (out) => recordBackendOutcome(ctx, id, out),
-@@ -377,8 +716,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -377,8 +717,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            }),
          );
          throwIfSearchAborted(signal);
@@ -5853,7 +5952,7 @@ index 7242a56..a440144 100644
        };
  
        // Fan out per variant (sequential — the limiter already parallelizes
-@@ -386,22 +725,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -386,22 +726,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        const perVariant = [];
        const allTelemetry = [];
        const allFailures = [];
@@ -5953,7 +6052,7 @@ index 7242a56..a440144 100644
          // PHASE 2 dedupe / PHASE 3 rerank (per variant list, pre-fusion).
          const strategy = opts.dedupStrategy === "url+title" ? "url+title" : "url";
          const deduped = dedupeSources(fold.collected, strategy);
-@@ -409,43 +821,119 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -409,43 +822,119 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          perVariant.push({ query: variantQuery, ordered, mergedContent: fold.mergedContent });
        }
  
@@ -6092,7 +6191,7 @@ index 7242a56..a440144 100644
            }
            // Multi-query fans every variant through every backend; cap the line
            // so the telemetry note cannot dwarf the results themselves.
-@@ -453,23 +941,15 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -453,23 +942,15 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            // labels (route6 P2); the raw text remains the fallback, and a
            // backend that just crossed the breaker threshold is annotated as
            // cooled on this same line.
@@ -6120,7 +6219,7 @@ index 7242a56..a440144 100644
          };
        }
  
-@@ -477,20 +957,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -477,20 +958,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        // 过滤后为空）时，原实现无条件落入下面的 throw，模型端拿到
        // `all enabled backends failed (0) - `（detail 空、计数自相矛盾），且丢弃已
        // 拿到的 mergedContent（如 Tavily 直答）。成功即空 → 正常返回空结果。
@@ -6155,7 +6254,7 @@ index 7242a56..a440144 100644
          return {
            sources: [],
            ...(emptyContent !== undefined ? { content: emptyContent } : {}),
-@@ -500,25 +985,49 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -500,25 +986,49 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
  
        // All attempted backends failed - synthesize one meaningful error that
        // names each backend's own reason so the caller (model or user) can act.
@@ -7291,10 +7390,10 @@ index 1afbbdc..21a8c09 100644
    return headers;
  }
 diff --git a/lib/util/failure-label.js b/lib/util/failure-label.js
-index 6b6184d..3009809 100644
+index 6b6184d..9e4e890 100644
 --- a/lib/util/failure-label.js
 +++ b/lib/util/failure-label.js
-@@ -1,12 +1,69 @@
+@@ -1,19 +1,81 @@
 -// util/failure-label.js — short user-facing classification of a backend
 -// failure for the telemetry line ("[websearch backends] ... searxng ✗...").
 -//
@@ -7312,11 +7411,14 @@ index 6b6184d..3009809 100644
 +import { RATE_LIMIT_CODE, QUOTA_CODE } from "./web-error.js";
 +
 +/** True when the error indicates a keyless permission refusal (needs a key,
-+ *  not a retry). The Firecrawl hosted MCP returns this as an isError result. */
++ *  not a retry). The Firecrawl hosted MCP returns this as an isError result; its
++ *  wording changed to a "daily limit without an account" pitch, so both the old
++ *  and the current phrase count. Keep the pattern to deterministic phrases:
++ *  bare "quota"/"anonymous" matched unrelated 200/402/503 bodies. */
 +export function keylessRejected(err) {
 +  if (err?.keylessRejected === true) return true;
 +  const s = String(err?.message ?? err);
-+  return /Anonymous keyless access is unavailable|keyless access is unavailable/i.test(s);
++  return /Anonymous keyless access is unavailable|keyless access is unavailable|daily limit without an account/i.test(s);
 +}
 +
 +/** True when the error is a rate limit or exhausted quota. */
@@ -7373,7 +7475,17 @@ index 6b6184d..3009809 100644
  
  /**
   * @param {string} id backend id (searxng gets a dedicated phrasing)
-@@ -25,9 +82,13 @@ export function failureLabel(id, raw) {
+  * @param {string} raw failure message (already truncated by the caller)
++ * @param {{status?: number, rateLimited?: boolean}} [diag] recorded outcome
++ *   classification, used when the message carries no HTTP status of its own
+  * @returns {string|undefined} short label, or undefined to keep the raw text
+  */
+-export function failureLabel(id, raw) {
++export function failureLabel(id, raw, diag) {
+   const m = String(raw ?? "");
+   if (m === "") return undefined;
+   if (/(invalid JSON|anti-bot|not a bot|antibot|captcha|challenge page|verifying your browser)/i.test(m)) {
+@@ -25,12 +87,23 @@ export function failureLabel(id, raw) {
    // Proxy/forwarder-path failures get their own class: the route5 incident
    // (harness EnvHttpProxyAgent hijacking the sidecar request) surfaced as a
    // generic "fetch failed", pointing the reader at DNS/TLS when the actual
@@ -7389,7 +7501,18 @@ index 6b6184d..3009809 100644
 +  if (/(fetch failed|connection refused|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|ETIMEDOUT|ECONNRESET|EPIPE|socket hang up|certificate|TLS)/i.test(m)) {
      return "network unreachable (DNS/TCP/TLS)";
    }
-   if (/HTTP 429|Too Many Requests|rate.?limit/i.test(m)) return "rate-limited (HTTP 429)";
+-  if (/HTTP 429|Too Many Requests|rate.?limit/i.test(m)) return "rate-limited (HTTP 429)";
++  // A hosted free tier can rate-limit with HTTP 200 + a flag, so the status
++  // code is not always part of the message. Only claim "(HTTP 429)" when the
++  // message or the recorded status actually says 429; otherwise say where the
++  // limit came from, so "wait" and "add a key" stay distinguishable.
++  if (/HTTP 429|Too Many Requests/i.test(m)) return "rate-limited (HTTP 429)";
++  if (diag?.status === 429) return "rate-limited (HTTP 429)";
++  if (diag?.rateLimited === true) return "rate-limited (free tier)";
++  if (/rate.?limit/i.test(m)) return "rate-limited (free tier)";
+   const s5 = /HTTP (5\d\d)/.exec(m);
+   if (s5) return "server error (HTTP " + s5[1] + ")";
+   const s4 = /HTTP (40[13]|\b403\b)/.exec(m);
 diff --git a/lib/util/log.js b/lib/util/log.js
 index ee2a966..3f3d94f 100644
 --- a/lib/util/log.js

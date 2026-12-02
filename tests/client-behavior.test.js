@@ -1321,7 +1321,8 @@ test("a failed credential read stays unknown and a later save clears it", async 
   const badges = flatten(component, props).filter((n) =>
     n.type === "span" && n.props.className === "wsc-badge" && n.props.children === "keyReadFailedBadge"
   );
-  assert.equal(badges.length, 12, "all keyed and optional badges say read failed");
+  // 9 required + 4 optional (searxng, exa, firecrawl, tinyfish).
+  assert.equal(badges.length, 13, "all keyed and optional badges say read failed");
   const checking = flatten(component, props).filter((n) =>
     n.type === "span" && n.props.className === "wsc-badge" && n.props.children === "keyChecking"
   );

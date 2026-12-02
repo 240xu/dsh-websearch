@@ -1,28 +1,43 @@
-# dsh-websearch v2.0.3 — user-side profile patch example
+# dsh-websearch — override example (NOT an install step)
 #
-# The plugin itself is registered by its own bundle manifest
-# (dsh.bundle in package.json + cordis.patch.yml at the repo root),
-# so after installing it there is NOTHING to add for the plugin row.
+# Installing the plugin is one command:
+#   dsh plugin --profile web add @240xu/dsh-websearch@<version>
+# The package declares `dsh.bundle.patch`, which already pins both official
+# `ctx.web` seams onto this plugin:
+#   - searchProvider: unified        (web_search -> aggregated provider)
+#   - fetchProvider:  unified-fetch  (web_fetch  -> egress-transport provider)
+# So a normal install needs NO manual profile edit.
 #
-# What you DO need in your profile patch: pin the built-in web_search
-# tool onto the unified provider and disable the superseded official one.
+# This file is the override recipe: use it when you want something other than
+# the defaults (the host's own provider, a pinned model, an older host).
 
+# 1. Optional: keep the host's DeepSeek search provider out of the way. Not
+#    required - `searchProvider: unified` already selects this plugin - but it
+#    removes the provider from the settings menu entirely.
 - id: web-search-deepseek
   name: '@deepseek-ai/dsh-web-search-deepseek'
   disabled: true
-# Loader patches replace a row's config wholesale, so restate every base key:
-# dropping `fetchProvider: http` makes web_fetch fail with WEB_PROVIDER_AMBIGUOUS.
+
+# 2. The web row. Loader patches REPLACE a row's `config` object wholesale
+#    (cordis-plugin-include applyPatches: last writer wins per top-level key),
+#    so every base key must be restated here. Dropping `fetchProvider` leaves
+#    several usable providers registered and web_fetch fails with
+#    WEB_PROVIDER_AMBIGUOUS.
 - id: web
   name: '@deepseek-ai/dsh-web'
   config:
     searchProvider: unified
     fetchProvider: unified-fetch
+    # Want the official fetcher back? Keep both keys, change this one:
+    #   fetchProvider: http              # plain fetch, no proxy support
+    #   fetchProvider: deepseek-fetch-api # DeepSeek's fetch API (needs a key)
+    # Want the host's official search back? Also change searchProvider, or
+    # remove this row entirely (the base bundle default is deepseek-official).
+    #
+    # Hosts older than the fetch seam: delete the `fetchProvider` line. An
+    # unknown config key fails the load; it is not silently skipped.
 
-# Install:
-#   dsh plugin --profile web add github:240xu/dsh-websearch
-# or (after npm publish):
-#   dsh plugin --profile web add @240xu/dsh-websearch
-#
-# Then open Settings -> Web Search to toggle backends, store API keys
-# (each field links straight to the provider's key dashboard), and tune
-# concurrency / timeouts.
+# 3. Egress routing for web_fetch is an environment variable, not a setting
+#    (the settings card must not be able to point traffic at an arbitrary
+#    proxy). Example for a host that is blocked direct but reachable proxied:
+#      DSH_EGRESS_HOST_PROXY="githubusercontent.com=http://127.0.0.1:7890"
