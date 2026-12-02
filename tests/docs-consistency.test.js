@@ -120,8 +120,10 @@ test("the release note and CHANGELOG agree on the test count", () => {
   // quoted in either document (e.g. "the header said 494/494") must not count.
   const noteCounts = [];
   for (const m of note.matchAll(/(\d{3,})\s*\/\s*\1/g)) noteCounts.push(Number(m[1]));
-  for (const m of note.matchAll(/→\s*(\d{3,})/g)) noteCounts.push(Number(m[1]));
-  const changelogCounts = [...latest.matchAll(/→\s*(\d{3,})/g)].map((m) => Number(m[1]));
+  // Only an arrow that follows count wording is a test total; prose like
+  // "→ 503 `admission unavailable`" is an HTTP status, not a suite size.
+  for (const m of note.matchAll(/(?:用例|测试|tests?|specs?)[^\n]{0,12}→\s*\**?(\d{3,})/gi)) noteCounts.push(Number(m[1]));
+  const changelogCounts = [...latest.matchAll(/(?:用例|测试|tests?|specs?)[^\n]{0,12}→\s*\**?(\d{3,})/gi)].map((m) => Number(m[1]));
   const distinct = new Set([...noteCounts, ...changelogCounts].filter((n) => n >= 200));
   assert.ok(distinct.size <= 1, `documents disagree on the test count: ${[...distinct].join(", ")}`);
 });
