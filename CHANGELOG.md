@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.42.1 - 2026-12-02
+
+独立复核（第二个 DSH 实例）在 2.42.0 上找到 1 个 P1、4 个 P2、3 个 P3，全部修复；无行为回退。
+
+- **[P1] 发布说明自相矛盾**：`docs/releases/2.42.0.md` 头部写 494/494，正文两处仍写 485；`CHANGELOG` 也写 485。
+  统一为 494（2.42.0 的真实值）。新增门禁：发布说明与 CHANGELOG 不得对测试计数各说各话。
+- **[P2] README 的 profile-only 表列了 20 个名字却说 19 个**：`customBackendErrors` 是 `customBackends` 的派生诊断，
+  **不是 Config 字段**。从字段表移出，改为脚注说明；门禁增加反向检查（表里每个名字都必须是 Config 字段）。
+- **[P2] 门禁只兑现一半承诺**：`docs-consistency` 原本只校验 27/19 两个数字，`47`/`28`/`74` 改成什么都能过；
+  架构树的"多余文件"方向也失效（提取器只认 `lib/` 前缀，真实树用的是裸文件名）。
+  现在五个数字全部解析并断言，架构树双向比对（漏列和多列都会失败）。
+- **[P2] `package.json` description 说 13 个后端**：英文枚举漏了 Ark 和 Perplexity、中文直接写"13 后端"，
+  与注册表的 15 个矛盾。修正为 15 并补齐枚举；门禁同时校验 README 与 npm 描述。
+- **[P2] git 里跟踪了 `node_modules` 符号链接**：fresh clone 会得到指向 `../repo/node_modules` 的悬空链接。
+  `git rm --cached node_modules`，并把 `node_modules`（无尾斜杠）加进 `.gitignore`。
+- **[P3] `exaApiKeyEnv` 描述说"留空"**：字段是 `.min(1)`，清空会被校验拒绝。改为"不配置该凭证"。
+- **[P3] Exa 限流提示硬编码 `EXA_API_KEY`**：用了自定义 `exaApiKeyEnv` 的用户会被指到错误的变量名。
+  现在提示使用 `resolveOptions` 传入的实际凭据名。
+- **[P3] README 对 MCP 握手的表述过度**：原写"对 Exa/Parallel/Firecrawl/TinyFish 都走 initialize 握手"，
+  实际前三个用 `skipInitialize` 的无状态单次 `tools/call`。改为分别说明两种模式。
+- 用例 494 → **496**（门禁新增 3 条断言），覆盖率维持 91.75/77.98/83.33。
+
 ## 2.42.0 - 2026-12-02
 
 行为修复 + 文档对齐。三处"一直在红"的运行时问题，加上一份自相矛盾的 README。

@@ -40,7 +40,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 ### 推荐：用 DSH 自带的 `dsh plugin`（不要用 npm）
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.42.0   # 换成你要的版本 / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.42.1   # 换成你要的版本 / profile
 # 然后重启 DSH 进程（JS 模块不会被热替换）
 ```
 
@@ -295,11 +295,12 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 
 ### profile-only 字段（19 个，不在面板）
 
+（另有一个派生诊断 `customBackendErrors`：`customBackends` 校验失败时的输出，只读、不是 Config 字段。）
+
 | 字段 | 为什么不在卡片 |
 |---|---|
 | `enabledBackends` | 由每后端开关派生；直接写裸列表会绕开开关语义 |
 | `searxngBaseURLs` | 多实例轮换：主实例失败时按序尝试、失败实例冷却 10 分钟 |
-| `customBackendErrors` | `customBackends` 校验的诊断输出（只读） |
 | `exaBaseURL` / `braveBaseURL` / `tavilyBaseURL` / `serperBaseURL` / `mojeekBaseURL` / `searxngBaseURL` / `deepseekBaseURL` / `anthropicBaseURL` / `openaiBaseURL` / `arkBaseURL` / `firecrawlBaseURL` / `tinyfishBaseURL` / `perplexityBaseURL` | 部署端点覆盖：私有网关、代理或 TLS sidecar。放在 profile 里，卡片就不能把某个后端指到任意主机 |
 | `deepseekModel` / `anthropicModel` / `openaiModel` / `arkModel` | 固定模型 id / 推理接入点（`ep-...`），属于部署事实 |
 
@@ -340,7 +341,7 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 - **Deterministic rerank (optional)**: query-term overlap scoring (title x3 / snippet x2 / URL x1); stable ties preserve fan-out priority — same input always yields the same order.
 - **Honest timeouts**: each backend runs under an internal abort controller merged into the caller signal; when only the internal timer fires, the failure is reclassified as WEB_PROVIDER_ERROR ("backend <id> timed out") instead of being masked as a user cancellation.
 - **Concurrency & Timeout Control**: `concurrency` (default 6) limits simultaneous calls; `backendTimeoutMs` (default 24s) caps each backend.
-- **Streamable-http MCP, custom handshake**: `lib/util/mcp-client.js` implements `initialize → notifications/initialized → tools/call` with `Mcp-Session-Id` header caching and `MCP-Protocol-Version` after initialization, against Exa, Parallel, Firecrawl and TinyFish — no dependency on the full MCP SDK.
+- **Streamable-http MCP, custom client**: `lib/util/mcp-client.js` implements both an `initialize → notifications/initialized → tools/call` session flow (`Mcp-Session-Id` header caching, `MCP-Protocol-Version`) and a stateless single `tools/call`. Exa, Parallel and Firecrawl use the stateless form (`skipInitialize`); TinyFish uses the session flow when a key is configured. No dependency on the full MCP SDK.
 - **Host-logger diagnostics**: each backend routes request/outcome through lib/util/log.js to the host logger (ctx.logger), best-effort and never thrown - deliberately NOT session events: the session event vocabulary is a closed set third-party plugins must not extend (an unknown envelope type makes the whole session log unreadable).
 
 ## Architecture | 架构

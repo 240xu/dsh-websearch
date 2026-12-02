@@ -57,21 +57,27 @@ test("exaRateLimited reads the structured flag, not the prose", () => {
   assert.equal(exaRateLimited({ _meta: { "ai.exa/rateLimited": "true" } }), false, "a string flag is not the documented boolean");
 });
 
-test("a free-tier limit becomes a routable rate-limit error, not a generic failure", async () => {
-  stubFetch(() => new Response(rateLimitedBody(), { status: 200, headers: okHeaders }));
-  const outcome = [];
-  await assert.rejects(
-    () => exaBackend.search({ query: "x", maxResults: 5, filters: {} }, undefined, {}, {
-      recordOutcome: (o) => outcome.push(o),
-    }),
-    (err) => {
-      assert.equal(err.code, RATE_LIMIT_CODE);
-      assert.equal(err.rateLimited, true);
-      assert.match(String(err.message), /EXA_API_KEY/, "the message must name the fix");
-      return true;
-    },
-  );
-  assert.equal(outcome[0].status, "error");
+test("a free-tier limit becomes a routable rate-limit error, and names the configured credential", async () => {
+  for (const [opts, expected] of [
+    [{ apiKeyEnv: "EXA_API_KEY" }, /EXA_API_KEY/],
+    [{}, /configure an Exa API key/],
+  ]) {
+    stubFetch(() => new Response(rateLimitedBody(), { status: 200, headers: okHeaders }));
+    const outcome = [];
+    await assert.rejects(
+      () => exaBackend.search({ query: "x", maxResults: 5, filters: {} }, undefined, opts, {
+        recordOutcome: (o) => outcome.push(o),
+      }),
+      (err) => {
+        assert.equal(err.code, RATE_LIMIT_CODE);
+        assert.equal(err.rateLimited, true);
+        assert.match(String(err.message), expected,
+          "the hint must name the credential the deployment actually uses");
+        return true;
+      },
+    );
+    assert.equal(outcome[0].status, "error");
+  }
 });
 
 test("the label says 'free tier' when no HTTP 429 exists anywhere", async () => {

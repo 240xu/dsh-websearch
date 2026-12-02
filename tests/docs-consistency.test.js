@@ -8,6 +8,12 @@
 //   - an architecture tree listing two test files that do not exist
 //   - a shipped example patch that still taught a superseded install
 //
+// It is deliberately bidirectional: every number in the README is checked
+// against the schema, and every entry of the architecture tree and the
+// profile-only table must map to something real (a 2.42.0 review found the
+// first version only checked "field exists in README", so a phantom file or a
+// phantom field slipped through).
+//
 // Run: node --test tests/docs-consistency.test.js
 
 import { test } from "node:test";
@@ -30,26 +36,59 @@ function settingsSection() {
   return README.slice(start, end);
 }
 
+/** The fenced architecture block (the `lib/` tree). */
+function architectureBlock() {
+  const start = README.indexOf("## Architecture | 架构");
+  assert.notEqual(start, -1, "the README Architecture heading moved; update this gate");
+  const fenceStart = README.indexOf("```", start);
+  const fenceEnd = README.indexOf("```", fenceStart + 3);
+  assert.notEqual(fenceStart, -1, "the Architecture section has no fenced tree");
+  return README.slice(fenceStart + 3, fenceEnd);
+}
+
 test("every Config field is named in the Settings section", () => {
   const slice = settingsSection();
   const missing = KEYS.filter((key) => !slice.includes(key));
   assert.deepEqual(missing, [], `Config fields the README never names: ${missing.join(", ")}`);
 });
 
-test("the Settings section states the real card/profile-only numbers", () => {
-  const { total, card, profileOnly } = accounting();
+test("the Settings section states every real accounting number", () => {
+  const { total, card, family, profileOnly } = accounting();
   const slice = settingsSection();
-  // The wording is "面板可编辑 <N> 个字段 … 其余 <M+28> 个字段"; assert the two
-  // numbers that exist so a schema change forces a README change.
-  const editable = /面板可编辑\s*(\d+)\s*个字段/.exec(slice);
-  assert.notEqual(editable, null, "Settings must state how many fields the card edits");
-  assert.equal(Number(editable[1]), card.length, "the card-editable count changed without updating the README");
+  const patterns = [
+    ["card-editable", /面板可编辑\s*(\d+)\s*个字段/, card.length],
+    ["remainder", /其余\s*[^0-9\n]{0,3}(\d+)\s*个字段/, total - card.length],
+    ["matrix-driven", /(\d+)\s*个由面板的每后端矩阵驱动/, family.length],
+    ["profile-only", /(\d+)\s*个是 profile-only/, profileOnly.length],
+    ["total", /全部\s*(\d+)\s*个\s*Config\s*字段/, total],
+  ];
+  for (const [name, re, expected] of patterns) {
+    const hit = re.exec(slice);
+    assert.notEqual(hit, null, `Settings must state the ${name} count`);
+    assert.equal(Number(hit[1]), expected,
+      `the README's ${name} number (${hit[1]}) disagrees with the schema (${expected})`);
+  }
+  assert.equal(card.length + family.length + profileOnly.length, total,
+    "the three groups no longer add up; update the README groups");
+});
 
-  const profile = /(\d+)\s*个是 profile-only/.exec(slice);
-  assert.notEqual(profile, null, "Settings must state how many fields are profile-only");
-  assert.equal(Number(profile[1]), profileOnly.length, "the profile-only count changed without updating the README");
-  assert.equal(card.length + 28 + profileOnly.length, total,
-    "the README's three groups no longer add up; update the per-backend family count");
+test("the profile-only table lists exactly the profile-only Config fields", () => {
+  const slice = settingsSection();
+  const start = slice.indexOf("### profile-only 字段");
+  assert.notEqual(start, -1, "the profile-only table moved; update this gate");
+  const end = slice.indexOf("\n### ", start + 3);
+  const table = slice.slice(start, end === -1 ? undefined : end);
+  const listed = new Set();
+  for (const line of table.split("\n")) {
+    if (!line.trimStart().startsWith("|")) continue;
+    for (const m of line.matchAll(/`([A-Za-z0-9]+)`/g)) listed.add(m[1]);
+  }
+  const { profileOnly } = accounting();
+  const phantom = [...listed].filter((key) => !KEYS.includes(key));
+  assert.deepEqual(phantom, [], `the profile-only table names non-Config fields: ${phantom.join(", ")}`);
+  const missing = profileOnly.filter((key) => !listed.has(key));
+  assert.deepEqual(missing, [], `profile-only fields missing from the table: ${missing.join(", ")}`);
+  assert.equal(listed.size, profileOnly.length, "the table size disagrees with the schema");
 });
 
 test("the pinned install version matches package.json, CHANGELOG and the release note", () => {
@@ -66,56 +105,75 @@ test("the pinned install version matches package.json, CHANGELOG and the release
   assert.equal(existsSync(note), true, `docs/releases/${version}.md is missing`);
 });
 
-test("the architecture tree lists exactly the lib modules on disk", () => {
-  const start = README.indexOf("## Architecture | 架构");
-  assert.notEqual(start, -1, "the README Architecture heading moved; update this gate");
-  const fenceStart = README.indexOf("```", start);
-  const fenceEnd = README.indexOf("```", fenceStart + 3);
-  const block = README.slice(fenceStart + 3, fenceEnd);
+test("the release note and CHANGELOG agree on the test count", () => {
+  // A 2.42.0 review found the release note saying 494/494 in its header and
+  // 485 twice in its body. The gate cannot know the true total from inside a
+  // test run, but it can require the two "authoritative" documents to at least
+  // agree with each other, which is the failure that actually shipped.
+  const version = PKG.version;
+  const latest = CHANGELOG.slice(0, CHANGELOG.indexOf("\n## ", CHANGELOG.indexOf("## ") + 1));
+  const notePath = new URL(`../docs/releases/${version}.md`, import.meta.url);
+  if (!existsSync(notePath)) return;
+  const note = readFileSync(notePath, "utf8");
+  // The release note states the current count in its header and body; the
+  // CHANGELOG entry states it as the target of a `A → B` arrow. History
+  // quoted in either document (e.g. "the header said 494/494") must not count.
+  const noteCounts = [];
+  for (const m of note.matchAll(/(\d{3,})\s*\/\s*\1/g)) noteCounts.push(Number(m[1]));
+  for (const m of note.matchAll(/→\s*(\d{3,})/g)) noteCounts.push(Number(m[1]));
+  const changelogCounts = [...latest.matchAll(/→\s*(\d{3,})/g)].map((m) => Number(m[1]));
+  const distinct = new Set([...noteCounts, ...changelogCounts].filter((n) => n >= 200));
+  assert.ok(distinct.size <= 1, `documents disagree on the test count: ${[...distinct].join(", ")}`);
+});
 
+test("the architecture tree matches the lib/ files on disk in both directions", () => {
+  const block = architectureBlock();
   const onDisk = new Set(
     readdirSync(new URL("../lib/", import.meta.url), { recursive: true })
       .filter((name) => typeof name === "string" && name.endsWith(".js"))
       .map((name) => `lib/${name.replaceAll("\\", "/")}`),
   );
-  // Two files are intentionally not listed: client.js is a generated bundle
-  // documented on its own line, and research-skill is folded into the skill
-  // prose. Everything else must appear.
-  const listed = new Set(
-    [...block.matchAll(/lib\/[A-Za-z0-9_./-]+\.js/g)].map((m) => m[0]),
-  );
-  // Backends are listed as bare names on one line; expand them from the registry.
-  for (const id of Object.keys(BACKENDS)) {
-    if (!/lib\/backends\//.test(block)) continue;
-    const module = `lib/backends/${id}.js`;
-    if (onDisk.has(module) && !listed.has(module) && !new RegExp(`${id}\\.js`).test(block)) {
-      assert.fail(`${module} exists but is not named in the architecture tree`);
+
+  // The tree is indented: a line ending in `/` opens a directory for the
+  // deeper lines, and a file line may name several modules after a comment.
+  const listed = new Set();
+  /** indentation -> directory prefix */
+  const dirs = new Map();
+  for (const raw of block.split("\n")) {
+    const indent = raw.match(/^\s*/)[0].length;
+    const text = raw.trim().replace(/#.*/, "").trim();
+    if (text === "") continue;
+    if (text.endsWith("/")) {
+      let parent = "";
+      for (const [depth, prefix] of dirs) if (depth < indent) parent = prefix;
+      dirs.set(indent, `${parent}${text}`);
+      continue;
+    }
+    if (text === "tests/") break;
+    let prefix = "";
+    for (const [depth, candidate] of dirs) if (depth < indent && candidate.length >= prefix.length) prefix = candidate;
+    for (const token of text.split(/\s+/)) {
+      if (!token.endsWith(".js")) continue;
+      const path = `${prefix}${token}`;
+      if (path.startsWith("lib/")) listed.add(path);
     }
   }
 
-  const missing = [...onDisk].filter((file) => !listed.has(file) && !new RegExp(`/${file.split("/").pop().replace(".js", "")}\\.js`).test(block) && !new RegExp(`\\b${file.split("/").pop()}\\b`).test(block));
+  const phantom = [...listed].filter((path) => !onDisk.has(path));
+  assert.deepEqual(phantom, [], `the README tree lists files that do not exist: ${phantom.join(", ")}`);
+  const missing = [...onDisk].filter((path) => !listed.has(path));
   assert.deepEqual(missing, [], `lib modules missing from the README tree: ${missing.join(", ")}`);
 
-  const phantom = [...listed].filter((file) => !onDisk.has(file));
-  assert.deepEqual(phantom, [], `the README tree lists files that do not exist: ${phantom.join(", ")}`);
-
-  // The two files that used to be listed but never existed.
   assert.equal(/tests\/parse\.test\.js/.test(README), false, "README still cites a nonexistent tests/parse.test.js");
   assert.equal(/tests\/provider\.test\.js/.test(README), false, "README still cites a nonexistent tests/provider.test.js");
 });
 
 test("the README does not hardcode test counts", () => {
-  // Every hardcoded "N/N pass" line went stale three times; the count now lives
-  // in CHANGELOG + the release note for that version.
   assert.equal(/\b\d+\s*\/\s*\d+\s*(?:pass|通过)/i.test(README), false, "README reintroduced a hardcoded test count");
   assert.equal(/\b\d+\+? tests pass\b/i.test(README), false, "README reintroduced a hardcoded test count");
 });
 
 test("the README never claims Mojeek authenticates with a header", () => {
-  // The vendor documents no Authorization header; the key rides in `api_key`.
-  // A stale sentence asserted the opposite for a whole release cycle.
-  // The stale sentence claimed the key moved to a header; the replacement says
-  // the opposite. Match the claim, not any line that happens to name both.
   const claimsHeader = /Mojeek[^\n]{0,60}(改走|switched to|uses|sends)[^\n]{0,40}Authorization/i.test(README);
   assert.equal(claimsHeader, false, "README claims Mojeek sends an Authorization header");
   assert.match(README, /api_key/i, "README must name the api_key query parameter");
@@ -124,15 +182,16 @@ test("the README never claims Mojeek authenticates with a header", () => {
   assert.match(mojeekModule, /searchParams\.set\("api_key"/);
 });
 
-test("the backend count in the README matches the registry", () => {
+test("the backend count matches in README and package.json", () => {
   const count = Object.keys(BACKENDS).length;
   const words = { 11: ["eleven", "十一"], 13: ["thirteen", "十三"], 15: ["fifteen", "十五"] };
   const [en, zh] = words[count] ?? [];
-  if (en === undefined) {
-    assert.fail(`README states a backend count in words; add ${count} to this table`);
-  }
+  if (en === undefined) assert.fail(`add ${count} to this word table`);
   assert.ok(README.includes(`${en} backends`), `README does not say "${en} backends" (${count} registered)`);
   assert.ok(README.includes(`${zh}后端`), `README does not say "${zh}后端" (${count} registered)`);
+  // The npm landing page one-liner is the first thing a user reads.
+  assert.ok(PKG.description.includes(`${count} backends`), `package.json description does not say "${count} backends"`);
+  assert.ok(PKG.description.includes(`${count} 后端`), `package.json description does not say "${count} 后端"`);
 });
 
 test("the shipped example patch documents overrides, not an install", () => {

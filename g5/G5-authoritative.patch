@@ -315,7 +315,7 @@ index 8a0213a..8950c96 100644
  
      const source = { url };
 diff --git a/lib/backends/exa.js b/lib/backends/exa.js
-index 3c94ace..aa1133d 100644
+index 3c94ace..9b85e5f 100644
 --- a/lib/backends/exa.js
 +++ b/lib/backends/exa.js
 @@ -1,32 +1,34 @@
@@ -398,7 +398,7 @@ index 3c94ace..aa1133d 100644
        toolName: EXA_TOOL,
        body: args,
        headers: {},
-@@ -59,23 +59,36 @@ export const exaBackend = {
+@@ -59,23 +59,39 @@ export const exaBackend = {
  
      let result;
      try {
@@ -419,7 +419,10 @@ index 3c94ace..aa1133d 100644
 +    if (exaRateLimited(result)) {
 +      // Structured flag first: the label must not claim an HTTP 429 that never
 +      // happened, and the breaker may cool this backend like any other limit.
-+      const message = "Exa free-tier rate limit (wait for the window to reset, or set EXA_API_KEY)";
++      const keyHint = backendOpts.apiKeyEnv
++        ? `or configure ${backendOpts.apiKeyEnv}`
++        : "or configure an Exa API key";
++      const message = `Exa free-tier rate limit (wait for the window to reset, ${keyHint})`;
 +      hooks.recordOutcome?.({ status: "error", message });
 +      // HarnessError only consumes `cause`; attach the routable flag afterwards.
 +      const err = new WebError(message, RATE_LIMIT_CODE);
@@ -439,7 +442,7 @@ index 3c94ace..aa1133d 100644
      hooks.recordOutcome?.({ status: "ok", count: sources.length });
  
      return { sources, content: undefined, truncated: false };
-@@ -83,7 +96,7 @@ export const exaBackend = {
+@@ -83,7 +99,7 @@ export const exaBackend = {
  };
  
  export function parseExaResult(result, maxResults) {
@@ -448,7 +451,7 @@ index 3c94ace..aa1133d 100644
    if (typeof text !== "string" || text.length === 0) return [];
    const blocks = text.split("\n\n---\n\n");
    const sources = [];
-@@ -95,8 +108,9 @@ export function parseExaResult(result, maxResults) {
+@@ -95,8 +111,9 @@ export function parseExaResult(result, maxResults) {
      if (title) source.title = title.trim();
      const published = matchField(block, /^Published:\s*(.+)$/m);
      if (published) source.publishedAt = published.trim();
@@ -460,7 +463,7 @@ index 3c94ace..aa1133d 100644
      sources.push(source);
      if (sources.length >= maxResults) break;
    }
-@@ -108,13 +122,17 @@ function matchField(block, re) {
+@@ -108,13 +125,17 @@ function matchField(block, re) {
    return m ? m[1].trim() : undefined;
  }
  
@@ -4419,7 +4422,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 549b13b..57a25d5 100644
+index 549b13b..c33b8ef 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -4701,7 +4704,7 @@ index 549b13b..57a25d5 100644
 +  // Optional: both backends work keyless. Supplying a key only raises the
 +  // hosted tier's limits (and for TinyFish activates the session handshake).
 +  exaApiKeyEnv: z.string().role("credential-ref").pattern(/^[A-Za-z_][A-Za-z0-9_]*$/).min(1).default(DEFAULT_KEY_ENV.exa)
-+    .description("Exa 可选的凭证引用（留空走匿名免费层，受共享出口 IP 限额；填入后限流按你的账号计）"),
++    .description("Exa 可选的凭证引用（不配置该凭证即走匿名免费层，受共享出口 IP 限额；配置后限流按你的账号计）"),
 +  firecrawlApiKeyEnv: z.string().role("credential-ref").pattern(/^[A-Za-z_][A-Za-z0-9_]*$/).min(1).default(DEFAULT_KEY_ENV.firecrawl)
 +    .description("Firecrawl API key credential reference (optional; blank uses the hosted keyless tier)"),
 +  tinyfishApiKeyEnv: z.string().role("credential-ref").pattern(/^[A-Za-z_][A-Za-z0-9_]*$/).min(1).default(DEFAULT_KEY_ENV.tinyfish)
