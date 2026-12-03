@@ -23,12 +23,12 @@ import { resolveHostMcpServer } from "../lib/index.js";
 /* ---------------------------------------------------------------- */
 
 /** A manager-shaped ctx: config.servers is a volatile accessor with .get(). */
-function managerCtx(servers, { throws = false } = {}) {
+function managerCtx(servers, { throws = false, listed = [] } = {}) {
   return {
     get(name) {
       if (name !== "mcpManager") return undefined;
       if (throws) throw new Error('cannot get property "connection.authentication" without inject');
-      return { config: { servers: { get: () => servers } } };
+      return { config: { servers: { get: () => servers } }, list: () => listed.map((n) => ({ name: n, configured: false })) };
     },
   };
 }
@@ -58,7 +58,7 @@ test("connector reuse rejects what cannot serve a remote backend", () => {
     ["privateHost", /DNS hostname|private host/],
     ["templated", /host template/],
     ["noUrl", /no URL/],
-    ["missing", /no host MCP connector named/],
+    ["missing", /no host MCP connector named .*configured:/],
   ];
   for (const [name, pattern] of cases) {
     const outcome = resolveHostMcpServer(ctx, name);
@@ -493,4 +493,20 @@ test("a custom backend declared as text parses the same blocks at search time", 
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test("a composition-registered connector is explained, not reported missing", () => {
+  // This profile contributes open-design and chrome-devtools as `mcp-server-*`
+  // rows. They appear in the connector list but never in `config.servers`, so a
+  // plain "not found" would look like a typo when the name is visibly correct.
+  const ctx = managerCtx({}, { listed: ["open-design", "chrome-devtools"] });
+  const outcome = resolveHostMcpServer(ctx, "open-design");
+  assert.equal(outcome.ok, false);
+  assert.match(String(outcome.error), /registered by a composition row/);
+  assert.match(String(outcome.error), /declare an endpoint instead/);
+
+  assert.match(String(resolveHostMcpServer(ctx, "ghost").error), /no connector has been added/);
+
+  const some = managerCtx({ team: { transport: "streamable-http", url: "https://mcp.example.com/mcp" } });
+  assert.match(String(resolveHostMcpServer(some, "other").error), /configured: team/);
 });

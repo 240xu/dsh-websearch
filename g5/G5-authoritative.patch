@@ -4548,6 +4548,167 @@ index 0000000..c3af75b
 +    },
 +  };
 +}
+diff --git a/lib/custom/text.js b/lib/custom/text.js
+new file mode 100644
+index 0000000..861c5fd
+--- /dev/null
++++ b/lib/custom/text.js
+@@ -0,0 +1,155 @@
++// custom/text.js — read a record list rendered as labeled text blocks.
++//
++// MCP search servers commonly answer with markdown rather than JSON:
++//
++//   Title: DeepSeek Harness
++//   URL: https://www.deepseek.com/en/harness/
++//   Published: N/A
++//   Highlights:
++//     - first point
++//
++//   ---
++//
++//   Title: …
++//
++// Exa, TinyFish and several other hosted servers all use this family of shapes.
++// The grammar is regular enough to read generically: a label line is
++// `Name: value`, an indented or unprefixed line continues the previous value,
++// and a line of three or more dashes separates records. Which labels carry the
++// URL, title, snippet and date is the same question the JSON path asks, so the
++// same five mapping fields answer it — the field names are line labels here.
++//
++// @module lib/custom/text.js
++
++/** A label line: `Name: value`, name at most 40 characters, no leading bullet. */
++const LABEL_RE = /^([A-Za-z][A-Za-z0-9 _-]{0,39}):[ \t]*(.*)$/;
++/** Record separator: a line holding nothing but three or more dashes. */
++const SEPARATOR_RE = /\n[ \t]*-{3,}[ \t]*\n/;
++/** A value that is an http(s) URL. */
++const URL_VALUE_RE = /^https?:\/\/\S+$/i;
++
++/**
++ * Parse labeled blocks into field maps.
++ * @param {string} text
++ * @returns {Array<Record<string,string>>}
++ */
++export function parseTextBlocks(text) {
++  const blocks = String(text ?? "").split(SEPARATOR_RE);
++  const records = [];
++  for (const block of blocks) {
++    const fields = {};
++    let label;
++    for (const line of block.split("\n")) {
++      const match = LABEL_RE.exec(line);
++      if (match !== null) {
++        label = match[1].trim();
++        fields[label] = match[2];
++        continue;
++      }
++      // Continuation: keep raw lines so a multi-line snippet survives, but do
++      // not let a block's leading blank lines become content.
++      if (label !== undefined) fields[label] += "\n" + line;
++    }
++    const trimmed = Object.fromEntries(
++      Object.entries(fields).map(([key, value]) => [key, String(value).replace(/\s+$/, "")]),
++    );
++    if (Object.keys(trimmed).length > 0) records.push(trimmed);
++  }
++  return records;
++}
++
++/** The first non-empty line of a value, with a leading markdown bullet removed. */
++function firstLine(value) {
++  const line = String(value ?? "")
++    .split("\n")
++    .map((part) => part.trim())
++    .find((part) => part !== "" && part !== "-");
++  return line === undefined ? undefined : line.replace(/^[-*]\s+/, "");
++}
++
++/**
++ * Find the label whose values are URLs across the records.
++ * @param {Array<Record<string,string>>} records
++ * @returns {string|undefined}
++ */
++function urlLabelOf(records) {
++  const labels = new Set(records.flatMap((record) => Object.keys(record)));
++  for (const label of labels) {
++    const values = records.map((record) => record[label]).filter((value) => typeof value === "string");
++    if (values.length > 0 && values.some((value) => URL_VALUE_RE.test(value.trim()))) return label;
++  }
++  return undefined;
++}
++
++/**
++ * Detect a labeled-text record list and derive the five mapping labels.
++ *
++ * The mapping field names are reused as line labels, so a custom backend saved
++ * from this answer reads the same declaration shape as a JSON one.
++ *
++ * @param {string} text - the tool's text payload.
++ * @param {number} [sampleSize] - records to consider.
++ * @returns {{ records: Array<Record<string,string>>, mapping: object, count: number }|undefined}
++ */
++export function detectTextRecords(text, sampleSize = 5) {
++  const records = parseTextBlocks(text);
++  if (records.length === 0) return undefined;
++  const sample = records.slice(0, Math.max(1, sampleSize));
++  const urlLabel = urlLabelOf(sample);
++  // Without a URL-bearing label this is prose, not a record list.
++  if (urlLabel === undefined) return undefined;
++
++  const other = (candidates, fallback) => {
++    for (const candidate of candidates) {
++      if (sample.some((record) => typeof record[candidate] === "string" && record[candidate].trim() !== "")) return candidate;
++    }
++    const labels = new Set(sample.flatMap((record) => Object.keys(record)));
++    const pattern = candidates === TITLE_LABELS ? /(title|name|headline|heading|label)/i
++      : candidates === DATE_LABELS ? /(date|published|pdate|updated|time)/i
++        : /(highlight|snippet|description|summary|content|text|abstract|excerpt|body)/i;
++    return [...labels].find((label) => pattern.test(label)) ?? fallback;
++  };
++
++  const mapping = {
++    format: "text",
++    resultsPath: "",
++    urlField: urlLabel,
++    titleField: other(TITLE_LABELS, "Title"),
++    snippetField: other(SNIPPET_LABELS, "Text"),
++    dateField: other(DATE_LABELS, "Date"),
++  };
++  const usable = sample.filter((record) => URL_VALUE_RE.test(String(record[urlLabel] ?? "").trim()));
++  return { records: records.slice(0, sampleSize), mapping, count: usable.length };
++}
++
++const TITLE_LABELS = ["Title", "Name", "Headline", "Heading", "Label"];
++const SNIPPET_LABELS = ["Highlights", "Snippet", "Description", "Summary", "Text", "Content", "Abstract"];
++const DATE_LABELS = ["Published", "Date", "PublishedAt", "Updated", "Time"];
++
++/**
++ * Map labeled-text records onto the web seam's source records.
++ * @param {Array<Record<string,string>>} records
++ * @param {object} def - normalized custom backend (its `*Field` names are labels).
++ * @param {number} maxResults
++ * @returns {Array<{url:string,title?:string,snippet?:string,publishedAt?:string}>}
++ */
++export function textSourcesFromRecords(records, def, maxResults) {
++  const sources = [];
++  for (const record of records) {
++    if (sources.length >= maxResults) break;
++    const raw = record[def.urlField];
++    const url = typeof raw === "string" ? raw.trim() : "";
++    if (!/^https?:\/\//i.test(url)) continue;
++    const title = firstLine(record[def.titleField]);
++    const snippet = firstLine(record[def.snippetField]);
++    const date = firstLine(record[def.dateField]);
++    sources.push({
++      url,
++      ...(title !== undefined && title !== "" ? { title: title.slice(0, 300) } : {}),
++      ...(snippet !== undefined && snippet !== "" ? { snippet: snippet.slice(0, 800) } : {}),
++      // "N/A" is what several servers print for a missing field; not a date.
++      ...(date !== undefined && date !== "" && !/^n\/?a$/i.test(date) ? { publishedAt: date } : {}),
++    });
++  }
++  return sources;
++}
 diff --git a/lib/health.js b/lib/health.js
 index 4e54f1a..549db25 100644
 --- a/lib/health.js
@@ -4860,7 +5021,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 549b13b..7e80a7f 100644
+index 549b13b..b6f7ef8 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -5231,7 +5392,7 @@ index 549b13b..7e80a7f 100644
    breakerEnabled: "后端熔断器",
    breakerThreshold: "熔断阈值（连续失败次数）",
    breakerCooldownMs: "熔断冷却时长（毫秒）",
-@@ -278,8 +414,78 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
+@@ -278,8 +414,105 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
   * serves its NEXT search with. Key resolution: credentialRef -> credentials
   * service -> env.
   */
@@ -5289,7 +5450,34 @@ index 549b13b..7e80a7f 100644
 +  }
 +  const entry = servers[name];
 +  if (entry === undefined || entry === null || typeof entry !== "object") {
-+    return { ok: false, error: `no host MCP connector named "${name}"` };
++    // `config.servers` holds the connectors added from the connector page — the
++    // ones an operator can edit and whose URL is therefore readable here. A
++    // server contributed by a composition row (this profile registers two that
++    // way) exists only in the manager's private registration map, which no
++    // service method exposes with its endpoint. Naming that difference beats
++    // "not found", because the operator can see the server in the connector
++    // list and would otherwise think the name is wrong.
++    let registered = false;
++    try {
++      const manager = typeof ctx?.get === "function" ? ctx.get("mcpManager") : undefined;
++      const listed = typeof manager?.list === "function" ? manager.list() : [];
++      registered = Array.isArray(listed) && listed.some((view) => view?.name === name);
++    } catch {
++      // The hint is advisory; failing to read it must not change the error.
++    }
++    if (registered) {
++      return {
++        ok: false,
++        error: `connector "${name}" is registered by a composition row, and its endpoint is not readable through the connector config — add it from the connector page, or declare an endpoint instead`,
++      };
++    }
++    const known = Object.keys(servers);
++    return {
++      ok: false,
++      error: known.length === 0
++        ? `no connector named "${name}": no connector has been added from the connector page yet`
++        : `no host MCP connector named "${name}" (configured: ${known.slice(0, 8).join(", ")})`,
++    };
 +  }
 +  if (entry.transport !== "streamable-http") {
 +    return { ok: false, error: `connector "${name}" is ${String(entry.transport)}, and a stdio server cannot serve a remote search backend` };
@@ -5311,7 +5499,7 @@ index 549b13b..7e80a7f 100644
    let enabledBackends = [];
  
    if (config?.enabledBackends && config.enabledBackends.length > 0) {
-@@ -287,20 +493,9 @@ export function resolveOptions(ctx, config) {
+@@ -287,20 +520,9 @@ export function resolveOptions(ctx, config) {
    }
  
    if (enabledBackends.length === 0) {
@@ -5335,7 +5523,7 @@ index 549b13b..7e80a7f 100644
    }
  
    if (enabledBackends.length === 0) {
-@@ -316,8 +511,22 @@ export function resolveOptions(ctx, config) {
+@@ -316,8 +538,22 @@ export function resolveOptions(ctx, config) {
    if (enabledBackends.length === 0) {
      enabledBackends = [...DEFAULT_ENABLED];
    }
@@ -5358,7 +5546,7 @@ index 549b13b..7e80a7f 100644
    const backends = {};
    for (const id of ALL_BACKENDS) {
      const keyEnvName = config?.[`${id}ApiKeyEnv`] ?? DEFAULT_KEY_ENV[id];
-@@ -328,9 +537,18 @@ export function resolveOptions(ctx, config) {
+@@ -328,9 +564,18 @@ export function resolveOptions(ctx, config) {
        baseURL: config?.[`${id}BaseURL`] ?? DEFAULT_BASE_URLS[id],
        model: config?.[`${id}Model`] ?? DEFAULT_MODELS[id],
        ...(id === "tavily" ? { searchDepth: config?.tavilySearchDepth ?? "basic" } : {}),
@@ -5378,7 +5566,7 @@ index 549b13b..7e80a7f 100644
        resolveApiKey: async () => {
          const credentials = ctx.get("credentials");
          if (credentials !== undefined) return (await credentials.resolve(ref))?.value;
-@@ -340,33 +558,123 @@ export function resolveOptions(ctx, config) {
+@@ -340,33 +585,123 @@ export function resolveOptions(ctx, config) {
      };
    }
  
@@ -5519,7 +5707,7 @@ index 549b13b..7e80a7f 100644
      backends,
      ctx,
    };
-@@ -407,11 +715,28 @@ export function apply(ctx, config) {
+@@ -407,11 +742,28 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -5553,7 +5741,7 @@ index 549b13b..7e80a7f 100644
    });
  
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -433,10 +758,9 @@ export function apply(ctx, config) {
+@@ -433,10 +785,9 @@ export function apply(ctx, config) {
      ctx,
      resolveOptions: () => resolveOptions(ctx, current()),
      backends: BACKENDS,
@@ -5567,7 +5755,7 @@ index 549b13b..7e80a7f 100644
      history: {
        record: (entry) => {
          if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -447,6 +771,47 @@ export function apply(ctx, config) {
+@@ -447,6 +798,47 @@ export function apply(ctx, config) {
  
    ctx.web.registerSearchProvider(provider);
  
@@ -5615,7 +5803,7 @@ index 549b13b..7e80a7f 100644
    // Read-only health route: webServer is an optional, late-mounted host
    // service (same pattern as dsh-chat-import's panel routes). Headless / CI
    // profiles never mount it and the callback simply never runs. The route
-@@ -460,26 +825,71 @@ export function apply(ctx, config) {
+@@ -460,26 +852,71 @@ export function apply(ctx, config) {
          return undefined;
        }
      };

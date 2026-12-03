@@ -4893,7 +4893,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 99230ce..7e80a7f 100644
+index 99230ce..b6f7ef8 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -5256,7 +5256,7 @@ index 99230ce..7e80a7f 100644
    breakerEnabled: "后端熔断器",
    breakerThreshold: "熔断阈值（连续失败次数）",
    breakerCooldownMs: "熔断冷却时长（毫秒）",
-@@ -280,8 +414,78 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
+@@ -280,8 +414,105 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
   * serves its NEXT search with. Key resolution: credentialRef -> credentials
   * service -> env.
   */
@@ -5314,7 +5314,34 @@ index 99230ce..7e80a7f 100644
 +  }
 +  const entry = servers[name];
 +  if (entry === undefined || entry === null || typeof entry !== "object") {
-+    return { ok: false, error: `no host MCP connector named "${name}"` };
++    // `config.servers` holds the connectors added from the connector page — the
++    // ones an operator can edit and whose URL is therefore readable here. A
++    // server contributed by a composition row (this profile registers two that
++    // way) exists only in the manager's private registration map, which no
++    // service method exposes with its endpoint. Naming that difference beats
++    // "not found", because the operator can see the server in the connector
++    // list and would otherwise think the name is wrong.
++    let registered = false;
++    try {
++      const manager = typeof ctx?.get === "function" ? ctx.get("mcpManager") : undefined;
++      const listed = typeof manager?.list === "function" ? manager.list() : [];
++      registered = Array.isArray(listed) && listed.some((view) => view?.name === name);
++    } catch {
++      // The hint is advisory; failing to read it must not change the error.
++    }
++    if (registered) {
++      return {
++        ok: false,
++        error: `connector "${name}" is registered by a composition row, and its endpoint is not readable through the connector config — add it from the connector page, or declare an endpoint instead`,
++      };
++    }
++    const known = Object.keys(servers);
++    return {
++      ok: false,
++      error: known.length === 0
++        ? `no connector named "${name}": no connector has been added from the connector page yet`
++        : `no host MCP connector named "${name}" (configured: ${known.slice(0, 8).join(", ")})`,
++    };
 +  }
 +  if (entry.transport !== "streamable-http") {
 +    return { ok: false, error: `connector "${name}" is ${String(entry.transport)}, and a stdio server cannot serve a remote search backend` };
@@ -5336,7 +5363,7 @@ index 99230ce..7e80a7f 100644
    let enabledBackends = [];
  
    if (config?.enabledBackends && config.enabledBackends.length > 0) {
-@@ -289,20 +493,9 @@ export function resolveOptions(ctx, config) {
+@@ -289,20 +520,9 @@ export function resolveOptions(ctx, config) {
    }
  
    if (enabledBackends.length === 0) {
@@ -5360,7 +5387,7 @@ index 99230ce..7e80a7f 100644
    }
  
    if (enabledBackends.length === 0) {
-@@ -318,8 +511,22 @@ export function resolveOptions(ctx, config) {
+@@ -318,8 +538,22 @@ export function resolveOptions(ctx, config) {
    if (enabledBackends.length === 0) {
      enabledBackends = [...DEFAULT_ENABLED];
    }
@@ -5383,7 +5410,7 @@ index 99230ce..7e80a7f 100644
    const backends = {};
    for (const id of ALL_BACKENDS) {
      const keyEnvName = config?.[`${id}ApiKeyEnv`] ?? DEFAULT_KEY_ENV[id];
-@@ -336,8 +543,12 @@ export function resolveOptions(ctx, config) {
+@@ -336,8 +570,12 @@ export function resolveOptions(ctx, config) {
            : [],
        } : {}),
        safeSearch: config?.safeSearch !== false,
@@ -5397,7 +5424,7 @@ index 99230ce..7e80a7f 100644
        resolveApiKey: async () => {
          const credentials = ctx.get("credentials");
          if (credentials !== undefined) return (await credentials.resolve(ref))?.value;
-@@ -347,33 +558,123 @@ export function resolveOptions(ctx, config) {
+@@ -347,33 +585,123 @@ export function resolveOptions(ctx, config) {
      };
    }
  
@@ -5538,7 +5565,7 @@ index 99230ce..7e80a7f 100644
      backends,
      ctx,
    };
-@@ -414,11 +715,28 @@ export function apply(ctx, config) {
+@@ -414,11 +742,28 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -5572,7 +5599,7 @@ index 99230ce..7e80a7f 100644
    });
  
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -440,10 +758,9 @@ export function apply(ctx, config) {
+@@ -440,10 +785,9 @@ export function apply(ctx, config) {
      ctx,
      resolveOptions: () => resolveOptions(ctx, current()),
      backends: BACKENDS,
@@ -5586,7 +5613,7 @@ index 99230ce..7e80a7f 100644
      history: {
        record: (entry) => {
          if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -454,6 +771,47 @@ export function apply(ctx, config) {
+@@ -454,6 +798,47 @@ export function apply(ctx, config) {
  
    ctx.web.registerSearchProvider(provider);
  
@@ -5634,7 +5661,7 @@ index 99230ce..7e80a7f 100644
    // Read-only health route: webServer is an optional, late-mounted host
    // service (same pattern as dsh-chat-import's panel routes). Headless / CI
    // profiles never mount it and the callback simply never runs. The route
-@@ -467,26 +825,71 @@ export function apply(ctx, config) {
+@@ -467,26 +852,71 @@ export function apply(ctx, config) {
          return undefined;
        }
      };

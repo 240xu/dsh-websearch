@@ -40,7 +40,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 ### 推荐：用 DSH 自带的 `dsh plugin`（不要用 npm）
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.43.1   # 换成你要的版本 / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.43.2   # 换成你要的版本 / profile
 # 然后重启 DSH 进程（JS 模块不会被热替换）
 ```
 
@@ -319,6 +319,11 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 两种方式互斥（同时写会报错）。复用连接器时只接受 `streamable-http` + 公网 HTTPS：`stdio` 服务器（本地命令）
 不能作为远程搜索后端；连接器请求头里若用了宿主模板（`{{credential:…}}`），会明确提示改用 `authRef`——
 模板由宿主展开，本插件原样转发只会把字面量发给服务器。
+
+**`server` 只认「连接器页面里添加的」服务器。** 那类条目落在宿主的 `servers` 配置里，端点可读。
+由 profile/composition 的 `mcp-server-*` 行注册的服务器（本 profile 的 `open-design`、`chrome-devtools` 就是）
+只存在于宿主私有的注册表里，任何服务方法都不暴露它们的端点——所以指向它们会得到明确解释
+（「由 composition 注册，端点不可读，请从连接器页面添加或改用 endpoint」），而不是含糊的「找不到」。
 
 ### 探测端点（「探测端点」按钮）
 
