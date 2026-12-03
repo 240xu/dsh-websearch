@@ -1849,7 +1849,7 @@ index 88dc8c3..f8f71ad 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..948d02a 100644
+index 783cbe6..c91994b 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -8,11 +8,12 @@ window.__ModuleLoader__.load({
@@ -3031,7 +3031,7 @@ index 783cbe6..948d02a 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,181 +1202,629 @@ window.__ModuleLoader__.load({
+@@ -472,181 +1202,632 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -3570,6 +3570,9 @@ index 783cbe6..948d02a 100644
 +					if (payload.mapping !== undefined) {
 +						if (typeof entry.tool !== "string" || entry.tool === "") entry.tool = payload.tool;
 +						if (payload.stateless === true && entry.stateless === undefined) entry.stateless = true;
++						// A labeled-text server needs its format recorded, otherwise
++						// the parser looks for a JSON array that never arrives.
++						if (payload.mapping.format === "text" && entry.format === undefined) entry.format = "text";
 +						for (const key of mappingFields) {
 +							if (typeof entry[key] !== "string") entry[key] = payload.mapping[key];
 +						}
@@ -3788,7 +3791,7 @@ index 783cbe6..948d02a 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -672,12 +1850,15 @@ window.__ModuleLoader__.load({
+@@ -672,12 +1853,15 @@ window.__ModuleLoader__.load({
  				ctx.get("connection"),
  				ctx.get("remote"),
  			);
@@ -3805,7 +3808,7 @@ index 783cbe6..948d02a 100644
  				} catch (_noEventFace) { /* this build does not forward that event */ }
  			}
  			// Re-read when another client saves this namespace (settings document
-@@ -705,22 +1886,25 @@ window.__ModuleLoader__.load({
+@@ -705,22 +1889,25 @@ window.__ModuleLoader__.load({
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });
@@ -3843,10 +3846,10 @@ index 783cbe6..948d02a 100644
  
 diff --git a/lib/custom/inspect.js b/lib/custom/inspect.js
 new file mode 100644
-index 0000000..b1a2bee
+index 0000000..bfee7c8
 --- /dev/null
 +++ b/lib/custom/inspect.js
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,259 @@
 +// custom/inspect.js — discover an MCP endpoint's contract before saving it.
 +//
 +// The custom-backend declaration used to ask for eleven fields, five of which
@@ -3860,6 +3863,7 @@ index 0000000..b1a2bee
 +
 +import { mcpCall, mcpListTools, mcpText } from "../util/mcp-client.js";
 +import { invalidEndpointReason, staticHeaders } from "./mcp.js";
++import { detectTextRecords } from "./text.js";
 +
 +const MAX_TOOLS = 64;
 +const DEFAULT_TIMEOUT_MS = 12_000;
@@ -3979,6 +3983,26 @@ index 0000000..b1a2bee
 +}
 +
 +/**
++ * Derive a mapping from either a JSON payload or a labeled-text rendering.
++ *
++ * Search servers split into two families: those that emit a JSON envelope and
++ * those that render one record per labeled block. Both answer the same five
++ * questions, so one mapping describes both — the field names are JSON keys in
++ * the first case and line labels in the second, and `format` says which.
++ *
++ * @param {unknown} payload - parsed JSON, or the raw text when parsing failed.
++ * @param {number} [sampleSize]
++ * @returns {{ mapping: object, count: number }|undefined}
++ */
++export function inferAnyMapping(payload, sampleSize = 5) {
++  if (typeof payload === "string") {
++    const detected = detectTextRecords(payload, sampleSize);
++    return detected === undefined ? undefined : { mapping: detected.mapping, count: detected.count };
++  }
++  return inferMapping(payload, sampleSize);
++}
++
++/**
 + * The result payload of one MCP tool call, read the way the backend reads it.
 + * @param {unknown} result
 + * @returns {unknown}
@@ -3986,7 +4010,9 @@ index 0000000..b1a2bee
 +export function payloadOf(result) {
 +  const structured = result?.structuredContent;
 +  if (structured !== undefined) return structured;
-+  try { return JSON.parse(mcpText(result) || "{}"); } catch { return undefined; }
++  const text = mcpText(result) || "";
++  if (text === "") return undefined;
++  try { return JSON.parse(text); } catch { return text; }
 +}
 +
 +/**
@@ -4074,7 +4100,7 @@ index 0000000..b1a2bee
 +      deadlineMs: timeoutMs,
 +    });
 +    const payload = payloadOf(result);
-+    const inferred = inferMapping(payload);
++    const inferred = inferAnyMapping(payload);
 +    if (inferred === undefined) {
 +      return { ...base, tool, note: `tool "${tool}" returned no array of objects with an http(s) URL` };
 +    }
@@ -4085,10 +4111,10 @@ index 0000000..b1a2bee
 +}
 diff --git a/lib/custom/mcp.js b/lib/custom/mcp.js
 new file mode 100644
-index 0000000..e397608
+index 0000000..c3af75b
 --- /dev/null
 +++ b/lib/custom/mcp.js
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,305 @@
 +// custom/mcp.js — a config-declared MCP search backend.
 +//
 +// This is deliberately narrow: a trusted HTTPS MCP endpoint, one named tool,
@@ -4099,6 +4125,7 @@ index 0000000..e397608
 +import { isUnknownToolError, mcpCall, mcpListTools, mcpText } from "../util/mcp-client.js";
 +import { invalidBaseURL } from "../util/base-url.js";
 +import { throwIfSearchAborted } from "../util/abort.js";
++import { parseTextBlocks, textSourcesFromRecords } from "./text.js";
 +
 +const ID_RE = /^[a-z][a-z0-9-]{1,31}$/;
 +const TOOL_RE = /^[A-Za-z0-9_.-]{1,80}$/;
@@ -4207,12 +4234,15 @@ index 0000000..e397608
 +    }
 +    if (Object.keys(fields).length !== 4) continue;
 +    const timeoutMs = Number(item.timeoutMs);
++    // `text` reads one record per labeled block; anything else is the JSON
++    // envelope the plugin has always accepted.
++    const format = item.format === "text" ? "text" : "json";
 +    defs.push({
 +      id, label, endpoint, tool, authRef, server,
 +      ...(headers === undefined ? {} : { headers }),
 +      enabled: item.enabled === true,
 +      stateless: item.stateless === true,
-+      queryArg, limitArg, resultsPath,
++      queryArg, limitArg, resultsPath, format,
 +      timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(Math.max(timeoutMs, 500), 60_000) : 15_000,
 +      ...fields,
 +    });
@@ -4241,6 +4271,11 @@ index 0000000..e397608
 + * @returns {Array<{url:string,title?:string,snippet?:string,publishedAt?:string}>}
 + */
 +export function customSourcesFromResult(result, def, maxResults) {
++  if (def.format === "text") {
++    const text = mcpText(result, "\n\n---\n\n");
++    if (typeof text !== "string" || text === "") return [];
++    return textSourcesFromRecords(parseTextBlocks(text), def, maxResults);
++  }
 +  let data = result?.structuredContent;
 +  if (data === undefined) {
 +    try { data = JSON.parse(mcpText(result) || "{}"); } catch { data = undefined; }
@@ -4384,6 +4419,167 @@ index 0000000..e397608
 +      return { sources };
 +    },
 +  };
++}
+diff --git a/lib/custom/text.js b/lib/custom/text.js
+new file mode 100644
+index 0000000..861c5fd
+--- /dev/null
++++ b/lib/custom/text.js
+@@ -0,0 +1,155 @@
++// custom/text.js — read a record list rendered as labeled text blocks.
++//
++// MCP search servers commonly answer with markdown rather than JSON:
++//
++//   Title: DeepSeek Harness
++//   URL: https://www.deepseek.com/en/harness/
++//   Published: N/A
++//   Highlights:
++//     - first point
++//
++//   ---
++//
++//   Title: …
++//
++// Exa, TinyFish and several other hosted servers all use this family of shapes.
++// The grammar is regular enough to read generically: a label line is
++// `Name: value`, an indented or unprefixed line continues the previous value,
++// and a line of three or more dashes separates records. Which labels carry the
++// URL, title, snippet and date is the same question the JSON path asks, so the
++// same five mapping fields answer it — the field names are line labels here.
++//
++// @module lib/custom/text.js
++
++/** A label line: `Name: value`, name at most 40 characters, no leading bullet. */
++const LABEL_RE = /^([A-Za-z][A-Za-z0-9 _-]{0,39}):[ \t]*(.*)$/;
++/** Record separator: a line holding nothing but three or more dashes. */
++const SEPARATOR_RE = /\n[ \t]*-{3,}[ \t]*\n/;
++/** A value that is an http(s) URL. */
++const URL_VALUE_RE = /^https?:\/\/\S+$/i;
++
++/**
++ * Parse labeled blocks into field maps.
++ * @param {string} text
++ * @returns {Array<Record<string,string>>}
++ */
++export function parseTextBlocks(text) {
++  const blocks = String(text ?? "").split(SEPARATOR_RE);
++  const records = [];
++  for (const block of blocks) {
++    const fields = {};
++    let label;
++    for (const line of block.split("\n")) {
++      const match = LABEL_RE.exec(line);
++      if (match !== null) {
++        label = match[1].trim();
++        fields[label] = match[2];
++        continue;
++      }
++      // Continuation: keep raw lines so a multi-line snippet survives, but do
++      // not let a block's leading blank lines become content.
++      if (label !== undefined) fields[label] += "\n" + line;
++    }
++    const trimmed = Object.fromEntries(
++      Object.entries(fields).map(([key, value]) => [key, String(value).replace(/\s+$/, "")]),
++    );
++    if (Object.keys(trimmed).length > 0) records.push(trimmed);
++  }
++  return records;
++}
++
++/** The first non-empty line of a value, with a leading markdown bullet removed. */
++function firstLine(value) {
++  const line = String(value ?? "")
++    .split("\n")
++    .map((part) => part.trim())
++    .find((part) => part !== "" && part !== "-");
++  return line === undefined ? undefined : line.replace(/^[-*]\s+/, "");
++}
++
++/**
++ * Find the label whose values are URLs across the records.
++ * @param {Array<Record<string,string>>} records
++ * @returns {string|undefined}
++ */
++function urlLabelOf(records) {
++  const labels = new Set(records.flatMap((record) => Object.keys(record)));
++  for (const label of labels) {
++    const values = records.map((record) => record[label]).filter((value) => typeof value === "string");
++    if (values.length > 0 && values.some((value) => URL_VALUE_RE.test(value.trim()))) return label;
++  }
++  return undefined;
++}
++
++/**
++ * Detect a labeled-text record list and derive the five mapping labels.
++ *
++ * The mapping field names are reused as line labels, so a custom backend saved
++ * from this answer reads the same declaration shape as a JSON one.
++ *
++ * @param {string} text - the tool's text payload.
++ * @param {number} [sampleSize] - records to consider.
++ * @returns {{ records: Array<Record<string,string>>, mapping: object, count: number }|undefined}
++ */
++export function detectTextRecords(text, sampleSize = 5) {
++  const records = parseTextBlocks(text);
++  if (records.length === 0) return undefined;
++  const sample = records.slice(0, Math.max(1, sampleSize));
++  const urlLabel = urlLabelOf(sample);
++  // Without a URL-bearing label this is prose, not a record list.
++  if (urlLabel === undefined) return undefined;
++
++  const other = (candidates, fallback) => {
++    for (const candidate of candidates) {
++      if (sample.some((record) => typeof record[candidate] === "string" && record[candidate].trim() !== "")) return candidate;
++    }
++    const labels = new Set(sample.flatMap((record) => Object.keys(record)));
++    const pattern = candidates === TITLE_LABELS ? /(title|name|headline|heading|label)/i
++      : candidates === DATE_LABELS ? /(date|published|pdate|updated|time)/i
++        : /(highlight|snippet|description|summary|content|text|abstract|excerpt|body)/i;
++    return [...labels].find((label) => pattern.test(label)) ?? fallback;
++  };
++
++  const mapping = {
++    format: "text",
++    resultsPath: "",
++    urlField: urlLabel,
++    titleField: other(TITLE_LABELS, "Title"),
++    snippetField: other(SNIPPET_LABELS, "Text"),
++    dateField: other(DATE_LABELS, "Date"),
++  };
++  const usable = sample.filter((record) => URL_VALUE_RE.test(String(record[urlLabel] ?? "").trim()));
++  return { records: records.slice(0, sampleSize), mapping, count: usable.length };
++}
++
++const TITLE_LABELS = ["Title", "Name", "Headline", "Heading", "Label"];
++const SNIPPET_LABELS = ["Highlights", "Snippet", "Description", "Summary", "Text", "Content", "Abstract"];
++const DATE_LABELS = ["Published", "Date", "PublishedAt", "Updated", "Time"];
++
++/**
++ * Map labeled-text records onto the web seam's source records.
++ * @param {Array<Record<string,string>>} records
++ * @param {object} def - normalized custom backend (its `*Field` names are labels).
++ * @param {number} maxResults
++ * @returns {Array<{url:string,title?:string,snippet?:string,publishedAt?:string}>}
++ */
++export function textSourcesFromRecords(records, def, maxResults) {
++  const sources = [];
++  for (const record of records) {
++    if (sources.length >= maxResults) break;
++    const raw = record[def.urlField];
++    const url = typeof raw === "string" ? raw.trim() : "";
++    if (!/^https?:\/\//i.test(url)) continue;
++    const title = firstLine(record[def.titleField]);
++    const snippet = firstLine(record[def.snippetField]);
++    const date = firstLine(record[def.dateField]);
++    sources.push({
++      url,
++      ...(title !== undefined && title !== "" ? { title: title.slice(0, 300) } : {}),
++      ...(snippet !== undefined && snippet !== "" ? { snippet: snippet.slice(0, 800) } : {}),
++      // "N/A" is what several servers print for a missing field; not a date.
++      ...(date !== undefined && date !== "" && !/^n\/?a$/i.test(date) ? { publishedAt: date } : {}),
++    });
++  }
++  return sources;
 +}
 diff --git a/lib/health.js b/lib/health.js
 index 4e54f1a..549db25 100644
@@ -4697,7 +4893,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 99230ce..c3a68dd 100644
+index 99230ce..7e80a7f 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -5228,7 +5424,7 @@ index 99230ce..c3a68dd 100644
 +    customBackendFields[backend.id] = {
 +      endpoint: def.endpoint, server: def.server, tool: def.tool, authRef: def.authRef,
 +      headers: def.headers,
-+      queryArg: def.queryArg, limitArg: def.limitArg, resultsPath: def.resultsPath,
++      queryArg: def.queryArg, limitArg: def.limitArg, resultsPath: def.resultsPath, format: def.format,
 +      urlField: def.urlField, titleField: def.titleField,
 +      snippetField: def.snippetField, dateField: def.dateField,
 +      timeoutMs: def.timeoutMs, stateless: def.stateless,

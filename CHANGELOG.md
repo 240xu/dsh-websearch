@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.43.1 - 2026-12-03
+
+2.43.0 的探测在**真实端点**上暴露了一个缺口：Exa 这类服务器根本不说 JSON。
+
+- **[Fix] 探测认不出带标签的文本服务器**：对 `https://mcp.exa.ai/mcp` 探测时，工具列表拿得到
+  （`web_search_exa` / `web_fetch_exa`），但结果推导返回「no array of objects with an http(s) URL」——
+  因为 Exa 返回的是 markdown 文本块（`Title:` / `URL:` / `Published:` / `Highlights:` + `- 要点`，
+  块间 `---`），`JSON.parse` 直接失败。现在新增 `lib/custom/text.js`：按标签行解析成记录、
+  自动识别承载 URL 的标签，把五个映射字段解释成**行标签**并记下 `format: "text"`。
+- **[Feature] 自定义后端支持 `format: "text"`**：声明可以读文本块服务器。同一份声明形状同时覆盖 JSON 与文本，
+  只是字段名从「JSON 键」变成「行标签」。`Published: N/A` 这类占位不会被当成日期；摘要取第一个非空要点。
+- 实测（本机，真实端点）：
+  - `inspectEndpoint("https://mcp.exa.ai/mcp")` → `tool: web_search_exa`、`stateless: true`、
+    `format: text`、`urlField: URL`、`count: 5`；
+  - 把该探测结果直接生成声明后搜索「deepseek harness」→ 3 条结果，标题/URL/摘要/发布日期齐全
+    （`datacamp.com` 那条带 `2026-08-20T13:15:00.000Z`）。
+- 用例 521 → **526**；`lib/custom/text.js` 覆盖率 100.00 行 / 83.64 分支。
+
 ## 2.43.0 - 2026-12-02
 
 自定义 MCP 后端：从「手写 11 个字段」变成「指向官方连接器 + 一键探测」。

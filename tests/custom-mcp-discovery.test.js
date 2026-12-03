@@ -13,7 +13,8 @@ import {
   staticHeaders,
   createCustomMcpBackend,
 } from "../lib/custom/mcp.js";
-import { inferMapping, findResultArray, inspectEndpoint, payloadOf } from "../lib/custom/inspect.js";
+import { inferMapping, inferAnyMapping, findResultArray, inspectEndpoint, payloadOf } from "../lib/custom/inspect.js";
+import { detectTextRecords, parseTextBlocks, textSourcesFromRecords } from "../lib/custom/text.js";
 import { registerInspectRoute } from "../lib/inspect-api.js";
 import { resolveHostMcpServer } from "../lib/index.js";
 
@@ -172,10 +173,13 @@ test("inference falls back to conventional keys instead of inventing paths", () 
   assert.equal(mapping.dateField, "date");
 });
 
-test("payloadOf reads structuredContent before JSON text", () => {
+test("payloadOf prefers structuredContent, then JSON, then the raw text", () => {
   assert.deepEqual(payloadOf({ structuredContent: { results: [{ url: "https://a/1" }] } }), { results: [{ url: "https://a/1" }] });
   assert.deepEqual(payloadOf({ content: [{ type: "text", text: "{\"results\":[]}" }] }), { results: [] });
-  assert.equal(payloadOf({ content: [{ type: "text", text: "not json" }] }), undefined);
+  // A labeled-text server has no JSON at all; handing back the text lets the
+  // text detector read it instead of reporting "no mapping".
+  assert.equal(payloadOf({ content: [{ type: "text", text: "Title: A\nURL: https://a/1" }] }), "Title: A\nURL: https://a/1");
+  assert.equal(payloadOf({ content: [] }), undefined);
 });
 
 /* ---------------------------------------------------------------- */
@@ -391,4 +395,102 @@ test("the inspect route resolves a connector name instead of demanding a URL", a
   const both = await callRoute(handler, JSON.stringify({ server: "team", endpoint: "https://mcp.example.com/mcp" }));
   assert.equal(both.code, 400);
   assert.match(String(both.payload.error), /not both/);
+});
+
+/* ---------------------------------------------------------------- */
+/* labeled-text servers (Exa, TinyFish and friends)                  */
+/* ---------------------------------------------------------------- */
+
+test("a labeled-text record list is detected and mapped by label", () => {
+  // The exact shape mcp.exa.ai returns from web_search_exa: markdown blocks, not JSON.
+  const text = [
+    "Title: DeepSeek Harness | Explore the limits of intelligence",
+    "URL: https://www.deepseek.com/en/harness/",
+    "Published: N/A",
+    "Author: N/A",
+    "Highlights:",
+    "  - Everyday tasks, coding, or your own harness.",
+    "  - More text here.",
+    "",
+    "---",
+    "",
+    "Title: Second result",
+    "URL: https://example.com/2",
+    "Published: 2025-01-02",
+    "Highlights:",
+    "  - A second point.",
+  ].join("\n");
+  const detected = detectTextRecords(text);
+  assert.equal(detected.records.length, 2);
+  assert.equal(detected.count, 2);
+  assert.deepEqual(detected.mapping, {
+    format: "text", resultsPath: "", urlField: "URL", titleField: "Title",
+    snippetField: "Highlights", dateField: "Published",
+  });
+  const sources = textSourcesFromRecords(detected.records, detected.mapping, 5);
+  assert.equal(sources.length, 2);
+  assert.equal(sources[0].title, "DeepSeek Harness | Explore the limits of intelligence");
+  assert.equal(sources[0].snippet, "Everyday tasks, coding, or your own harness.");
+  assert.equal(sources[0].publishedAt, undefined, "N/A is not a date");
+  assert.equal(sources[1].publishedAt, "2025-01-02");
+});
+
+test("prose without a URL-bearing label is not mistaken for a record list", () => {
+  assert.equal(detectTextRecords("Just a paragraph.\n\n---\n\nAnother paragraph."), undefined);
+  assert.equal(detectTextRecords(""), undefined);
+  assert.equal(detectTextRecords("Title: nothing here\nAuthor: nobody"), undefined);
+});
+
+test("inferAnyMapping covers both families with one shape", () => {
+  const json = inferAnyMapping({ results: [{ url: "https://a/1", title: "A" }] });
+  assert.equal(json.mapping.resultsPath, "results");
+  assert.equal(json.mapping.format, undefined, "a JSON mapping keeps the schema default");
+
+  const text = inferAnyMapping("Title: T\nURL: https://a/1\nHighlights:\n  - s");
+  assert.equal(text.mapping.format, "text");
+  assert.equal(text.mapping.urlField, "URL");
+  assert.equal(text.count, 1);
+
+  assert.equal(inferAnyMapping("nope"), undefined);
+});
+
+test("discovery reads a labeled-text tool through the real payload path", async () => {
+  const text = "Title: A\nURL: https://a.example/1\nHighlights:\n  - point";
+  const outcome = await inspectEndpoint(
+    { endpoint: "https://mcp.example.com/mcp" },
+    {
+      listTools: async () => ["web_search_exa"],
+      callTool: async () => ({ content: [{ type: "text", text }] }),
+      signal: AbortSignal.timeout(2000),
+    },
+  );
+  assert.equal(outcome.ok, true);
+  assert.equal(outcome.tool, "web_search_exa");
+  assert.equal(outcome.mapping.format, "text");
+  assert.equal(outcome.mapping.urlField, "URL");
+  assert.equal(outcome.count, 1);
+});
+
+test("a custom backend declared as text parses the same blocks at search time", async () => {
+  const original = globalThis.fetch;
+  const text = "Title: A\nURL: https://a.example/1\nPublished: 2025-03-04\nHighlights:\n  - point one\n\n---\n\nTitle: B\nURL: https://b.example/2\nHighlights:\n  - point two";
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    jsonrpc: "2.0", id: 2, result: { content: [{ type: "text", text }] },
+  }), { status: 200, headers: { "content-type": "application/json", "mcp-session-id": "s" } });
+  try {
+    const backend = createCustomMcpBackend({
+      id: "exa-like", label: "Exa-like", endpoint: "https://mcp.example.com/mcp", tool: "search",
+      format: "text", stateless: true, authRef: "",
+      queryArg: "query", limitArg: "max_results", resultsPath: "",
+      urlField: "URL", titleField: "Title", snippetField: "Highlights", dateField: "Published", timeoutMs: 5000,
+      enabled: true,
+    }, {});
+    const { sources } = await backend.search({ query: "q", maxResults: 5, filters: {} }, undefined, {}, {});
+    assert.equal(sources.length, 2);
+    assert.equal(sources[0].url, "https://a.example/1");
+    assert.equal(sources[0].publishedAt, "2025-03-04");
+    assert.equal(sources[1].snippet, "point two");
+  } finally {
+    globalThis.fetch = original;
+  }
 });

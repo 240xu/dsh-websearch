@@ -86,3 +86,77 @@ date/published/pdate…）。没有可信数组就返回 `note` 而不是编一�
 卡片侧另有 2 条行为测试：按钮把探测结果写进草稿且**不**保存；条目完整时按钮禁用。
 
 用例 497 → 521。
+
+---
+
+## 7. 真实端点验证发现的缺口：文本块服务器（2.43.1）
+
+2.43.0 的探测在合成的 JSON 形状上全绿，但**第一次打真实端点就暴露了设计缺口**。
+
+### 实测
+
+```
+POST /api/unified-search/mcp-inspect  {"endpoint":"https://mcp.exa.ai/mcp"}
+-> {"ok":true,"tools":["web_search_exa","web_fetch_exa"],"stateless":true,
+    "tool":"web_search_exa",
+    "note":"tool \"web_search_exa\" returned no array of objects with an http(s) URL"}
+```
+
+工具列表与握手模式都推导对了，**结果映射不行**。直接看原始响应：
+
+```
+result keys: [ 'content' ]            <- 没有 structuredContent
+content types: [ 'text' ]
+mcpText head: "Title: DeepSeek Harness | Explore the limits of intelligence\nURL: https://..."
+not JSON: Unexpected token 'T'
+```
+
+Exa 的 `web_search_exa` 返回 **markdown 文本块**，不是 JSON：
+
+```
+Title: …
+URL: https://…
+Published: N/A
+Author: N/A
+Highlights:
+  - 要点
+
+---
+```
+
+内置 `lib/backends/exa.js` 的 `parseExaResult` 早就处理这个形状，但：
+**自定义后端只能读 JSON，探测也只认 JSON**——所以「最可能被配置成自定义后端的服务器」恰好是探测帮不上的那类。
+
+### 修法：把文本块也当成一等公民
+
+新增 `lib/custom/text.js`，通用解析（不绑定 Exa）：
+
+- 标签行 `Name: value`（名字 ≤ 40 字符、不以 `-` 开头，避免把要点当成标签）；
+- 续行并入上一个值；`---` 独占一行即记录分隔（`\n\n---\n\n` 与 `\n---\n` 都覆盖）；
+- 自动找「值形如 http(s) URL」的标签 → `urlField`；没有就判为散文，**不编映射**；
+- 五个映射字段复用为**行标签**，并返回 `format: "text"`；
+- `Published: N/A` 不写进 `publishedAt`；摘选取第一个非空要点。
+
+声明新增 `format: "text" | "json"`（默认 json），`customSourcesFromResult` 按它分派。
+`payloadOf` 在 JSON 解析失败时返回原文而不是 `undefined`，让文本检测有机会读到。
+
+### 端到端复验（真实端点）
+
+探测 → 生成声明 → 真实搜索：
+
+```
+inspectEndpoint("https://mcp.exa.ai/mcp")
+  -> tool web_search_exa, stateless true, format text, urlField URL, count 5
+
+search("deepseek harness") -> 3 sources
+  - DeepSeek Harness | Explore the limits of intelligence  deepseek.com/en/harness/   (无日期)
+  - deepseek-ai/deepseek-harness                           github.com/deepseek-ai/…  (无日期)
+  - DeepSeek Harness Tutorial: …                           datacamp.com/…            2026-08-20T13:15:00.000Z
+```
+
+### 教训
+
+- **合成形状全绿不等于能用**：2.43.0 的 22 条测试都基于我以为的形状；第一次打真端点就返回 `note`。
+  发布前对**真实第三方端点**跑一次探测，比再加十条合成用例有效。
+- 内置后端已有的解析器是一份**关于真实形状的文档**：写通用能力时应先对照它，而不是照着想象设计。
+- 探测返回 `note` 而不是报错的设计是对的——它让「推导不出来」变成可见的事实，而不是伪装成成功。

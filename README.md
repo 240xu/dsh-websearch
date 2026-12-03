@@ -40,7 +40,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 ### 推荐：用 DSH 自带的 `dsh plugin`（不要用 npm）
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.43.0   # 换成你要的版本 / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.43.1   # 换成你要的版本 / profile
 # 然后重启 DSH 进程（JS 模块不会被热替换）
 ```
 
@@ -303,6 +303,17 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
   tool: "search"
   enabled: true
   authRef: "TEAM_KEY"        # 可选；空 = 免 Key
+
+# 方式三：服务器返回文本块而不是 JSON（Exa/TinyFish 形状）
+- id: exa-like
+  label: "Exa-like MCP"
+  endpoint: "https://mcp.example.com/mcp"
+  tool: "web_search_exa"
+  format: "text"             # 五个字段此时是行标签
+  urlField: "URL"
+  titleField: "Title"
+  snippetField: "Highlights"
+  dateField: "Published"
 ```
 
 两种方式互斥（同时写会报错）。复用连接器时只接受 `streamable-http` + 公网 HTTPS：`stdio` 服务器（本地命令）
@@ -318,7 +329,11 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 1. 校验端点（公网 HTTPS，与保存时同一套规则）；
 2. 列工具，先试无状态单次 `tools/call`，失败再试 `initialize` 会话握手——**哪种通就记下 `stateless`**，不用猜；
 3. 挑工具：显式给的优先，否则名字里含 `search/query/find` 的那个，只有一个候选时就用它；多个候选会提示你选；
-4. 跑一次样例调用，自动推导上面五个字段（按「有 http(s) URL 的最长数组」+ 常见键名命中）。
+4. 跑一次样例调用，自动推导上面五个字段。两种响应家族都认：
+   - **JSON 信封**：取「含 http(s) URL 的最长对象数组」（深度 ≤ 4），按常见键名命中标题/摘要/日期；
+   - **带标签的文本块**：形如 `Title: …` / `URL: …` / `Published: …` / `Highlights:` 加 `- 要点`，
+     块之间用 `---` 分隔——Exa、TinyFish 这类托管服务器都是这个形状。此时五个字段变成**行标签**，
+     并自动记下 `format: "text"`（`Published: N/A` 不会被当成日期）。
 
 探测**不写配置**：结果只填进待保存的草稿，仍然要点「保存」。一次探测最多一次列表 + 一次调用，都在超时预算内。
 `tool` 名写错时错误会附上服务端实际暴露的工具名（`available tools: search, fetch, …`），探测结果缓存 10 分钟。
@@ -412,6 +427,7 @@ lib/
   custom/
     mcp.js                 # config-declared MCP backends (explicit endpoint or host connector)
     inspect.js             # endpoint discovery: tools, handshake mode, result mapping
+    text.js                # labeled-text record lists (Exa/TinyFish-shaped servers)
   backends/
     exa.js parallel.js ddg.js searxng.js firecrawl.js tinyfish.js   # MCP / scrape / meta
     brave.js tavily.js serper.js mojeek.js perplexity.js            # REST search APIs
