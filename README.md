@@ -40,8 +40,24 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 ### 推荐：用 DSH 自带的 `dsh plugin`（不要用 npm）
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.43.2   # 换成你要的版本 / profile
-# 然后重启 DSH 进程（JS 模块不会被热替换）
+dsh plugin --profile web add @240xu/dsh-websearch@2.43.3   # 换成你要的版本 / profile
+# 然后重启 DSH 进程（JS 模块与 client bundle 都不会被热替换）
+```
+
+**装之前先确认这个版本真的已经在 npm 上了**——刚发布时 CDN 和镜像可能还没到位：
+
+```bash
+npm view @240xu/dsh-websearch version --registry=https://registry.npmjs.org
+```
+
+`dsh plugin` 读的是 profile 配的源（通常是 npmmirror）。若报「latest 还是上一版」而官方源已有新版，
+是镜像还没同步；依次尝试：先触发镜像同步
+（`curl -X PUT https://registry.npmmirror.com/-/package/@240xu/dsh-websearch/syncs -d '{}'`），
+再删 pnpm 元数据缓存（`~/.cache/pnpm/v12/metadata/<registry>/@240xu/dsh-websearch.jsonl`），
+仍不行就显式换源（`--registry` 必须放在包名之后，走 pnpm 透传）：
+
+```bash
+dsh plugin --profile web add @240xu/dsh-websearch@2.43.3 --registry=https://registry.npmjs.org
 ```
 
 `dsh plugin` 是 DSH 的官方安装入口。它内部调用 pnpm，但补上了 npm 和裸 `pnpm add` 都没有的东西：
@@ -81,10 +97,27 @@ dsh plugin --profile web add @240xu/dsh-websearch@<新版本>
 **验收**：
 
 ```bash
+# 1. 装进去的真的是你要的版本吗
+node -p "require(process.env.HOME+'/.dsh/profiles/web/node_modules/@240xu/dsh-websearch/package.json').version"
+# 2. 在 bundle 列表里吗（不在就不会加载）
 node -e "console.log(require(process.env.HOME+'/.dsh/profiles/web/package.json').dsh.profile.bundles)"   # 含 @240xu/dsh-websearch
-ls ~/.dsh/profiles/web/node_modules/@deepseek-ai/* 2>/dev/null | wc -l                                   # 应为 0（不该有宿主包副本）
+# 3. 没有两份 Cordis（有副本 = `Context` 类不相等，插件能力落进另一个容器）
+ls -d ~/.dsh/profiles/web/node_modules/cordis \
+      ~/.dsh/profiles/web/node_modules/@deepseek-ai/cordis 2>/dev/null | wc -l   # 应为 0
+# 4. 装配里有本插件这一层
 dsh --profile web --dump-config | grep '^# == @240xu/dsh-websearch'
 ```
+
+第 3 条只查 `cordis` 本体，因为**真正致命的是它**。第三方插件（本机的
+`dsh-subagent-*`）把 `@deepseek-ai/{cosmokit,schemastery,dsh-brand,dsh-sdk-protocol,dsh-tool-subagent}`
+写成硬依赖，所以 profile 里会有这些同名副本——这是已知且可接受的，**不等于** npm 污染：
+
+```bash
+ls -d ~/.dsh/profiles/web/node_modules/@deepseek-ai/* 2>/dev/null | xargs -n1 basename
+# 本机实测：cosmokit dsh-brand dsh-sdk-protocol dsh-subagent-claude-code dsh-subagent-codex dsh-tool-subagent schemastery
+```
+
+注意别用 `ls ~/.dsh/profiles/web/node_modules/@deepseek-ai/*` 数个数——它列出的是**目录内容**（本机 68），不是包数（7）。
 
 ### 手工方式：仅在无法使用 `dsh plugin` 时（离线 / CI / 嵌入式）
 
