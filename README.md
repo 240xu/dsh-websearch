@@ -40,7 +40,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 ### 推荐：用 DSH 自带的 `dsh plugin`（不要用 npm）
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.43.3   # 换成你要的版本 / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.43.4   # 换成你要的版本 / profile
 # 然后重启 DSH 进程（JS 模块与 client bundle 都不会被热替换）
 ```
 
@@ -57,7 +57,7 @@ npm view @240xu/dsh-websearch version --registry=https://registry.npmjs.org
 仍不行就显式换源（`--registry` 必须放在包名之后，走 pnpm 透传）：
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.43.3 --registry=https://registry.npmjs.org
+dsh plugin --profile web add @240xu/dsh-websearch@2.43.4 --registry=https://registry.npmjs.org
 ```
 
 `dsh plugin` 是 DSH 的官方安装入口。它内部调用 pnpm，但补上了 npm 和裸 `pnpm add` 都没有的东西：
@@ -397,23 +397,50 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 ## 选可用的后端 | Choosing backends that work from your egress
 
 聚合器的价值取决于「至少一个后端真的能返回」。**同一个后端在不同出口下结果完全不同**，而默认开启的四个免 Key 后端
-并不保证在你的机器上可用。本机（上海移动家宽，直连）2026-12-02 实测：
+并不保证在你的机器上可用。
+
+下表是 **2026-12-04 逐个后端单独调用**的结果（关闭缓存、每次全新查询，直接调 `BACKENDS[id].search()`，
+不是聚合遥测的一行）。本机 = 上海移动家宽：
 
 | 后端 | 直连 | 走 HK 代理 | 结论 |
 |---|---|---|---|
-| `exa` | 可用（匿名层**偶发**限流，HTTP 200 + `_meta.ai.exa/rateLimited`） | 可用 | 可用；常有 Key 的话更稳 |
-| `parallel` | 可用 | 可用 | 可用 |
-| `ddg` | **超时**（10 s 无响应） | 返回 anomaly 挑战页（0 条结果） | 本机不可用 |
-| `searxng`（默认 `searx.be`） | **超时** | 返回 HTML（非 JSON） | 本机不可用；换可达实例或自建 |
-| `firecrawl` | 免 Key 日限额已耗尽（`isError`，非 429） | 同 | 需 Key |
-| `tinyfish` | 可用 | 可用 | 可用 |
+| `exa` | **OK** 5 条 / 0.9 s | 可用 | 可用（匿名层偶发限流：HTTP 200 + `_meta.ai.exa/rateLimited`） |
+| `parallel` | **OK** 5 条 / 1.7 s | 可用 | 可用 |
+| `firecrawl` | **OK** 5 条 / 2.4 s | 可用 | **按日限额**，用完当天才转 `needs a key`；次日恢复 |
+| `tinyfish` | **OK** 5 条 / 9.3 s | 可用 | 可用（30/min），偏慢 |
+| `ddg` | 超时（10 s 无响应） | **HTTP 202 + 反爬挑战页**（"Select all squares containing a duck"，0 条结果） | 本机不可用；换代理也绕不过 |
+| `searxng`（默认 `searx.be`） | 超时 | 200 但返回 **"Verifying your browser…"** 拦截页，非 JSON | 本机不可用；见下方实例实测 |
+
+**SearXNG 公开实例现状（2026-12-04 实测 7 个，全部拿不到 JSON）**：
+
+| 实例 | 结果 |
+|---|---|
+| `searx.be` | 200，Anubis 式 "Verifying your browser" 拦截页 |
+| `search.inetol.net` | 200，"Security check - Substation" 拦截页 |
+| `baresearch.org` | 200，"Making sure you're not a bot!" 拦截页 |
+| `searx.tiekoetter.com` / `priv.au` / `paulgo.io` / `search.hbubli.cc` | 429（限流） |
+| `searxng.world` / `searx.stream` | 连不上 |
+
+⇒ **公开 SearXNG 的 JSON API 实际上已经不可用了**，`searxngBaseURL` 只有指向**你自己部署的实例**才有意义。
+
+**这两个失败是外部原因，不是解析器坏了**（同一轮验证）：
+
+```bash
+# searxng：把真实形状的 JSON 喂给后端
+→ CODE-OK  2 sources  https://example.com/a https://example.com/b
+# ddg：直接把 DDG 真实 HTML 喂给 parseDdgHtml
+→ parsed: 2 sources（含 uddg 解码、title 去标签、snippet 归属）
+```
+
+补充两条实现限制：`ddg` 的 endpoint 是**写死的**（`DDG_ENDPOINT`），没有 baseURL 覆盖项，所以无法指到自建镜像；
+`searxng` 支持 `searxngBaseURL` / `searxngBaseURLs` 多实例故障转移。
 
 读数方法：每次搜索的遥测行 `[websearch backends] …` 就是当次每个后端的真实结果——`✓Nms/M` 表示成功并返回 M 条，
 `✗Nms (label)` 表示失败，label 已分类（`timeout (network slow/blocked)`、`rate-limited (free tier)`、
 `rate-limited (HTTP 429)`、`non-JSON response (bot wall?)`、`needs a key`）。**连续失败 3 次的后端会自动冷却 60s**，
 所以一个不可用后端只会偶尔拖慢一次搜索，而不是每次都拖。
 
-处置建议：不可达的后端直接关掉开关（`enableDdg` / `enableSearxng`），或给 `searxngBaseURL` 换一个你能连上的实例；
+处置建议：不可达的后端直接关掉开关（`enableDdg` / `enableSearxng`）；`searxngBaseURL` 指向自建实例；
 确实"被墙但可达"的主机用 `DSH_EGRESS_HOST_PROXY` 单独路由（见上文出网通道），不要为了它把整个进程挂上全局代理。
 
 ## Design | 设计

@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.43.4 - 2026-12-04
+
+逐个后端的可用性实测，修正一处错误结论。只改文档。
+
+- **[Docs] 重测全部 6 个免 Key 后端**（关闭缓存 + 每次全新查询 + 直接调 `BACKENDS[id].search()`，
+  不是聚合遥测的一行）：`exa` / `parallel` / `firecrawl` / `tinyfish` 成功返回 5 条；
+  `ddg` / `searxng` 失败。**4 可用 2 不可用**。
+- **[Fix] "firecrawl 免 Key 必撞日限额、需要 Key" 是错的**：那是 2026-12-02 当天配额已用尽的观测。
+  限额**按日重置**，本轮实测免 Key 返回 5 条结果（2.4 s）。README 改为「按日限额，用完当天才转 needs a key；次日恢复」。
+- **[Docs] ddg 的失败原因写得更准**：不只是超时——走 HK 代理会拿到 **HTTP 202 + 反爬挑战页**
+  （"Select all squares containing a duck"），所以换代理也绕不过。另记一条实现限制：`ddg` 的 endpoint
+  是写死的（`DDG_ENDPOINT`），没有 baseURL 覆盖项。
+- **[Docs] 公开 SearXNG 的 JSON API 事实上已不可用**：实测 7 个公开实例，
+  `searx.be` / `search.inetol.net` / `baresearch.org` 全部返回反爬拦截页（Anubis / Substation / "not a bot"），
+  `searx.tiekoetter.com` / `priv.au` / `paulgo.io` / `search.hbubli.cc` 返回 429，另两个连不上。
+  ⇒ `searxngBaseURL` 只有指向**自建实例**才有意义。
+- **[Docs] 附「失败是外部原因」的证据**：把真实形状的 payload 直接喂给后端——
+  `searxng` 解析出 2 条、`parseDdgHtml` 解析出 2 条（含 `uddg` 解码、title 去标签、snippet 归属）。
+  证明解析器没坏，坏的是网络。
+
 ## 2.43.3 - 2026-12-03
 
 只改安装文档，无代码变化。
