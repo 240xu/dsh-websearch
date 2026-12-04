@@ -1,298 +1,347 @@
 # @240xu/dsh-websearch
 
-[![npm version](https://img.shields.io/npm/v/@240xu/dsh-websearch.svg)](https://www.npmjs.com/package/@240xu/dsh-websearch)
-[![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[English](README.md) · [简体中文](README.zh-CN.md)
 
-> Aggregated web search provider for [DeepSeek Harness](https://github.com/deepseek-ai/dsh) — one plugin id `unified` that fans out to fifteen backends concurrently, merges + URL-dedups results, and stays usable even when some backends go down.
+A unified web search **and** fetch provider for [DeepSeek Harness](https://github.com/deepseek-ai/dsh) — one plugin id,
+`unified`, that fans out to fifteen backends concurrently, merges and de-duplicates the results, and stays usable when
+some backends are unreachable. It registers two independent providers on `ctx.web`:
 
-A pure-Cordis drop-in: registers one provider id at `ctx.web`; with `searchProvider: unified` pinned (see Install), the `dsh-web` selection rule never has to choose between it and the host's DeepSeek search providers. Zero-config search out of the box (Exa + Parallel + DuckDuckGo + SearXNG are keyless); API-key backends (DeepSeek / Anthropic / OpenAI / Ark / Brave / Tavily / Serper / Mojeek / Perplexity) auto-activate once their key is supplied via the credentials service or env.
+| seam | provider id | what it does |
+|---|---|---|
+| `searchProvider` | `unified` | `web_search` fans out to every enabled backend, merges, de-dups, optionally reranks |
+| `fetchProvider` | `unified-fetch` | `web_fetch` runs through the plugin's egress transport (proxy / TLS forwarder) |
 
----
+The two are independent: fetch never imports a search backend, so a search-only backend is always fine. A backend
+joins fetch only by declaring a fetch tool (see [custom backends](#custom-mcp-backends-custombackends)).
 
-DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：向 `ctx.web` 注册**唯一**的聚合搜索 provider `unified`，内置十五后端并发 fan-out，合并 + URL 去重后返回——即使部分后端宕机仍可用。
+**Languages.** This README is maintained in English (`README.md`) and Simplified Chinese (`README.zh-CN.md`).
+Each translation is a standalone document that must carry the same facts; `tests/docs-consistency.test.js` checks
+both files for the same version pin, the same backend count, and a resolvable language switcher.
+To add a language, copy `README.md` to `README.<bcp47-tag>.md` and add one link to every switcher line.
 
-纯 Cordis 直插：只注册一个 provider，所以 `dsh-web` 的选择规则永远不会触发 `WEB_PROVIDER_AMBIGUOUS`。**零配置即可搜索**——Exa + Parallel + DuckDuckGo + SearXNG 四者皆无 key、开箱即用；DeepSeek / Anthropic / OpenAI / 火山方舟 Ark / Brave / Tavily / Serper / Mojeek / Perplexity 在提供 API key 后自动激活。
-
-## Backends | 后端
+## Backends
 
 | id | key | endpoint | how it returns | notes |
 |---|---|---|---|---|
+| `exa` | optional `EXA_API_KEY` | `https://mcp.exa.ai/mcp` | streamable-http MCP, tool `web_search_exa { query, numResults, objective? }`, text blocks "Title:/URL:/Published:/Highlights:/Text:"; snippet = first highlight | same origin as opencode; the anonymous tier is rate-limited per egress IP, and a key moves the limit to your account |
+| `parallel` | none | `https://search.parallel.ai/mcp` | streamable-http MCP, tool `web_search { objective, search_queries[], session_id?, model_name? }` returning structured results | keyless; needs `objective` |
+| `ddg` | none | `https://html.duckduckgo.com/html/` | HTML scrape, decode `uddg=` redirect param for the real URL + `result__snippet` | public, no tracking; bot-walled from most egresses in 2026 |
+| `searxng` | none/optional | `https://searx.be/search` (default) | REST JSON `/search?q=`, public instances unlimited | meta-search; public instances now bot-walled, self-host for JSON |
+| `brave` | `BRAVE_API_KEY` | `https://api.search.brave.com/res/v1/web/search` | REST JSON, independent index, 2000/mo free | high quality, independent index |
+| `tavily` | `TAVILY_API_KEY` | `https://api.tavily.com/search` | REST JSON, AI-focused, `answer` + `results[]`, deep search | built for agents |
+| `serper` | `SERPER_API_KEY` | `https://google.serper.dev/search` | REST JSON, scrapes Google `organic[]`, 2500/mo free | strongest recall, Google-backed |
+| `mojeek` | `MOJEEK_API_KEY` | `https://api.mojeek.com/search` | REST JSON, independent index, 1000/day free; the key rides in the `api_key` query parameter (Mojeek documents no Authorization header) | no tracking, English-heavy; the request log records the endpoint, never the query |
+| `deepseek` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com/anthropic/v1/messages` | Anthropic Messages API + native `web_search_20250305` server tool, model `deepseek-chat` | official vendor search |
+| `anthropic` | `ANTHROPIC_API_KEY` | `https://api.anthropic.com/v1/messages` | Anthropic Messages + `web_search_20250305`, model `claude-sonnet-4-6` | Claude Citations |
+| `openai` | `OPENAI_API_KEY` | `https://api.openai.com/v1/responses` | Responses API native `web_search` tool, parse `url_citation` annotations | Codex-style grounding |
+| `ark` | `ARK_API_KEY` | `https://ark.cn-beijing.volces.com/api/v3/responses` | same as above: Responses API native `web_search` (Volcengine Ark) | needs an inference endpoint id (`ep-...`) |
+| `firecrawl` | none/optional | `https://mcp.firecrawl.dev/v2/mcp` | streamable-http MCP, hosted keyless tier (metered), optional key raises limits | keyless daily quota; opt-in |
+| `tinyfish` | none/optional | `https://agent.tinyfish.ai/mcp` | streamable-http MCP, keyless 30/min · 50/day, optional key raises limits | keyless; opt-in |
+| `perplexity` | `PERPLEXITY_API_KEY` | `https://api.perplexity.ai/search` | REST JSON `results[] {title,url,snippet,date,last_updated}`, ranked pages (no generated answer) | keyed |
 
-**Keyless backends (Exa / Parallel / DDG / SearXNG) are exercised live on every recording run**; the keyed ones are implemented against their documented response shapes and covered by a local fake-server test, but have not been called against the live services from this host (no keys are present). Treat their first real use as unverified. 免 Key 的四个后端每次录制都在真实网络里跑；需 Key 的后端按文档响应形状实现、并有本地假服务器测试覆盖，但本机没有对应 Key，**从未真正调用过**——首次真机使用应视为未验证。键控后端是否可用还取决于你的出口网络：见下方「选可用的后端」。
-| `exa` | optional `EXA_API_KEY` | `https://mcp.exa.ai/mcp` | streamable-http MCP, tool `web_search_exa { query, numResults, objective? }`, text blocks "Title:/URL:/Published:/Highlights:|Text:"; snippet = first highlight | opencode 同源；匿名层按出口 IP 限流，填 Key 后按账号计 |
-| `parallel` | none | `https://search.parallel.ai/mcp` | streamable-http MCP, tool `web_search { objective, search_queries[], session_id?, model_name? }` returns JSON-string `{ search_id, results: [{ url, title, publish_date, excerpts[] }] }` | opencode 同源,无 key |
-| `ddg` | none | `https://html.duckduckgo.com/html/` | HTML scrape, decode `uddg=` redirect param for real URL + `result__snippet` | 兜底,零依赖 |
-| `searxng` | none/optional | `https://searx.be/search` (default) | REST JSON `/search?q=`, public instances unlimited | 元搜索,隐私友好 |
-| `brave` | `BRAVE_API_KEY` | `https://api.search.brave.com/res/v1/web/search` | REST JSON, independent index, 2000/mo free | 高质量,无 Google 偏见 |
-| `tavily` | `TAVILY_API_KEY` | `https://api.tavily.com/search` | REST JSON, AI-focused, `answer` + `results[]`, deep search | AI 专用,含答案摘要 |
-| `serper` | `SERPER_API_KEY` | `https://google.serper.dev/search` | REST JSON, scrapes Google `organic[]`, 2500/mo free | 极速,结构化 |
-| `mojeek` | `MOJEEK_API_KEY` | `https://api.mojeek.com/search` | REST JSON, independent index, 1000/day free; key rides in the `api_key` query parameter (Mojeek documents no Authorization header) | 无追踪,英文为主；请求日志只记 endpoint 不记 query |
-| `deepseek` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com/anthropic/v1/messages` | Anthropic Messages API + native `web_search_20250305` server tool, model `deepseek-v4-flash` | 与 dav web-search-deepseek 同机制 |
-| `anthropic` | `ANTHROPIC_API_KEY` | `https://api.anthropic.com/v1/messages` | Anthropic Messages + `web_search_20250305`, model `claude-sonnet-4-6` | Claude Code 同机制 |
-| `openai` | `OPENAI_API_KEY` | `https://api.openai.com/v1/responses` | Responses API native `web_search` tool, parse `url_citation` annotations | Codex 同机制 |
-| `ark` | `ARK_API_KEY` | `https://ark.cn-beijing.volces.com/api/v3/responses` | 同上：Responses API native `web_search`（火山方舟兼容同一请求/响应子集），委托 `openai.js` 解析 `url_citation` | Agent Plan Key 把 base URL 换成 `/api/plan/v3` |
-| `firecrawl` | none/optional | `https://mcp.firecrawl.dev/v2/mcp` | streamable-http MCP, hosted keyless tier (metered), optional key raises limits | 默认关,计量型 |
-| `tinyfish` | none/optional | `https://agent.tinyfish.ai/mcp` | streamable-http MCP, keyless 30/min · 50/day, optional key raises limits | 默认关,计量型 |
-| `perplexity` | `PERPLEXITY_API_KEY` | `https://api.perplexity.ai/search` | REST JSON `results[] {title,url,snippet,date,last_updated}`, ranked pages (no generated answer), 1-20 web results | 默认关;官方 Search API |
+**Keyless backends (Exa / Parallel / DDG / SearXNG) are exercised live on every recording run**; the keyed ones are
+implemented against their documented responses and covered by vendor-contract fakes. The per-backend availability
+actually observed from this host is measured in [Choosing backends](#choosing-backends-that-work-from-your-egress) —
+"keyless" means no credential is required, not that every egress can reach it.
 
-## Install | 安装
+## Install
 
-### 推荐：用 DSH 自带的 `dsh plugin`（不要用 npm）
+### Recommended: DSH's own `dsh plugin` (not npm)
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.44.0   # 换成你要的版本 / profile
-# 然后重启 DSH 进程（JS 模块与 client bundle 都不会被热替换）
+dsh plugin --profile web add @240xu/dsh-websearch@2.44.1   # pick your version / profile
+# then restart the DSH process (neither the JS modules nor the client bundle is hot-replaced)
 ```
 
-**装之前先确认这个版本真的已经在 npm 上了**——刚发布时 CDN 和镜像可能还没到位：
+**Confirm the version really exists on npm first** — right after a publish the CDN and the mirror lag behind:
 
 ```bash
 npm view @240xu/dsh-websearch version --registry=https://registry.npmjs.org
 ```
 
-`dsh plugin` 读的是 profile 配的源（通常是 npmmirror）。若报「latest 还是上一版」而官方源已有新版，
-是镜像还没同步；依次尝试：先触发镜像同步
-（`curl -X PUT https://registry.npmmirror.com/-/package/@240xu/dsh-websearch/syncs -d '{}'`），
-再删 pnpm 元数据缓存（`~/.cache/pnpm/v12/metadata/<registry>/@240xu/dsh-websearch.jsonl`），
-仍不行就显式换源（`--registry` 必须放在包名之后，走 pnpm 透传）：
+`dsh plugin` reads the source your profile configures (usually npmmirror). If it reports "the latest release is still
+the previous version" while the official registry already has the new one, the mirror has not synced yet; in order:
+
+1. trigger a mirror sync
+   (`curl -X PUT https://registry.npmmirror.com/-/package/@240xu/dsh-websearch/syncs -d '{}'`),
+2. drop the pnpm metadata cache (`~/.cache/pnpm/v12/metadata/<registry>/@240xu/dsh-websearch.jsonl`),
+3. switch source explicitly — `--registry` must come **after** the package name, where pnpm forwards it:
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.44.0 --registry=https://registry.npmjs.org
+dsh plugin --profile web add @240xu/dsh-websearch@2.44.1 --registry=https://registry.npmjs.org
 ```
 
-`dsh plugin` 是 DSH 的官方安装入口。它内部调用 pnpm，但补上了 npm 和裸 `pnpm add` 都没有的东西：
+`dsh plugin` is DSH's official install entry point. It calls pnpm internally, but adds what neither npm nor a bare
+`pnpm add` provides:
 
-| 能力 | 说明 |
+| capability | what it does |
 |---|---|
-| 兼容性预检 | 下载前读 `engines.dsh`，不满足直接拒绝，不动现场 |
-| bundle 自动选中 | 把包追加到 profile 的 `dsh.profile.bundles`，插件的 `dsh.bundle.patch` 才会生效 |
-| 失败回滚 | 回滚 `package.json` + `pnpm-lock.yaml` |
-| 文件锁 | 避免两个安装并发写坏 profile |
+| compatibility pre-check | reads `engines.dsh` before downloading and refuses without touching the profile |
+| bundle auto-selection | appends the package to the profile's `dsh.profile.bundles`, without which the plugin's `dsh.bundle.patch` never applies |
+| rollback on failure | restores `package.json` + `pnpm-lock.yaml` |
+| file lock | two concurrent installs cannot corrupt the profile |
 
-本包声明了 `dsh.bundle.patch = ./cordis.patch.yml`，所以**装完即接管两条 seam，无需手写 profile 配置**：
+This package declares `dsh.bundle.patch = ./cordis.patch.yml`, so **installing it already takes over both seams** with
+no hand-written profile config:
 
-| seam | 选择值 | 效果 |
+| seam | chosen value | effect |
 |---|---|---|
-| 搜索 `searchProvider` | `unified` | 内置 `web_search` 走本插件的聚合 provider |
-| 抓取 `fetchProvider` | `unified-fetch` | 内置 `web_fetch` 走本插件的出网通道 |
+| search `searchProvider` | `unified` | the built-in `web_search` runs through this plugin's aggregating provider |
+| fetch `fetchProvider` | `unified-fetch` | the built-in `web_fetch` runs through this plugin's egress transport |
 
-两者都出现在「设置 → 插件 → 网页搜索与获取」的提供方下拉里，标题分别是
-`dsh-websearch` / `dsh-websearch · fetch`。
+Both appear in the provider dropdown under "Settings → Plugins → Web Search & Fetch", titled
+`dsh-websearch` / `dsh-websearch · fetch`.
 
-**为什么不要用 `npm install` 装 DSH 插件**（实测，不是风格偏好）：
+**Why not `npm install` for a DSH plugin** (measured, not a style preference):
 
-1. `dsh plugin` 只认 pnpm——移除 pnpm 后直接 `ENOENT: pnpm add`，它**不会**回退 npm，所以 npm 装等于绕开 DSH 的全部安装逻辑；
-2. npm 会自动装 peer 依赖，profile 里出现多份 `@deepseek-ai/*` 副本 → **两个 Cordis 实例**（`Context` 类不相等），插件注册的能力落进自己的容器、宿主看不见；
-3. npm 不读 `pnpm-workspace.yaml`，`nodeLinker: hoisted`、`autoInstallPeers: false`、`patchedDependencies` 全部失效（补丁会**静默蒸发**）；
-4. npm 不写 `dsh.profile.bundles`，插件装了也不会加载；而且事后对同一个包再 `add` 也不会补进 bundles，必须先 `remove` 再 `add`。
+1. `dsh plugin` only knows pnpm — remove pnpm and it fails with `ENOENT: pnpm add`; it does **not** fall back to npm,
+   so installing with npm bypasses all of DSH's install logic;
+2. npm auto-installs peer dependencies, which puts several copies of `@deepseek-ai/*` into the profile → **two Cordis
+   instances** (different `Context` classes), and everything the plugin registers lands in its own container where the
+   host cannot see it;
+3. npm ignores `pnpm-workspace.yaml`, so `nodeLinker: hoisted`, `autoInstallPeers: false` and `patchedDependencies`
+   all stop applying (patches **silently evaporate**);
+4. npm never writes `dsh.profile.bundles`, so the plugin installs but never loads; and a later `add` of the same
+   package does not add it either — you must `remove` then `add`.
 
-**升级**（`install` 与重复 `add` 都不会把插件重新加回 bundles，必须走 remove → add）：
+**Upgrade** (`install` and a repeated `add` do not put the plugin back into bundles; remove → add is required):
 
 ```bash
 dsh plugin --profile web remove @240xu/dsh-websearch
-dsh plugin --profile web add @240xu/dsh-websearch@<新版本>
-# 重启 DSH
+dsh plugin --profile web add @240xu/dsh-websearch@<new version>
+# restart DSH
 ```
 
-**验收**：
+**Verify**:
 
 ```bash
-# 1. 装进去的真的是你要的版本吗
+# 1. is the installed version the one you asked for
 node -p "require(process.env.HOME+'/.dsh/profiles/web/node_modules/@240xu/dsh-websearch/package.json').version"
-# 2. 在 bundle 列表里吗（不在就不会加载）
-node -e "console.log(require(process.env.HOME+'/.dsh/profiles/web/package.json').dsh.profile.bundles)"   # 含 @240xu/dsh-websearch
-# 3. 没有两份 Cordis（有副本 = `Context` 类不相等，插件能力落进另一个容器）
+# 2. is it in the bundle list (without this it never loads)
+node -e "console.log(require(process.env.HOME+'/.dsh/profiles/web/package.json').dsh.profile.bundles)"   # contains @240xu/dsh-websearch
+# 3. no second Cordis (a copy means different `Context` classes, so registrations land elsewhere)
 ls -d ~/.dsh/profiles/web/node_modules/cordis \
-      ~/.dsh/profiles/web/node_modules/@deepseek-ai/cordis 2>/dev/null | wc -l   # 应为 0
-# 4. 装配里有本插件这一层
+      ~/.dsh/profiles/web/node_modules/@deepseek-ai/cordis 2>/dev/null | wc -l   # expect 0
+# 4. the composed tree has this plugin's layer
 dsh --profile web --dump-config | grep '^# == @240xu/dsh-websearch'
 ```
 
-第 3 条只查 `cordis` 本体，因为**真正致命的是它**。第三方插件（本机的
-`dsh-subagent-*`）把 `@deepseek-ai/{cosmokit,schemastery,dsh-brand,dsh-sdk-protocol,dsh-tool-subagent}`
-写成硬依赖，所以 profile 里会有这些同名副本——这是已知且可接受的，**不等于** npm 污染：
+Step 3 checks only `cordis` itself, because **that** is what breaks: a second copy means two `Context` classes, and
+whatever the plugin registers lands in the other container. Third-party plugins (this machine's `dsh-subagent-*`)
+declare `@deepseek-ai/{cosmokit,schemastery,dsh-brand,dsh-sdk-protocol,dsh-tool-subagent}` as hard dependencies, so
+same-named copies of those are unavoidable and harmless — they are **not** evidence of npm pollution:
 
 ```bash
 ls -d ~/.dsh/profiles/web/node_modules/@deepseek-ai/* 2>/dev/null | xargs -n1 basename
-# 本机实测：cosmokit dsh-brand dsh-sdk-protocol dsh-subagent-claude-code dsh-subagent-codex dsh-tool-subagent schemastery
+# here: cosmokit dsh-brand dsh-sdk-protocol dsh-subagent-claude-code dsh-subagent-codex dsh-tool-subagent schemastery
 ```
 
-注意别用 `ls ~/.dsh/profiles/web/node_modules/@deepseek-ai/*` 数个数——它列出的是**目录内容**（本机 68），不是包数（7）。
+Do not count with `ls ~/.dsh/profiles/web/node_modules/@deepseek-ai/*` — it lists each **directory's contents**
+(68 here), not the number of packages (7).
 
-### 手工方式：仅在无法使用 `dsh plugin` 时（离线 / CI / 嵌入式）
+### Manual: only when `dsh plugin` is unavailable (offline / CI / embedded)
 
-把包写进 profile 的 `dependencies` 后 `pnpm install`，并自行确认它出现在 `dsh.profile.bundles` 里，
-否则插件代码不会被加载。pnpm 期望本地路径写成 `link:/abs/path`；npm 风格的 `file:<相对路径>`
-会导致 `ERR_PNPM_LINKED_PKG_DIR_NOT_FOUND`（离线镜像可用 `file:` + `*.tgz`）。
+Write the package into the profile's `dependencies` and run `pnpm install`, then confirm for yourself that it appears in
+`dsh.profile.bundles` — otherwise the plugin code never loads. pnpm expects local paths written as `link:/abs/path`;
+an npm-style `file:<relative path>` fails with `ERR_PNPM_LINKED_PKG_DIR_NOT_FOUND` (an offline mirror may use
+`file:` with a `*.tgz`).
 
-### 想换回官方抓取 / 用 DeepSeek Fetch API
+### Switching back to the official fetcher, or to the DeepSeek Fetch API
 
-在 profile 的更晚 patch 层里覆盖 `web` 行即可（Loader patch 是**整对象覆盖** `config`，
-所以要同时重述 `searchProvider`）：
+Override the `web` row in a later patch layer of the profile (a loader patch **replaces the whole `config` object**,
+so `searchProvider` must be restated):
 
 ```yaml
 - id: web
   name: '@deepseek-ai/dsh-web'
   config:
     searchProvider: unified
-    fetchProvider: http          # 或 deepseek-fetch-api
+    fetchProvider: http          # or deepseek-fetch-api
 ```
 
-> **必须同时写 `fetchProvider`。** 只写 `searchProvider` 会把基础 bundle 的
-> `fetchProvider` 抹掉，多个 fetch provider 同时可用时 `web_fetch` 报
-> `WEB_PROVIDER_AMBIGUOUS`。**Host 没有 fetch seam 时**（更老的 DSH 行）请删掉
-> `fetchProvider` 一行——未知 config 键会直接加载失败，而不是静默跳过。
+> **`fetchProvider` must always be written.** Writing only `searchProvider` erases the base bundle's `fetchProvider`,
+> and with several fetch providers available `web_fetch` fails with `WEB_PROVIDER_AMBIGUOUS`. On a **host without the
+> fetch seam** (older DSH lines) delete the `fetchProvider` line instead — an unknown config key fails the load rather
+> than being skipped silently.
 
-## 抓取出网通道 | Fetch transport
+## Fetch transport
 
-内置的 `web_fetch` 工具默认走本插件的 `unified-fetch` provider（bundle patch 已钉 `fetchProvider: unified-fetch`）；
-换 provider 就不走这里。它比官方 `http` provider 多一层**出网路由**，因为同一个出口对不同主机的最优路径并不一样。
+The built-in `web_fetch` tool runs through this plugin's `unified-fetch` provider by default (the bundle patch pins
+`fetchProvider: unified-fetch`); pick another provider and none of this applies. Compared with the official `http`
+provider it adds one thing: **egress routing**, because the best path out of the same egress differs per host.
 
-**路由优先级**（`lib/util/egress-fetch.js` 的实际顺序，先命中先赢）：
+**Routing precedence** (the real order in `lib/util/egress-fetch.js`, first match wins):
 
-| 顺序 | 条件 | 结果 |
+| # | condition | result |
 |---|---|---|
-| 1 | 目标命中 `NO_PROXY` | 直连（显式排除，优先级最高） |
-| 2 | 目标命中 `DSH_EGRESS_HOST_PROXY` 的某个条目 | 走该条目指定的代理 |
-| 3 | 有 `HTTPS_PROXY` / `HTTP_PROXY`（按协议取） | 走该代理 |
-| 4 | 配了 `DSH_EGRESS_FORWARDER` 且探活可用 | 走可选 TLS sidecar（探活失败自动回退到 3） |
-| 5 | 都没有 | 直连 |
+| 1 | the target matches `NO_PROXY` | direct (explicit exclusion wins) |
+| 2 | the target matches an entry in `DSH_EGRESS_HOST_PROXY` | that entry's proxy |
+| 3 | `HTTPS_PROXY` / `HTTP_PROXY` is set (chosen by scheme) | that proxy |
+| 4 | `DSH_EGRESS_FORWARDER` is set and probes healthy | the optional TLS sidecar (a failed probe falls back to 3) |
+| 5 | none of the above | direct |
 
-| 环境变量 | 作用 | 示例 |
+| variable | purpose | example |
 |---|---|---|
-| `DSH_EGRESS_HOST_PROXY` | **按主机分流**：`主机=代理URL`，逗号分隔；裸名同时匹配该主机与其子域 | `githubusercontent.com=http://proxy:1091` |
-| `NO_PROXY` | 永不走代理的主机（逗号分隔，`*`、前导点后缀、可选端口） | `127.0.0.1,localhost` |
-| `HTTPS_PROXY` / `HTTP_PROXY` | 全局代理（无按主机条目时） | `http://172.30.66.1:1091` |
-| `DSH_EGRESS_FORWARDER` | 可选 TLS sidecar 基址；端口探活失败自动跳过 | — |
+| `DSH_EGRESS_HOST_PROXY` | **per-host routing**: `host=proxyURL`, comma-separated; a bare name matches the host and its subdomains | `githubusercontent.com=http://proxy:1091` |
+| `NO_PROXY` | hosts that never use a proxy (comma-separated, `*`, leading-dot suffixes, optional port) | `127.0.0.1,localhost` |
+| `HTTPS_PROXY` / `HTTP_PROXY` | global proxy (used when no per-host entry matches) | `http://172.30.66.1:1091` |
+| `DSH_EGRESS_FORWARDER` | optional TLS sidecar base URL; skipped when its port probe fails | — |
 
-**为什么要按主机分流，而不是全局代理**（本机实测，2026-12-01）：
+**Why per-host routing instead of a global proxy** (measured on this machine, 2026-12-01):
 
-| 目标 | 直连 | 走代理 |
+| target | direct | via proxy |
 |---|---|---|
-| `github.com/` | 200（2–10 s） | 200（22 s） |
-| `api.github.com` | 200（0.6 s） | — |
-| `raw.githubusercontent.com` | **TLS 握手卡死**（TCP 能连正确 Fastly IP，握手不完成） | **200（3.9 s）** |
-| `gist.github.com` | **DNS 被污染到 159.24.3.173**，20 s 超时 | 302（5 s） |
+| `github.com/` | 200 (2–10 s) | 200 (22 s) |
+| `api.github.com` | 200 (0.6 s) | — |
+| `raw.githubusercontent.com` | **TLS handshake stalls** (TCP reaches the correct Fastly IP, the handshake never completes) | **200 (3.9 s)** |
+| `gist.github.com` | **DNS poisoned to 159.24.3.173**, 20 s timeout | 302 (5 s) |
 
-全局代理会把这些"直连更快"的主机也拖慢一个数量级；按主机表只把真正被阻断的主机送进代理。
-取舍与完整测量见 [audit 188](docs/audit/188-github-fetch-egress-20261201.md)。
+A global proxy slows every "direct is faster" host by an order of magnitude; the per-host table sends only the hosts
+that are actually blocked. The trade-off and the full measurements are in
+[audit 188](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/188-github-fetch-egress-20261201.md).
 
-**为什么是部署级环境变量而不是设置卡片里的字段**：卡片能指向任意代理，等于给设置面开一个出网后门；
-这与"端点覆盖留在 profile"（见下方 profile-only 表）是同一条原则。
+**Why deployment-level environment variables rather than a settings field**: a card that can point at an arbitrary
+proxy hands the settings surface an egress back door, which is the same principle that keeps endpoint overrides in the
+profile (see the profile-only table below).
 
-## Settings | 配置
+## Settings
 
-插件向 DSH 设置面板注册 `unified-search` namespace（Settings → 左侧栏「搜索 / Web Search」，顶级分区）。
-**面板可编辑 27 个字段**；其余 **47 个字段**按用途分两类：28 个由面板的每后端矩阵驱动（开关 / 凭证引用 / 端点 / 模型家族），
-19 个是 profile-only（见文末表格）。下面的表格就是全部 74 个 Config 字段的参照，每个字段都有 `description`。
+The plugin registers a `unified-search` namespace with the DSH settings panel (Settings → "Web Search" in the left
+rail, a top-level section). **The panel edits 27 fields**; the other **47** split into two groups: 28 are driven by the
+panel's per-backend matrix (toggle / credential ref / endpoint / model family) and 19 are profile-only (table at the
+end of this section). The tables below are the full reference for all 74 Config fields; every one carries a
+`description`.
 
-### 核心
+### Core
 
-| 字段 | 默认 | 说明 |
+| field | default | meaning |
 |---|---|---|
-| `intervention` | balanced | **档位（结果加工 + 调研指导）**：`official` / `balanced` / `thorough`（见下表） |
-| `researchGuidance` | true | **调研策略提示（跟随档位）**：official 不注入；balanced 标准指引；thorough 深度指引并指向随包 skill `websearch-deep-research`。关闭则任何档位都不注入 |
-| `numResults` | 10 | 每次搜索返回结果数（1-100；Exa/Firecrawl 可达 100，Brave/Tavily/Serper/Mojeek 每次最多 20；official 档沿用宿主上限） |
-| `concurrency` | 6 | 并发后端数（1-10） |
-| `backendTimeoutMs` | 24000 | 单后端超时毫秒，同时是整次搜索总预算（多查询变体共享；必须小于宿主 `searchTimeoutMs`） |
-| `recency` | any | 时间范围过滤：day / week / month / year（映射到各后端原生参数） |
-| `language` | 空 | 搜索语言，如 en、zh-CN（SearXNG/Brave/Serper 支持） |
-| `safeSearch` | true | 安全搜索开关（SearXNG/Brave 支持） |
-| `includeDomains` | 空 | 仅约束 OpenAI/Anthropic/Ark 原生后端（最多 20；其余后端不支持，合并结果仍可能来自其他域名） |
-| `excludeDomains` | 空 | 排除这些域名（最多 20；三者只发一个列表，include 优先） |
-| `dedupStrategy` | url | url 仅按链接去重；url+title 额外合并标题词集 Jaccard ≥ 0.9 的转载镜像 |
-| `rerank` | false | 按查询词相关性重排序（确定性；IDF 加权 + 停用词抑制，并列时保持合并顺序；official 强制关、thorough 强制开） |
-| `resultTelemetry` | true | 结果尾部附一行后端健康遥测（official 档强制关） |
-| `resultHeader` | true | 结果头部展示来源统计（official 档强制关） |
-| `tavilySearchDepth` | basic | Tavily 搜索深度（basic / advanced；advanced 每次 2 credits） |
+| `intervention` | balanced | **tier (result shaping + research guidance)**: `official` / `balanced` / `thorough` (see the next table) |
+| `researchGuidance` | true | **research strategy prompt (follows the tier)**: `official` injects nothing; `balanced` injects standard guidance; `thorough` injects deep guidance and points at the bundled `websearch-deep-research` skill. Off means no tier injects anything |
+| `numResults` | 10 | results per search (1–100; Exa/Firecrawl reach 100, Brave/Tavily/Serper/Mojeek cap at 20 per call; the `official` tier follows the host's bound) |
+| `concurrency` | 6 | simultaneous backends (1–10) |
+| `backendTimeoutMs` | 24000 | per-backend timeout in ms, also the budget for the whole search (multi-query variants share it; must be below the host's `searchTimeoutMs`) |
+| `recency` | any | time filter: day / week / month / year (mapped to each backend's native parameter) |
+| `language` | empty | search language, e.g. `en`, `zh-CN` (SearXNG/Brave/Serper support it) |
+| `safeSearch` | true | safe search (SearXNG/Brave support it) |
+| `includeDomains` | empty | restricts only the OpenAI/Anthropic/Ark native backends (max 20; other backends cannot express it, so merged results may still come from other domains) |
+| `excludeDomains` | empty | excludes these domains (max 20; all three send one list, and include wins) |
+| `dedupStrategy` | url | `url` de-dups by link only; `url+title` also collapses syndicated mirrors whose title token-set Jaccard ≥ 0.9 |
+| `rerank` | false | reorder by query-term relevance (deterministic; IDF-weighted with stop-word suppression, ties keep merge order; forced off in `official`, forced on in `thorough`) |
+| `resultTelemetry` | true | append one line of backend health telemetry to the results (forced off in `official`) |
+| `resultHeader` | true | show source statistics in the results header (forced off in `official`) |
+| `tavilySearchDepth` | basic | Tavily search depth (basic / advanced; advanced costs 2 credits per call) |
 
-时间/语言过滤按各后端能力自动映射——Brave `freshness/country/search_lang`、Tavily `time_range`、
-Serper `tbs/hl/gl`（Google 日期语法）、SearXNG `time_range/language`、DDG `df`；不支持的后端自动忽略对应维度。
-内部超时以真实原因失败（`backend <id> timed out after Nms`），不会被静默降级为取消。
+Time and language filters are mapped per backend capability — Brave `freshness/country/search_lang`, Tavily
+`time_range`, Serper `tbs/hl/gl` (Google date syntax), SearXNG `time_range/language`, DDG `df`; a backend that cannot
+express a dimension ignores it. Internal timeouts fail with their real reason (`backend <id> timed out after Nms`)
+and are never silently downgraded to a cancellation.
 
-**档位（`intervention`，默认 `balanced`）**：这是本插件的总档位，越高介入越强。provider 侧决定在官方 `web_search`
-契约之外对**结果**做多少加工（provider 只拿到模型已经写好的 query，所以这层改不了模型行为）；模型侧通过
-`researchGuidance` 注入与档位匹配的调研指导——两半合起来才是完整档位。
+**Tiers (`intervention`, default `balanced`)**: the plugin's single dial; higher means more intervention. On the
+provider side it decides how much shaping happens to the **results** beyond the official `web_search` contract (the
+provider only receives queries the model already wrote, so this half cannot change model behaviour); on the model side
+`researchGuidance` injects guidance that matches the tier. Together they are the whole tier.
 
-| 档位 | 查询 | 多查询 | 深覆盖 | 重排 | 结果头/遥测 | 条数 | 模型指导 |
+| tier | queries | multi-query | deep coverage | rerank | header/telemetry | count | model guidance |
 |---|---|---|---|---|---|---|---|
-| `official` | 原样（不改写） | 关 | 关 | 关 | 关 | 沿用宿主 `maxResults` | 不注入 |
-| `balanced` | 只剥明确的口语前缀 | 独立开关，默认关 | 独立开关，默认关 | 独立开关，默认关 | 独立开关，默认开 | `min(宿主, numResults)` | 标准调研指引 |
-| `thorough` | 同 balanced | 独立开关，默认关 | **开** | **开** | 独立开关，默认开 | `min(宿主, numResults)` | 深度调研剧本 |
+| `official` | untouched (no rewriting) | off | off | off | off | follows the host's `maxResults` | none |
+| `balanced` | strips explicit spoken prefixes only | own switch, default off | own switch, default off | own switch, default off | own switch, default on | `min(host, numResults)` | standard guidance |
+| `thorough` | same as balanced | own switch, default off | **on** | **on** | own switch, default on | `min(host, numResults)` | deep playbook |
 
-依据：DSH 的 `web_search` 由**模型**写 1–10 条 query，`dsh-tool-web` 负责并发/轮转合并/结果格式，
-`content` 是 provider 答案而非指令。官方 DeepSeek provider 原样转发 query、不写 `content`，因此 `official`
-档只做 provider 该做的扇出/去重；内部多查询保持独立开关，避免在模型不知情时把一次调用放大成 3×N。
+Rationale: DSH's `web_search` has the **model** write 1–10 queries, and `dsh-tool-web` owns concurrency, round-robin
+merging and result formatting, so `content` is the provider's answer rather than an instruction. The official DeepSeek
+provider forwards queries untouched and writes no `content`, which is why the `official` tier does only what a
+provider should (fan-out and de-duplication); internal multi-query stays an explicit switch so a single call is never
+silently amplified to 3×N behind the model's back.
 
-**调研策略提示（`researchGuidance`，默认开、跟随档位）**：通过官方 `ctx.systemPrompt.section` API 注入一段策略
-（排在 `web_search` 工具指导之后）：official 不注入；balanced 单事实 1–3 条查询、对比/多实体一次最多 10 条、
-最多两轮补充、查询 <6 词且不重复、优先一手来源、先用 `web_fetch` 读全文；thorough 先判定
-straight/depth-first/breadth-first，拆 3–5 子问题（或按实体），在工具可用时并行派 `subagent`/`subagent_fork`、
-用 `web_fetch` 读一手全文、域内 MCP 工具/资源与 `web_search` 并用。关闭后任何档位都不注入，section 文本为空不占上下文。
+**Research guidance (`researchGuidance`, default on, follows the tier)**: injects a strategy section through the
+official `ctx.systemPrompt.section` API (ordered after the `web_search` tool guidance). `official` injects nothing;
+`balanced` asks for 1–3 queries for a single fact, up to 10 for a comparison or multiple entities, at most two
+follow-up rounds, queries under 6 words without repetition, primary sources first, and `web_fetch` to read the full
+text; `thorough` first classifies straight/depth-first/breadth-first, splits into 3–5 sub-questions (or per entity),
+dispatches `subagent`/`subagent_fork` in parallel when available, reads primary sources with `web_fetch`, and mixes
+in-domain MCP tools/resources with `web_search`. Off means no tier injects anything and the section stays empty so it
+costs no context.
 
-**引用落地规则**：标准/深度指引与 skill 都要求「只引用工具结果里出现过的 URL，绝不构造/猜测 URL」，无法落地的论断要标注。
-这条规则来自一次真实模型评估（WorkBuddy DS4.1、4 任务×3 档位）：`balanced` 在无此规则时产生 2 条虚构 URL，
-`official` 引用偏少但全部落地，`thorough` 引用更多、token 约 2×、耗时更长。数据见 [audit 161](docs/audit/161-tier-eval-20261129.md)。
+**Citation grounding rule**: both the standard and the deep guidance (and the skill) require "cite only URLs that
+appeared in tool results; never construct or guess a URL", and any claim that cannot be grounded must be labelled.
+The rule comes from a real model evaluation (WorkBuddy DS4.1, 4 tasks × 3 tiers): without it, `balanced` produced 2
+fabricated URLs, `official` cited less but always grounded, and `thorough` cited more at roughly 2× the tokens and
+longer runtime. Data in [audit 161](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/161-tier-eval-20261129.md).
 
-**相对基线的价值**（2026-11-30，每格 2 次重复、`maxResults: 8`，指标为「每条答案里被来源文本支撑的引用数」）：
-**档位指引才是提升引用质量的杠杆**——单后端加标准指引从 2.83 升到 4.00（+41%），引用总数 3.17→5.00；
-两个后端加同样指引不叠加（2.50→3.00）。**聚合本身不提升引用密度**，它买的是来源广度（唯一域名 6.17→8.67）与容错。
-另注意「引用落地率」会奖励少引用：0.94 的最高分属于引用最少的组合，所以看条数而不是只看比率。
-完整对照见 [audit 172](docs/audit/172-2x2-guidance-20261130.md)；更早的修正记录见 [audit 169](docs/audit/169-citation-metric-20261130.md)、
-[audit 162](docs/audit/162-baseline-compare-20261130.md)。官方 DeepSeek 搜索因本机无凭据未实测。
+**Value over the baseline** (2026-11-30, two repetitions per cell, `maxResults: 8`, metric = "citations actually
+supported by the quoted source text"): **the tier guidance is the lever**, not aggregation — a single backend with
+standard guidance went from 2.83 to 4.00 supported citations (+41%), total citations 3.17 → 5.00, while adding a
+second backend with the same guidance did not stack (2.50 → 3.00). **Aggregation itself does not raise citation
+density**; what it buys is source breadth (unique domains 6.17 → 8.67) and fault tolerance. Note also that a "grounding
+rate" rewards citing less — the best 0.94 belonged to the combination with the fewest citations — so read the counts,
+not only the ratio. Full comparison in [audit 172](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/172-2x2-guidance-20261130.md); earlier corrections in
+[audit 169](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/169-citation-metric-20261130.md) and
+[audit 162](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/162-baseline-compare-20261130.md). The official DeepSeek search was not measured because this
+machine has no credential for it.
 
-**随包 skill（`websearch-deep-research`）**：插件加载时通过官方 `ctx.skills.register` 注册，模型只在需要时用
-`skill` 工具加载正文，平时不占 token。正文含 effort 分级（单事实 1 个 worker 3–10 次调用；直接对比 2–4 个 worker、
-每个 10–15 次；复杂研究 5–10 个 worker、上限 20）、子代理 brief 模板、工具路由（优先专门化 MCP 工具）、
-查询战术、证据纪律、引用 pass 与 confidence/gaps。依据见 [audit 160](docs/audit/160-deep-research-skill-20261129.md)。
+**Bundled skill (`websearch-deep-research`)**: registered by the official `ctx.skills.register` when the plugin loads,
+so the model loads the body with the `skill` tool only when needed and it costs no tokens otherwise. The body covers
+effort levels (a single fact: 1 worker, 3–10 calls; a direct comparison: 2–4 workers, 10–15 calls each; complex
+research: 5–10 workers, cap 20), a subagent brief template, tool routing (specialised MCP tools first), query tactics,
+evidence discipline, a citation pass, and confidence/gaps. Rationale in
+[audit 160](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/160-deep-research-skill-20261129.md).
 
-**结果健康遥测（`resultTelemetry`，默认开）**：每次搜索的 `content` 尾部附一行 `[websearch backends] exa ✓5ms/3 · ddg ✗8000ms (timeout)`，
-模型可据此自诊断。标签来自结构化分类（真 429 → `rate-limited (HTTP 429)`；免 Key 层限流 → `rate-limited (free tier)`）。
+**Result health telemetry (`resultTelemetry`, default on)**: every search appends one line to `content` —
+`[websearch backends] exa ✓5ms/3 · ddg ✗8000ms (timeout)` — so the model can self-diagnose. Labels come from a
+structured classification (a real 429 → `rate-limited (HTTP 429)`; a keyless-tier limit → `rate-limited (free tier)`).
 
-### 缓存 / 熔断 / 历史
+### Cache / breaker / history
 
-| 字段 | 默认 | 说明 |
+| field | default | meaning |
 |---|---|---|
-| `cacheEnabled` | true | 结果磁盘缓存开关。命中时 `content` 追加 `[websearch cache] cache hit, age Ns`（official 档或关闭遥测时不追加，命中仍生效） |
-| `cacheTtl` | 900 | 缓存有效期（秒）。**0 = 结果缓存 no-store**：不读也不写；搜索历史是独立存储，由 `historyEnabled` 控制 |
-| `timeSensitiveCacheTtl` | 300 | 只作用于含 latest/today/价格/汇率/天气 等时效词的查询；窗口序号进缓存键，**0 = 这类查询不读也不写** |
-| `breakerEnabled` | true | 熔断器开关。同一后端连续失败 `breakerThreshold` 次后冷却 `breakerCooldownMs`，冷却期内直接跳过（遥测标 `⏸cooled Ns`） |
-| `breakerThreshold` | 3 | 连续失败阈值 |
-| `breakerCooldownMs` | 60000 | 冷却毫秒；**0 = 显式关闭冷却**（只计数不跳过） |
-| `historyEnabled` | true | 搜索历史开关（环形 50 条、新在前） |
+| `cacheEnabled` | true | on-disk result cache. A hit appends `[websearch cache] cache hit, age Ns` to `content` (not appended in `official` or with telemetry off; the hit still applies) |
+| `cacheTtl` | 900 | cache lifetime in seconds. **0 = no-store for results**: neither read nor written; search history is a separate store controlled by `historyEnabled` |
+| `timeSensitiveCacheTtl` | 300 | applies only to queries containing time-sensitive words (latest/today/price/rate/weather …); the window index is part of the cache key, and **0 = such queries are neither read nor written** |
+| `breakerEnabled` | true | circuit breaker. After `breakerThreshold` consecutive failures a backend cools down for `breakerCooldownMs` and is skipped meanwhile (telemetry marks `⏸cooled Ns`) |
+| `breakerThreshold` | 3 | consecutive-failure threshold |
+| `breakerCooldownMs` | 60000 | cooldown in ms; **0 = cooling explicitly off** (count only, never skip) |
+| `historyEnabled` | true | search history (ring of 50, newest first) |
 
-- **缓存**：键 = 整形后查询 + filters + 生效 maxResults + 有序后端集合 + 所有结果整形开关 + 档位/域名过滤/宿主上限 +
-  后端 baseURL/model/searchDepth；TTL 内命中不发任何后端请求。存储 `$DSH_HOME/cache/websearch/results/`，单条目一个 JSON 文件，
-  tmp+rename 原子写，上限 200 条按 mtime 最旧淘汰，目录 0700 / 文件 0600，任何 fs 错误都被吞掉（缓存坏了不影响搜索）。
-  键带 `CACHE_SEMANTICS_VERSION`，修改结果语义时升版让旧条目自动 miss。清理：`rm -rf $DSH_HOME/cache/websearch/results`。
-- **熔断**：经典状态机刻意省略半开态——冷却到期即视为 Closed（下一次真实搜索就是探测），失败则立即重新开窗；
-  **fail-open 兜底**：若所有候选后端都在冷却，则全部放行照常扇出——熔断器只会让搜索更快，不会让它更差。
-  分类区分 quota/限流（可等待）与 keyless 权限拒绝（等待无用，必须加 Key）。
-- **历史**：`GET /api/websearch/history` → `{ ok, entries: [{query,time,resultCount,backendsOk,backendsTotal}], backends: [...] }`；
-  `POST /api/websearch/history/clear` → `{ ok, cleared: true }`。只存上述元数据（无 IP、无 cookie、无结果 URL），
-  本机存储不出网，写前 tmp+rename 原子替换，`clear()` 与 append 共用同一条串行写链。两条路由都在信任围栏之后
-  （回环 Host + 同站浏览器上下文；无头 curl 的只读 GET 放行）。
+- **Cache**: key = normalised query + filters + effective maxResults + ordered backend set + every result-shaping
+  switch + tier/domain filters/host bound + each backend's baseURL/model/searchDepth; a hit inside the TTL issues no
+  backend request at all. Stored in `$DSH_HOME/cache/websearch/results/`, one JSON file per entry, written atomically
+  with tmp + rename, capped at 200 entries evicted by oldest mtime, directory 0700 / files 0600, and every fs error is
+  swallowed (a broken cache must not break search). The key carries `CACHE_SEMANTICS_VERSION`, so changing result
+  semantics bumps it and old entries miss automatically. Clear with
+  `rm -rf $DSH_HOME/cache/websearch/results`.
+- **Breaker**: the classic state machine deliberately omits half-open — expiry of the cooldown means Closed (the next
+  real search is the probe), and a failure immediately reopens the window. **Fail-open fallback**: if every candidate
+  backend is cooling, all of them are allowed through and the fan-out runs as usual — the breaker can only make a
+  search faster, never worse. The classification separates quota/rate limits (worth waiting for) from keyless
+  permission rejection (waiting is useless, a key is required).
+- **History**: `GET /api/websearch/history` → `{ ok, entries: [{query,time,resultCount,backendsOk,backendsTotal}], backends: [...] }`;
+  `POST /api/websearch/history/clear` → `{ ok, cleared: true }`. Only that metadata is stored (no IP, no cookie, no
+  result URLs), it stays on this machine, and writes use tmp + rename; `clear()` and append share one serialised write
+  chain. Both routes sit behind the trust fence (loopback Host + same-site browser context; a headless read-only GET
+  is allowed).
 
-### 研究深度
+### Research depth
 
-| 字段 | 默认 | 说明 |
+| field | default | meaning |
 |---|---|---|
-| `multiQueryEnabled` | false | 多查询 RRF 融合：门控启发式**刻意从严**（查询 > 60 字符，或含 `vs/and/比较/对比/和` 分隔词）才触发，派生 ≤3 子查询，各自走完整扇出后按 RRF（k=60）融合；原查询永远参与且保持全权重。依据 arXiv:2404.01037（盲目多查询会劣化） |
-| `deepCoverage` | false | 每后端请求条数上调至 `ceil(maxResults × 1.5)`，全局去重后仍按 maxResults 截断；Tavily 自动切 `search_depth: advanced`，SearXNG 类目扩为 `general,news,it`；Exa 不注入 category（tools/list 未声明）。thorough 档强制开 |
-| `readerFallback` | false | 抓取失败时把 URL 交给 reader 服务取纯文本（默认 `https://r.jina.ai`）。默认关，因为会把目标 URL 发给第三方；返回值首行标注「由 reader 抽取，表格与图片已省略」 |
-| `readerBaseURL` | `https://r.jina.ai` | reader 服务基址，必须是 https 公网域名 |
+| `multiQueryEnabled` | false | multi-query RRF fusion: the gating heuristic is **deliberately strict** (query longer than 60 characters, or containing a separator such as `vs`/`and`/`比较`/`对比`/`和`), derives at most 3 sub-queries, runs the full fan-out for each and fuses with RRF (k=60); the original query always participates at full weight. Rationale: arXiv:2404.01037 (blind multi-query degrades results) |
+| `deepCoverage` | false | raises each backend's request to `ceil(maxResults × 1.5)`, still truncated to maxResults after global de-duplication; Tavily switches to `search_depth: advanced`, SearXNG categories widen to `general,news,it`; Exa gets no category (its `tools/list` does not declare one). Forced on in `thorough` |
+| `readerFallback` | false | when fetching fails, hand the URL to a reader service for plain text (default `https://r.jina.ai`). Off by default because it sends the target URL to a third party; the returned first line says the text was extracted and that tables and images were omitted |
+| `readerBaseURL` | `https://r.jina.ai` | reader service base URL; must be a public https host |
 
-**per-backend 超时上限**：`ddg` / `searxng` 专属上限 `min(8s, backendTimeoutMs)`——不可达后端不再拖住整个扇出尾。
-SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 页（第 2 页 429/5xx 回退第 1 页并冷却 60s；多实例 failover 始终只取第 1 页）。
+**Per-backend timeout caps**: `ddg` / `searxng` get `min(8s, backendTimeoutMs)` so an unreachable backend no longer
+holds the whole fan-out's tail. SearXNG fetches page 2 only in `thorough`/`deepCoverage` and only when internal
+multi-query is off (a 429/5xx on page 2 falls back to page 1 and cools 60 s; multi-instance failover always uses page 1).
 
-### 每后端矩阵（15 个后端）
+### Per-backend matrix (15 backends)
 
-| 后端 | 开关（默认开） | 凭证引用 | 端点覆盖（profile-only） | 模型（profile-only） |
+| backend | switch (on by default) | credential ref | endpoint override (profile-only) | model (profile-only) |
 |---|---|---|---|---|
-| `exa` | `enableExa` ✅ | `exaApiKeyEnv` → `EXA_API_KEY`（**可选**，提额） | `exaBaseURL` | — |
-| `parallel` | `enableParallel` ✅ | 无（固定免 Key） | — | — |
-| `ddg` | `enableDdg` ✅ | 无（HTML 抓取） | — | — |
-| `searxng` | `enableSearxng` ✅ | `searxngApiKeyEnv` → `SEARXNG_API_KEY`（私有实例可选） | `searxngBaseURL` | — |
+| `exa` | `enableExa` ✅ | `exaApiKeyEnv` → `EXA_API_KEY` (**optional**, raises limits) | `exaBaseURL` | — |
+| `parallel` | `enableParallel` ✅ | none (fixed keyless) | — | — |
+| `ddg` | `enableDdg` ✅ | none (HTML scrape) | — | — |
+| `searxng` | `enableSearxng` ✅ | `searxngApiKeyEnv` → `SEARXNG_API_KEY` (optional, private instances) | `searxngBaseURL` | — |
 | `brave` | `enableBrave` ☐ | `braveApiKeyEnv` → `BRAVE_API_KEY` | `braveBaseURL` | — |
 | `tavily` | `enableTavily` ☐ | `tavilyApiKeyEnv` → `TAVILY_API_KEY` | `tavilyBaseURL` | — |
 | `serper` | `enableSerper` ☐ | `serperApiKeyEnv` → `SERPER_API_KEY` | `serperBaseURL` | — |
@@ -301,194 +350,194 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 | `anthropic` | `enableAnthropic` ☐ | `anthropicApiKeyEnv` → `ANTHROPIC_API_KEY` | `anthropicBaseURL` | `anthropicModel` |
 | `openai` | `enableOpenai` ☐ | `openaiApiKeyEnv` → `OPENAI_API_KEY` | `openaiBaseURL` | `openaiModel` |
 | `ark` | `enableArk` ☐ | `arkApiKeyEnv` → `ARK_API_KEY` | `arkBaseURL` | `arkModel` |
-| `firecrawl` | `enableFirecrawl` ☐ | `firecrawlApiKeyEnv` → `FIRECRAWL_API_KEY`（可选，免 Key 层有日限额） | `firecrawlBaseURL` | — |
-| `tinyfish` | `enableTinyfish` ☐ | `tinyfishApiKeyEnv` → `TINYFISH_API_KEY`（可选，免 Key 30/分·50/日） | `tinyfishBaseURL` | — |
+| `firecrawl` | `enableFirecrawl` ☐ | `firecrawlApiKeyEnv` → `FIRECRAWL_API_KEY` (optional; the keyless tier has a daily quota) | `firecrawlBaseURL` | — |
+| `tinyfish` | `enableTinyfish` ☐ | `tinyfishApiKeyEnv` → `TINYFISH_API_KEY` (optional; keyless 30/min · 50/day) | `tinyfishBaseURL` | — |
 | `perplexity` | `enablePerplexity` ☐ | `perplexityApiKeyEnv` → `PERPLEXITY_API_KEY` | `perplexityBaseURL` | — |
 
-凭证引用填**环境变量名**，实际密钥存在 DSH credentials 服务或环境变量里，不写进配置。未在 credentials 配置时回退读同名环境变量。
-`DSH_UNIFIED_SEARCH_BACKENDS` 可逗号分隔指定启用集合，但优先级低于 `enabledBackends` 与 `enableXxx` 开关；
-由于四个免 Key 后端开关默认 `true`，该环境变量**仅在所有开关被显式关闭时生效**（Known Limitation）。
+A credential ref holds an **environment variable name**; the secret itself lives in the DSH credentials service or the
+environment and is never written into the config. When the credential is not configured, the same-named environment
+variable is read instead. `DSH_UNIFIED_SEARCH_BACKENDS` may name an enabled set, comma-separated, but it ranks below
+`enabledBackends` and the `enableXxx` switches; because the four keyless backends default to `true`, that variable
+**only takes effect once every switch is explicitly turned off** (a known limitation).
 
-### 自定义 MCP 后端（`customBackends`）
+### Custom MCP backends (`customBackends`)
 
-面板里有一个 JSON 编辑器（`customBackends`），可添加**配置级** MCP 后端而不发新版本：仅限可信 HTTPS MCP 端点、
-一个具名工具、固定的 query/limit 参数名、按路径取值的结果映射；不是通用 HTTP/JSONPath 适配器，也不出现在内置开关里。
+The panel has a JSON editor (`customBackends`) that adds **configuration-level** MCP backends without publishing a new
+version: a trusted HTTPS MCP endpoint, one named tool, fixed query/limit argument names, and result mapping by key
+path. It is not a general HTTP/JSONPath adapter, and it does not appear among the built-in toggles.
 
-**两种声明方式**——端点可以不写，直接指向官方连接器里已经配好的那个服务器：
+**Two ways to declare one** — the endpoint may be omitted when it points at a server already configured in the
+host's connectors:
 
-| 方式 | 写法 | 端点/认证从哪来 |
+| way | how it reads | where the endpoint and auth come from |
 |---|---|---|
-| 复用官方连接器 | `server: "team"` | 读宿主 `mcp-manager` 的 `servers.team`：URL、静态请求头照用，改一处即可 |
-| 直写端点 | `endpoint: "https://…/mcp"` | 来自这里；认证走 `authRef` |
+| reuse a host connector | `server: "team"` | reads `servers.team` from `mcp-manager`: URL and static headers are inherited, so there is one place to change |
+| write the endpoint | `endpoint: "https://…/mcp"` | from here; auth via `authRef` |
 
 ```yaml
-# 方式一：连接器里已经加过一次，这里只给名字 + 工具
+# 1: the connector already exists; give the name and a tool
 - id: team
   label: "Team MCP"
-  server: "team"             # 「插件 → 连接器」里的服务器名
+  server: "team"             # the server name under Plugins → Connectors
   tool: "search"
   enabled: true
 
-# 方式二：直写端点
+# 2: write the endpoint
 - id: direct
   label: "Direct"
   endpoint: "https://mcp.example.com/mcp"
   tool: "search"
   enabled: true
-  authRef: "TEAM_KEY"        # 可选；空 = 免 Key
+  authRef: "TEAM_KEY"        # optional; empty = keyless
 
-# 方式三：服务器返回文本块而不是 JSON（Exa/TinyFish 形状）
+# 3: the server answers labeled text blocks instead of JSON (Exa/TinyFish shape)
 - id: exa-like
   label: "Exa-like MCP"
   endpoint: "https://mcp.example.com/mcp"
   tool: "web_search_exa"
-  format: "text"             # 五个字段此时是行标签
+  format: "text"             # the five fields are line labels here
   urlField: "URL"
   titleField: "Title"
   snippetField: "Highlights"
   dateField: "Published"
 ```
 
-两种方式互斥（同时写会报错）。复用连接器时只接受 `streamable-http` + 公网 HTTPS：`stdio` 服务器（本地命令）
-不能作为远程搜索后端；连接器请求头里若用了宿主模板（`{{credential:…}}`），会明确提示改用 `authRef`——
-模板由宿主展开，本插件原样转发只会把字面量发给服务器。
+The two ways are mutually exclusive (declaring both is an error). Connector reuse accepts `streamable-http` + public
+HTTPS only: a `stdio` server (a local command) cannot serve as a remote search backend. If the connector's headers use
+a host template (`{{credential:…}}`), the error says to use `authRef` instead — the host expands templates, and
+forwarding the literal would send the template text to the server.
 
-### 让 fetch 也能用 MCP 的抓取工具（`fetchTool`）
+**`server` only recognises servers added from the connector page.** Those entries land in the host's `servers`
+configuration, where the endpoint is readable. Servers registered by a profile/composition `mcp-server-*` row (this
+profile's `open-design` and `chrome-devtools` are) exist only in the host's private registry, which no service method
+exposes with an endpoint — pointing at one produces an explicit explanation ("registered by a composition row, and its
+endpoint is not readable through the connector config — add it from the connector page, or declare an endpoint
+instead") rather than a vague "not found".
 
-搜索与抓取是**两个独立 provider**（`unified` / `unified-fetch`），fetch 从不依赖任何搜索后端——
-所以「只能搜索、不能抓取」的服务器本来就照常用。反过来，**服务器有抓取工具时可以让 `web_fetch` 用它**，
-靠的是一个可选字段 `fetchTool`：写了才参与，不写就完全不参与。
+### Letting fetch use an MCP server's fetch tool (`fetchTool`)
+
+Search and fetch are **two independent providers** (`unified` / `unified-fetch`) and fetch never depends on a search
+backend, so a search-only server is fine as it is. In the other direction a server that *has* a fetch tool can serve
+`web_fetch`, through one optional field: declaring `fetchTool` opts in, and omitting it keeps the server out entirely.
 
 ```yaml
 - id: exa-like
   label: "Exa-like MCP"
   endpoint: "https://mcp.exa.ai/mcp"
-  tool: "web_search_exa"          # 搜索用
-  fetchTool: "web_fetch_exa"      # 抓取用；本机实测该端点确实同时提供两者
-  fetchUrlArg: "urls"             # 该工具的参数名（默认 url）
-  fetchUrlArray: true             # 该工具要数组（Exa 是 urls: [url]）
+  tool: "web_search_exa"          # used for search
+  fetchTool: "web_fetch_exa"      # used for fetch; this endpoint really does offer both
+  fetchUrlArg: "urls"             # that tool's argument name (default url)
+  fetchUrlArray: true             # that tool wants an array (Exa takes urls: [url])
   enabled: true
-  # 只想要抓取、不想让它进搜索扇出：enabled: false
-  # 临时停用抓取而不删声明：fetchEnabled: false
+  # want fetch only, keeping it out of the search fan-out: enabled: false
+  # pause fetching without deleting the declaration: fetchEnabled: false
 ```
 
-| 字段 | 默认 | 作用 |
+| field | default | purpose |
 |---|---|---|
-| `fetchTool` | 空 | 抓取工具名；**空 = 不参与 fetch** |
-| `fetchUrlArg` | `url` | 目标 URL 的参数名（Exa 是 `urls`，Firecrawl 是 `url`） |
-| `fetchUrlArray` | `false` | 该参数是否要单元素数组 |
-| `fetchArgs` | `{}` | 额外固定参数（如 Firecrawl 必填的 `objective`）；只接受字符串/数字/布尔 |
-| `fetchTextPath` | 空 | 从结果里取正文的路径；空表示按常见键（`markdown`/`content`/`text`/`body`/`html`）自动挑 |
-| `fetchEnabled` | 有 `fetchTool` 即 `true` | 声明保留但暂停抓取 |
+| `fetchTool` | empty | the fetch tool name; **empty = does not participate in fetch** |
+| `fetchUrlArg` | `url` | the target URL's argument name (Exa uses `urls`, Firecrawl `url`) |
+| `fetchUrlArray` | `false` | whether that argument takes a single-element array |
+| `fetchArgs` | `{}` | extra fixed arguments (e.g. Firecrawl's required `objective`); strings, numbers and booleans only |
+| `fetchTextPath` | empty | path to the body text in the result; empty means pick by convention (`markdown`/`content`/`text`/`body`/`html`) |
+| `fetchEnabled` | `true` once `fetchTool` is set | keep the declaration but pause fetching |
 
-**什么时候用它**：裸 HTTP 抓不了的东西——PDF/二进制（`WEB_UNSUPPORTED_CONTENT_TYPE`）、
-以及只有 JS 跑完才有内容的空壳页。只有这两条路径会求助 MCP，**正常的 HTML 页不会**：
+**When it engages**: the two things a raw HTTP fetch cannot read — PDFs and other binaries
+(`WEB_UNSUPPORTED_CONTENT_TYPE`), and pages that only exist after JavaScript runs. Only those two paths ask the MCP
+server; **an ordinary HTML page never does**:
 
-| 场景 | 不带 `fetchTool` | 带 `fetchTool` |
+| case | without `fetchTool` | with `fetchTool` |
 |---|---|---|
-| 普通 HTML | 原文 | 原文（不问 MCP） |
-| 只有 JS 渲染的空壳 | 返回空壳，`web_fetch` 几乎无正文 | 换成 MCP 抽取的正文，并注明来源 |
-| PDF / 二进制 | `WEB_UNSUPPORTED_CONTENT_TYPE` | MCP 抽取的正文 |
-| MCP 返回太短（< 400 字符）或失败 | — | **保留原结果**，不拿残句替换正文 |
+| ordinary HTML | the raw body | the raw body (the MCP server is not asked) |
+| JavaScript-only shell | the shell, almost no text | the MCP-extracted text, labelled with its provenance |
+| PDF / binary | `WEB_UNSUPPORTED_CONTENT_TYPE` | the MCP-extracted text |
+| MCP answer too short (< 400 characters) or failed | — | **the original result is kept**; a stub never replaces a body |
 
-**隐私边界（重要）**：走 MCP 抓取等于**把目标 URL 交给那台服务器**，和开启 reader 兜底同类。
-所以内网 / 回环 / 单段主机名（`nas`、`printer.local`、`10.x`、`192.168.x`、`::1`…）**永远不会**交给 MCP——
-由 `lib/util/public-host.js` 统一判定，**provider 自己也再判一次**，换任何 fetcher 来源都绕不过。
-内网地址仍然可以抓，只是走本机裸 HTTP。
+**Privacy boundary (important)**: fetching through an MCP server hands the target URL to that server, the same class
+of disclosure as enabling the reader fallback. Intranet, loopback, address literals and single-label hostnames
+(`nas`, `printer.local`, `10.x`, `192.168.x`, `::1` …) are therefore **never** sent to an MCP server — the rule lives in
+`lib/util/public-host.js`, and **the provider re-checks it itself**, so swapping the fetcher source cannot bypass it.
+Intranet URLs are still fetchable, only over the local raw transport.
 
-探测端点时会顺带告诉你服务器有没有抓取工具：返回里的 `fetchToolSuggestion`（如 `web_fetch_exa`）。
+Endpoint discovery also reports whether the server exposes a fetch tool: `fetchToolSuggestion` in the response (for
+example `web_fetch_exa`).
 
-**`server` 只认「连接器页面里添加的」服务器。** 那类条目落在宿主的 `servers` 配置里，端点可读。
-由 profile/composition 的 `mcp-server-*` 行注册的服务器（本 profile 的 `open-design`、`chrome-devtools` 就是）
-只存在于宿主私有的注册表里，任何服务方法都不暴露它们的端点——所以指向它们会得到明确解释
-（「由 composition 注册，端点不可读，请从连接器页面添加或改用 endpoint」），而不是含糊的「找不到」。
+### profile-only fields (19, not in the panel)
 
-### 探测端点（「探测端点」按钮）
+(There is also one derived diagnostic, `customBackendErrors`: the output of a failed `customBackends` validation.
+Read-only, and not a Config field.)
 
-`tool` 与那五个结果字段（`resultsPath` / `urlField` / `titleField` / `snippetField` / `dateField`）都是在
-描述**服务器的响应形状**，不是使用者该拍板的东西。卡片上的「探测端点」按钮调用
-`POST /api/unified-search/mcp-inspect`：
-
-1. 校验端点（公网 HTTPS，与保存时同一套规则）；
-2. 列工具，先试无状态单次 `tools/call`，失败再试 `initialize` 会话握手——**哪种通就记下 `stateless`**，不用猜；
-3. 挑工具：显式给的优先，否则名字里含 `search/query/find` 的那个，只有一个候选时就用它；多个候选会提示你选；
-4. 跑一次样例调用，自动推导上面五个字段。两种响应家族都认：
-   - **JSON 信封**：取「含 http(s) URL 的最长对象数组」（深度 ≤ 4），按常见键名命中标题/摘要/日期；
-   - **带标签的文本块**：形如 `Title: …` / `URL: …` / `Published: …` / `Highlights:` 加 `- 要点`，
-     块之间用 `---` 分隔——Exa、TinyFish 这类托管服务器都是这个形状。此时五个字段变成**行标签**，
-     并自动记下 `format: "text"`（`Published: N/A` 不会被当成日期）。
-
-探测**不写配置**：结果只填进待保存的草稿，仍然要点「保存」。一次探测最多一次列表 + 一次调用，都在超时预算内。
-`tool` 名写错时错误会附上服务端实际暴露的工具名（`available tools: search, fetch, …`），探测结果缓存 10 分钟。
-校验失败的声明不会替换有效的内置后端，诊断见 `customBackendErrors`（只读）。
-
-### profile-only 字段（19 个，不在面板）
-
-（另有一个派生诊断 `customBackendErrors`：`customBackends` 校验失败时的输出，只读、不是 Config 字段。）
-
-| 字段 | 为什么不在卡片 |
+| field | why it stays out of the card |
 |---|---|
-| `enabledBackends` | 由每后端开关派生；直接写裸列表会绕开开关语义 |
-| `searxngBaseURLs` | 多实例轮换：主实例失败时按序尝试、失败实例冷却 10 分钟 |
-| `exaBaseURL` / `braveBaseURL` / `tavilyBaseURL` / `serperBaseURL` / `mojeekBaseURL` / `searxngBaseURL` / `deepseekBaseURL` / `anthropicBaseURL` / `openaiBaseURL` / `arkBaseURL` / `firecrawlBaseURL` / `tinyfishBaseURL` / `perplexityBaseURL` | 部署端点覆盖：私有网关、代理或 TLS sidecar。放在 profile 里，卡片就不能把某个后端指到任意主机 |
-| `deepseekModel` / `anthropicModel` / `openaiModel` / `arkModel` | 固定模型 id / 推理接入点（`ep-...`），属于部署事实 |
+| `enabledBackends` | derived from the per-backend switches; writing a bare list would bypass the switch semantics |
+| `searxngBaseURLs` | multi-instance rotation: try in order when the primary fails, cooling a failed instance for 10 minutes |
+| `exaBaseURL` / `braveBaseURL` / `tavilyBaseURL` / `serperBaseURL` / `mojeekBaseURL` / `searxngBaseURL` / `deepseekBaseURL` / `anthropicBaseURL` / `openaiBaseURL` / `arkBaseURL` / `firecrawlBaseURL` / `tinyfishBaseURL` / `perplexityBaseURL` | deployment endpoint overrides: a private gateway, a proxy or a TLS sidecar. Keeping them in the profile means the card cannot point a backend at an arbitrary host |
+| `deepseekModel` / `anthropicModel` / `openaiModel` / `arkModel` | fixed model ids / inference endpoint ids (`ep-...`), which are deployment facts |
 
-### 平台兼容
+### Platform compatibility
 
-- Config 整棵树标记 `meta.volatile`，0.2.0 SettingsForms 才能生成完整表单；表单文案来自每个字段的 `meta.description`。
-- `engines.node >= 20.3`（`AbortSignal.any` 需求，Node 18/20.0–20.2 首次搜索即 `TypeError`）。
-- 缓存/历史目录用 `os.homedir()` 兜底而非 `process.env.HOME`（Windows 上 HOME 通常未设，会静默变成相对路径）。
+- The whole Config tree is marked `meta.volatile`, which is what lets 0.2.0 SettingsForms generate the complete form;
+  the form copy comes from each field's `meta.description`.
+- `engines.node >= 20.3` (needs `AbortSignal.any`; Node 18 and 20.0–20.2 throw a `TypeError` on the first search).
+- The cache and history directories fall back to `os.homedir()` rather than `process.env.HOME` (on Windows `HOME` is
+  usually unset and the path would silently become relative).
 
-## 选可用的后端 | Choosing backends that work from your egress
+## Choosing backends that work from your egress
 
-聚合器的价值取决于「至少一个后端真的能返回」。**同一个后端在不同出口下结果完全不同**，而默认开启的四个免 Key 后端
-并不保证在你的机器上可用。
+An aggregator is only worth what its at-least-one-working backend returns. **The same backend behaves completely
+differently from different egresses**, and the four keyless backends enabled by default are not guaranteed to work on
+your machine.
 
-下表是 **2026-12-04 逐个后端单独调用**的结果（关闭缓存、每次全新查询，直接调 `BACKENDS[id].search()`，
-不是聚合遥测的一行）。本机 = 上海移动家宽：
+The table below is **each backend called on its own** on 2026-12-04 (cache disabled, a query never used before, driving
+`BACKENDS[id].search()` directly — not one line of aggregate telemetry). Host: Shanghai Mobile home broadband,
+direct:
 
-| 后端 | 直连 | 走 HK 代理 | 结论 |
+| backend | direct | via the HK proxy | verdict |
 |---|---|---|---|
-| `exa` | **OK** 5 条 / 0.9 s | 可用 | 可用（匿名层偶发限流：HTTP 200 + `_meta.ai.exa/rateLimited`） |
-| `parallel` | **OK** 5 条 / 1.7 s | 可用 | 可用 |
-| `firecrawl` | **OK** 5 条 / 2.4 s | 可用 | **按日限额**，用完当天才转 `needs a key`；次日恢复 |
-| `tinyfish` | **OK** 5 条 / 9.3 s | 可用 | 可用（30/min），偏慢 |
-| `ddg` | 超时（10 s 无响应） | **HTTP 202 + 反爬挑战页**（"Select all squares containing a duck"，0 条结果） | 本机不可用；换代理也绕不过 |
-| `searxng`（默认 `searx.be`） | 超时 | 200 但返回 **"Verifying your browser…"** 拦截页，非 JSON | 本机不可用；见下方实例实测 |
+| `exa` | **OK** 5 results / 0.9 s | works | works (its anonymous tier occasionally rate-limits: HTTP 200 + `_meta.ai.exa/rateLimited`) |
+| `parallel` | **OK** 5 results / 1.7 s | works | works |
+| `firecrawl` | **OK** 5 results / 2.4 s | works | **daily quota**; only fails with `needs a key` after it runs out that day, and recovers the next day |
+| `tinyfish` | **OK** 5 results / 9.3 s | works | works (30/min), slow |
+| `ddg` | timeout (no response for 10 s) | **HTTP 202 + anti-bot challenge** ("Select all squares containing a duck", 0 results) | unusable here; a proxy does not help |
+| `searxng` (default `searx.be`) | timeout | 200 but a **"Verifying your browser…"** interstitial, not JSON | unusable here; see the instance survey |
 
-**SearXNG 公开实例现状（2026-12-04 实测 7 个，全部拿不到 JSON）**：
+**Public SearXNG instances (7 measured on 2026-12-04, none returned JSON)**:
 
-| 实例 | 结果 |
+| instance | result |
 |---|---|
-| `searx.be` | 200，Anubis 式 "Verifying your browser" 拦截页 |
-| `search.inetol.net` | 200，"Security check - Substation" 拦截页 |
-| `baresearch.org` | 200，"Making sure you're not a bot!" 拦截页 |
-| `searx.tiekoetter.com` / `priv.au` / `paulgo.io` / `search.hbubli.cc` | 429（限流） |
-| `searxng.world` / `searx.stream` | 连不上 |
+| `searx.be` | 200, Anubis-style "Verifying your browser" interstitial |
+| `search.inetol.net` | 200, "Security check - Substation" interstitial |
+| `baresearch.org` | 200, "Making sure you're not a bot!" interstitial |
+| `searx.tiekoetter.com` / `priv.au` / `paulgo.io` / `search.hbubli.cc` | 429 (rate-limited) |
+| `searxng.world` / `searx.stream` | unreachable |
 
-⇒ **公开 SearXNG 的 JSON API 实际上已经不可用了**，`searxngBaseURL` 只有指向**你自己部署的实例**才有意义。
+⇒ **the JSON API of public SearXNG is effectively unavailable**, and `searxngBaseURL` only means something when it
+points at **your own instance**.
 
-**这两个失败是外部原因，不是解析器坏了**（同一轮验证）：
+**Those two failures are external, not broken parsers** (verified in the same round):
 
 ```bash
-# searxng：把真实形状的 JSON 喂给后端
-→ CODE-OK  2 sources  https://example.com/a https://example.com/b
-# ddg：直接把 DDG 真实 HTML 喂给 parseDdgHtml
-→ parsed: 2 sources（含 uddg 解码、title 去标签、snippet 归属）
+# searxng: feed the real JSON shape to the backend
+-> CODE-OK  2 sources  https://example.com/a https://example.com/b
+# ddg: feed real DuckDuckGo HTML to parseDdgHtml
+-> parsed: 2 sources (uddg decoded, title tags stripped, snippet scoped to its own block)
 ```
 
-补充两条实现限制：`ddg` 的 endpoint 是**写死的**（`DDG_ENDPOINT`），没有 baseURL 覆盖项，所以无法指到自建镜像；
-`searxng` 支持 `searxngBaseURL` / `searxngBaseURLs` 多实例故障转移。
+Two implementation limits worth knowing: `ddg`'s endpoint is **hard-coded** (`DDG_ENDPOINT`) with no baseURL override,
+so it cannot be pointed at a mirror; `searxng` supports `searxngBaseURL` / `searxngBaseURLs` with multi-instance
+failover.
 
-读数方法：每次搜索的遥测行 `[websearch backends] …` 就是当次每个后端的真实结果——`✓Nms/M` 表示成功并返回 M 条，
-`✗Nms (label)` 表示失败，label 已分类（`timeout (network slow/blocked)`、`rate-limited (free tier)`、
-`rate-limited (HTTP 429)`、`non-JSON response (bot wall?)`、`needs a key`）。**连续失败 3 次的后端会自动冷却 60s**，
-所以一个不可用后端只会偶尔拖慢一次搜索，而不是每次都拖。
+How to read the telemetry: the `[websearch backends] …` line on every search is the real outcome for each backend on
+that call — `✓Nms/M` means it succeeded and returned M results, `✗Nms (label)` means it failed and the label is
+classified (`timeout (network slow/blocked)`, `rate-limited (free tier)`, `rate-limited (HTTP 429)`,
+`non-JSON response (bot wall?)`, `needs a key`). **A backend that fails three times in a row cools down for 60 s**, so
+one unusable backend occasionally slows a search instead of slowing every search.
 
-处置建议：不可达的后端直接关掉开关（`enableDdg` / `enableSearxng`）；`searxngBaseURL` 指向自建实例；
-确实"被墙但可达"的主机用 `DSH_EGRESS_HOST_PROXY` 单独路由（见上文出网通道），不要为了它把整个进程挂上全局代理。
+What to do: turn an unreachable backend's switch off (`enableDdg` / `enableSearxng`), point `searxngBaseURL` at an
+instance you run, and route a "blocked but reachable" host through `DSH_EGRESS_HOST_PROXY` (see the fetch transport
+section) rather than putting the whole process behind a global proxy.
 
-## Design | 设计
+## Design
 
 - **One provider pin, no ambiguity**: `registeredSearchProvider({id:"unified"})` plus `searchProvider: unified` (Install) means the seam never chooses between this provider and the host's DeepSeek search providers; `search()` caps `maxResults` itself.
 - **`Promise.allSettled` fan-out**: every enabled + available backend fires concurrently; a single backend failure is demoted to a soft `null` so the rest still contribute — only when ALL fail does the provider throw `WEB_PROVIDER_ERROR`.
@@ -497,10 +546,11 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 - **Deterministic rerank (optional)**: query-term overlap scoring (title x3 / snippet x2 / URL x1); stable ties preserve fan-out priority — same input always yields the same order.
 - **Honest timeouts**: each backend runs under an internal abort controller merged into the caller signal; when only the internal timer fires, the failure is reclassified as WEB_PROVIDER_ERROR ("backend <id> timed out") instead of being masked as a user cancellation.
 - **Concurrency & Timeout Control**: `concurrency` (default 6) limits simultaneous calls; `backendTimeoutMs` (default 24s) caps each backend.
+- **Search and fetch are separate providers**: `unified-fetch` never imports a search backend, so a search-only backend is never asked to fetch. A server joins fetch only by declaring `fetchTool`, and the fetch provider re-checks that a destination is public before handing it to a third party.
 - **Streamable-http MCP, custom client**: `lib/util/mcp-client.js` implements both an `initialize → notifications/initialized → tools/call` session flow (`Mcp-Session-Id` header caching, `MCP-Protocol-Version`) and a stateless single `tools/call`. Exa, Parallel and Firecrawl use the stateless form (`skipInitialize`); TinyFish uses the session flow when a key is configured. No dependency on the full MCP SDK.
 - **Host-logger diagnostics**: each backend routes request/outcome through lib/util/log.js to the host logger (ctx.logger), best-effort and never thrown - deliberately NOT session events: the session event vocabulary is a closed set third-party plugins must not extend (an unknown envelope type makes the whole session log unreadable).
 
-## Architecture | 架构
+## Architecture
 
 ```
 lib/
@@ -556,27 +606,26 @@ tests/
   up-egress-fetch.test.js             # proxy / host map / forwarder / native passthrough
   config-coverage.test.js docs-consistency.test.js    # config and README gates
 ```
-
-## Test | 测试
+## Test
 
 ```bash
-node --test tests/*.test.js        # 单元 + 契约 + 路由 + 门禁
+node --test tests/*.test.js        # unit + contract + routes + gates
 node --test tests/up-health.test.mjs
-npm run test:coverage              # 覆盖率下限（lib/ 实测值）
+npm run test:coverage              # coverage floors (measured for lib/)
 ```
 
-每个版本的用例数与结果记录在 `CHANGELOG.md` 与 `docs/releases/<version>.md`（由 `tests/docs-consistency.test.js` 校验版本一致），
-README 不再写死计数——写死的数字一定会过期。
+Each version's case count and result are recorded in `CHANGELOG.md` and `docs/releases/<version>.md` (the version match
+is checked by `tests/docs-consistency.test.js`); this README no longer hardcodes a count, because a hardcoded number
+always goes stale.
 
-所有测试都是**离线**的：本地 fake server / stub fetch，不需要 Key、不需要网络、不接触宿主进程。
+Every test is **offline**: a local fake server or a stubbed fetch, no key, no network, and no contact with the host
+process.
 
 ### Test-only dependencies
 
-The six `@deepseek-ai/*` packages under `node_modules/` are test-only symlinks
-into the running Harness checkout. They are not shipped and are gitignored. A
-runtime switch moves the checkout and leaves absolute links dangling, which
-makes `node --test` fail with `ERR_MODULE_NOT_FOUND`. Rebuild them from the
-live service before running the suite:
+The six `@deepseek-ai/*` packages under `node_modules/` are test-only symlinks into the running Harness checkout. They
+are not shipped and are gitignored. A runtime switch moves the checkout and leaves absolute links dangling, which makes
+`node --test` fail with `ERR_MODULE_NOT_FOUND`. Rebuild them from the live service before running the suite:
 
 ```bash
 bash tests/relink-test-deps.sh              # derives the scope from dsh-web.service MainPID
@@ -584,17 +633,18 @@ find node_modules/@deepseek-ai -xtype l     # expect no output
 node --test tests/*.test.js
 ```
 
-## 权威依据与取舍 | Authoritative sources & design trade-offs
+## Authoritative sources & design trade-offs
 
-缓存 / 熔断 / 原子写 / 多查询 / 超时 / 历史隐私的依据与刻意取舍（含查证过的反例）：
+Sources and deliberate trade-offs behind the cache / breaker / atomic write / multi-query / timeout / history-privacy
+decisions, including the counter-examples that were checked:
 
-1. **熔断器（Circuit Breaker）**：出处 Michael T. Nygard《Release It!》(Pragmatic Bookshelf, 2007) 与 Microsoft Azure Architecture Center「Circuit Breaker pattern」https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker 。经典状态机是 Closed → Open → Half-Open（半开态放行少量探测请求）。**本插件刻意省略半开态**：冷却到期即视为 Closed（下一次真实搜索就是探测），失败则立即重新开窗——因为这里的"请求"是一次多后端扇出中的单个后端调用，探测请求必然真实发生且失败成本只是一次软降级，无需额外探测计数器；同时保留 fail-open 兜底（全部冷却时放行），比经典模式更保守。
-2. **缓存失效（TTL-only vs 事件驱动）**：Cloudflare「Retention vs Freshness (TTL)」https://developers.cloudflare.com/cache/concepts/retention-vs-freshness/ 与「Revalidation」https://developers.cloudflare.com/cache/concepts/revalidation/ 。搜索结果没有可靠的原站变更信号可订阅（网页索引持续变化），事件驱动失效无锚点；TTL-only + 把 TTL 做成设置项（默认 900s）+ key 纳入后端组合，是"可接受的最终一致性"。取舍：900s 内索引更新不可见——对搜索场景可接受，且用户可调低。
-3. **原子写（tmp + renameSync）**：POSIX 上 rename(2) 原子替换（Node 文档：newPath 已存在时覆盖）；Windows 上 libuv 将 fs.rename 映射为 MoveFileExW(MOVEFILE_REPLACE_EXISTING)（libuv#283 https://github.com/joyent/libuv/issues/283 ，LWN 讨论 https://lwn.net/Articles/682988/ 指出 MS 文档不承诺该调用的原子性）。**结论：POSIX 双端原子；Windows 实践上等价但官方文档不背书**——因此本插件在写入端额外做了兜底：读端永远校验 JSON 完整性、坏条目按 miss 处理并删除，即使 Windows 上出现半写状态也不会返回坏数据。
-4b. **查全查多**：Tavily Search API（`search_depth: advanced` 2 credits、`max_results` 0-20、`include_answer`、topic=news 时间加权）https://docs.tavily.com/api-reference/endpoint/search ；Exa Search API（type 分类检索、category 枚举、livecrawl；注意 2026 版 coding-agent 指南声明 neural 为 legacy 术语、且告诫勿臆造 category 值；2.13.1 起插件已停止注入 category——MCP tools/list 未声明该参数）https://exa.ai/docs/reference/search-api-guide-for-coding-agents 与 https://github.com/exa-labs/openapi-spec/blob/master/exa-openapi-spec.yaml ；SearXNG Search API（`categories` 逗号多类目、`language`）https://docs.searxng.org/dev/search_api.html ；Brave Search API（`freshness`、`result_filter`，本轮仅调研未接线）https://api-dashboard.search.brave.com/app/documentation 。多查询融合：RRF 出自 Cormack et al. 2009，RAG-Fusion 实现 https://github.com/Raudaschl/rag-fusion ；HyDE https://arxiv.org/abs/2212.10496 ；**门控依据** arXiv:2404.01037（盲目多查询劣化）——因此 multiQuery 默认关、启发式从严、原查询全权重参与。
-4c. **per-backend 超时**：不可达主机的 TCP 连接失败不受应用层超时保护，只能靠 abort 计时器兜底；ddg（HTML 抓取）与 SearXNG（公共实例无 SLA）是拖尾主力，8s 上限取「P50 成功延迟的一个数量级」。
-4d. **搜索历史隐私**：Article 29 Working Party 意见书 WP148 https://ec.europa.eu/justice/article-29/documentation/opinion-recommendation/files/2008/wp148_en.pdf 认定查询日志（query + 时间 + 来源标识）属个人数据；EFF 六条自保建议 https://w2.eff.org/Privacy/search/searchtips.pdf 的第一条是"别在搜索词里放 PII"——说明 query 天然可能携带 PII（人名、账号、地址）。本插件的取舍：历史只存 {query, time, resultCount, backendsOk/Total}（无 IP、无 cookie、无结果 URL）、环形 50 条自动滚动即短保留、本机存储不出网、提供 historyEnabled 开关与 POST clear 端点。**未做 query 脱敏**：脱敏会破坏"查看最近搜了什么"的核心用途，且本机单用户场景下该数据本就在 DSH 会话日志里存在；若未来历史跨设备同步，脱敏/加密是上线前置条件。
+1. **Circuit Breaker**: Michael T. Nygard, *Release It!* (Pragmatic Bookshelf, 2007) and the Microsoft Azure Architecture Center "Circuit Breaker pattern" https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker
+2. **Cache invalidation (TTL-only vs event-driven)**: Cloudflare "Retention vs Freshness (TTL)" https://developers.cloudflare.com/cache/concepts/retention-vs-freshness/ and "Revalidation" https://developers.cloudflare.com/cache/concepts/revalidation/
+3. **Atomic write (tmp + renameSync)**: on POSIX, rename(2) replaces atomically (Node documents that an existing `newPath` is overwritten); on Windows libuv maps fs.rename to MoveFileExW(MOVEFILE_REPLACE_EXISTING) (libuv#283 https://github.com/joyent/libuv/issues/283, and an LWN discussion https://lwn.net/Articles/682988/ noting that Microsoft's documentation does not promise atomicity for that call). **Conclusion: atomic on both POSIX platforms; practically equivalent on Windows but not documented as such** — so the write side adds a fallback: the read side always validates JSON completeness and treats a broken entry as a miss and deletes it, so even a half-written state on Windows cannot return bad data.
+4b. **Coverage**: Tavily Search API (`search_depth: advanced` 2 credits, `max_results` 0-20, `include_answer`, topic=news time weighting) https://docs.tavily.com/api-reference/endpoint/search ; Exa Search API (type-based retrieval, category enum, livecrawl; note that the 2026 coding-agent guide declares neural a legacy term and warns against inventing category values — since 2.13.1 the plugin injects no category because the MCP `tools/list` does not declare that parameter) https://exa.ai/docs/reference/search-api-guide-for-coding-agents and https://github.com/exa-labs/openapi-spec/blob/master/exa-openapi-spec.yaml ; SearXNG Search API (`categories` comma-separated, `language`) https://docs.searxng.org/dev/search_api.html ; Brave Search API (`freshness`, `result_filter`; researched this round but not wired) https://api-dashboard.search.brave.com/app/documentation . Multi-query fusion: RRF is from Cormack et al. 2009, RAG-Fusion implementation https://github.com/Raudaschl/rag-fusion ; HyDE https://arxiv.org/abs/2212.10496 ; **gating rationale** arXiv:2404.01037 (blind multi-query degrades) — hence multiQuery is off by default, the heuristic is strict, and the original query always participates at full weight.
+4c. **Per-backend timeout**: a TCP connect failure to an unreachable host is not protected by an application-level timeout, so only an abort timer covers it; ddg (HTML scrape) and SearXNG (public instances without an SLA) are the main tail-latency sources, and the 8 s cap is one order of magnitude above the P50 success latency.
+4d. **Search history privacy**: Article 29 Working Party opinion WP148 https://ec.europa.eu/justice/article-29/documentation/opinion-recommendation/files/2008/wp148_en.pdf holds that query logs (query + time + source identifier) are personal data; the first of EFF's six self-defence tips https://w2.eff.org/Privacy/search/searchtips.pdf is "do not put PII in search terms", which shows that a query naturally may carry PII (a name, an account, an address). This plugin's trade-off: history stores only `{query, time, resultCount, backendsOk/Total}` (no IP, no cookie, no result URLs), the ring of 50 scrolls automatically so retention is short, storage is local and never leaves the machine, and there is both a `historyEnabled` switch and a POST clear endpoint. **Queries are not redacted**: redaction would destroy the core use ("what did I search recently"), and for a single user on one machine that data already exists in the DSH session log; if history ever syncs across devices, redaction or encryption becomes a precondition for shipping it.
 
-## License | 许可
+## License
 
 MIT © 2026 240xu
