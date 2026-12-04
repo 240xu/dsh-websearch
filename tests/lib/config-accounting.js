@@ -21,6 +21,10 @@ export const CARD_BACKENDS = new Set(
 const BACKEND_IDS = [
   "exa", "parallel", "ddg", "searxng", "brave", "tavily", "serper", "mojeek",
   "deepseek", "anthropic", "openai", "ark", "firecrawl", "tinyfish", "perplexity",
+  // DeepSeek's direct web API family. Its credential reference is the existing
+  // `deepseekApiKeyEnv` (one key serves both DeepSeek backends), so it owns no
+  // `<id>ApiKeyEnv` field of its own; only the endpoint override is profile-only.
+  "deepseekApi",
 ];
 
 /**
@@ -51,11 +55,30 @@ export function familyBackendId(key) {
   // `readerBaseURL` matches the `<id>BaseURL` family by shape but configures the
   // fetch reader, not a search backend.
   if (key === "readerBaseURL") return undefined;
-  if (key.startsWith("enable") && key.length > 6) return key.slice(6).toLowerCase();
+  // Case is preserved: a camelCase backend id (`deepseekApi`) produces the same
+  // spelling in its field names, and lowercasing here used to make the lookup
+  // fail against the card's own list. Compare through cardKnows().
+  if (key.startsWith("enable") && key.length > 6) return key.slice(6);
   if (key.endsWith("ApiKeyEnv")) return key.slice(0, -"ApiKeyEnv".length);
   if (key.endsWith("BaseURL")) return key.slice(0, -"BaseURL".length);
   if (key.endsWith("Model")) return key.slice(0, -"Model".length);
   return undefined;
+}
+
+/**
+ * Does the card's own backend list contain this id?
+ *
+ * Ids are written exactly as the registry spells them, so `deepseekApi` and
+ * `deepseekapi` name the same backend here; only case differs, never letters.
+ * @param {string} id - backend id from a Config key.
+ * @param {Set<string>} [backends] - card ids.
+ * @returns {boolean}
+ */
+export function cardKnows(id, backends = CARD_BACKENDS) {
+  if (backends.has(id)) return true;
+  const lower = id.toLowerCase();
+  for (const candidate of backends) if (candidate.toLowerCase() === lower) return true;
+  return false;
 }
 
 /**
@@ -85,12 +108,12 @@ export function familyOf(key, source = CLIENT) {
   const id = familyBackendId(key);
   if (id === undefined) return undefined;
   if (key.startsWith("enable")) {
-    const wired = source.includes("toggleField(") && source.includes('"wsc-backend-"') && CARD_BACKENDS.has(id);
+    const wired = source.includes("toggleField(") && source.includes('"wsc-backend-"') && cardKnows(id);
     return { family: "enable", wired };
   }
   if (key.endsWith("ApiKeyEnv")) {
     const buildsKeyInput = /id: "wsc-key-" \+ b\.keyEnv|"wsc-key-" \+ \w+\.keyEnv/.test(source);
-    return { family: "ApiKeyEnv", wired: buildsKeyInput && CARD_BACKENDS.has(id) };
+    return { family: "ApiKeyEnv", wired: buildsKeyInput && cardKnows(id) };
   }
   return { family: key.endsWith("BaseURL") ? "BaseURL" : "Model", wired: false };
 }

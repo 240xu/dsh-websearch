@@ -1977,7 +1977,7 @@ index 88dc8c3..f8f71ad 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..c91994b 100644
+index 783cbe6..0a25aa5 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -8,11 +8,12 @@ window.__ModuleLoader__.load({
@@ -2025,7 +2025,7 @@ index 783cbe6..c91994b 100644
  		/** Boolean settings staged as "true"/"false" strings by the selects. */
 -		const BOOLEAN_FIELDS = ["rerank", "safeSearch", "resultTelemetry"];
 -		const KEYLESS = BACKENDS.filter((b) => !b.keyEnv || b.optionalKey);
-+		const BOOLEAN_FIELDS = ["rerank", "safeSearch", "resultTelemetry", "resultHeader", "cacheEnabled", "researchGuidance", "breakerEnabled", "historyEnabled", "multiQueryEnabled", "deepCoverage", "readerFallback"];
++		const BOOLEAN_FIELDS = ["rerank", "safeSearch", "resultTelemetry", "resultHeader", "cacheEnabled", "researchGuidance", "breakerEnabled", "historyEnabled", "multiQueryEnabled", "deepCoverage", "readerFallback", "deepseekApiEnabled"];
 +		// resolveOptions forces these under official; a draft left behind would
 +		// be saved while having no runtime effect, and could block Save with an
 +		// invalid value the disabled control cannot correct.
@@ -2124,7 +2124,7 @@ index 783cbe6..c91994b 100644
  			shapingTitle: "结果策略",
  			recencyLabel: "时间范围",
  			langLabel: "搜索语言",
-@@ -90,22 +161,100 @@ window.__ModuleLoader__.load({
+@@ -90,22 +161,102 @@ window.__ModuleLoader__.load({
  			dedupTitle: "链接 + 标题（合并转载）",
  			langPlaceholder: "如 en、zh-CN，留空为默认",
  						envProvided: "环境变量提供",			readOnly: "只读，无需填写",			conflict: "设置已在其他端被修改，请重试",			keyFailed: "该 Key 保存失败",
@@ -2136,6 +2136,8 @@ index 783cbe6..c91994b 100644
 +			cacheLabel: "结果缓存",
 +			cacheTtlLabel: "缓存有效期（秒）",
 +			timeSensitiveCacheTtlLabel: "时效查询缓存（秒）",
++			deepseekApiLabel: "DeepSeek 官方搜索 / 抓取 API",
++			deepseekApiHint: "把 DeepSeek 的 Search API（/v1/tools/search）并入搜索扇出，并把 Fetch API（/v1/tools/fetch）作为抓取抽取源；需要 DeepSeek 账号登录态或 DEEPSEEK_API_KEY。按次计费，默认关。",
 +			readerFallbackLabel: "PDF/二进制页面兜底",
 +			readerFallbackHint: "开启后 web_fetch 遇到无法解码的格式（PDF 等），或 HTML 解码后正文不足 200 字符（整页由 JavaScript 渲染的空壳）时，会把 URL 交给 reader 服务取纯文本；默认关，因为会把目标 URL 发给第三方。",
 +			readerBaseURLLabel: "reader 服务地址",
@@ -2228,7 +2230,7 @@ index 783cbe6..c91994b 100644
  			save: "Save",
  			discard: "Discard",
  			dirty: "Unsaved changes",
-@@ -116,12 +265,31 @@ window.__ModuleLoader__.load({
+@@ -116,12 +267,31 @@ window.__ModuleLoader__.load({
  			overridden: "customized",
  			keyLabel: "{id} API Key",
  			getKey: "Get key ↗",
@@ -2262,7 +2264,7 @@ index 783cbe6..c91994b 100644
  			shapingTitle: "Result shaping",
  			recencyLabel: "Recency",
  			langLabel: "Language",
-@@ -142,15 +310,73 @@ window.__ModuleLoader__.load({
+@@ -142,15 +312,75 @@ window.__ModuleLoader__.load({
  			readOnly: "read-only, nothing to fill",
  			conflict: "Changed elsewhere - please retry",
  			keyFailed: "failed to save this key",
@@ -2274,6 +2276,8 @@ index 783cbe6..c91994b 100644
 +			cacheLabel: "Result cache",
 +			cacheTtlLabel: "Cache TTL (s)",
 +			timeSensitiveCacheTtlLabel: "Fresh-query cache (s)",
++			deepseekApiLabel: "DeepSeek official Search / Fetch API",
++			deepseekApiHint: "Adds DeepSeek's Search API (/v1/tools/search) to the search fan-out and uses its Fetch API (/v1/tools/fetch) as an extraction source. Needs a DeepSeek account sign-in or DEEPSEEK_API_KEY. Billed per call, off by default.",
 +			readerFallbackLabel: "PDF/binary fallback",
 +			readerFallbackHint: "When a page cannot be decoded (PDF and other binaries) or decodes to almost no text (a shell rendered by JavaScript), web_fetch asks a reader service for plain text. Off by default because it sends the target URL to that service.",
 +			readerBaseURLLabel: "Reader base URL",
@@ -2339,7 +2343,7 @@ index 783cbe6..c91994b 100644
  		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=\"dsh-websearch/card\"]") === null) {
  			const tag = document.createElement("style");
  			tag.dataset.plugin = "@240xu/dsh-websearch";
-@@ -188,17 +414,71 @@ window.__ModuleLoader__.load({
+@@ -188,17 +418,71 @@ window.__ModuleLoader__.load({
  					user: undefined,
  					revision: undefined,
  					mode: "routes",
@@ -2415,7 +2419,7 @@ index 783cbe6..c91994b 100644
  					return;
  				}
  				this.store.set({
-@@ -208,21 +488,34 @@ window.__ModuleLoader__.load({
+@@ -208,21 +492,34 @@ window.__ModuleLoader__.load({
  					base: payload.base,
  					user: payload.user,
  					revision: payload.revision,
@@ -2455,7 +2459,7 @@ index 783cbe6..c91994b 100644
  				const expectedRevision = this.store.getSnapshot().revision;
  				const response = await fetch("/api/unified-search/settings", {
  					method: "POST",
-@@ -236,17 +529,27 @@ window.__ModuleLoader__.load({
+@@ -236,17 +533,27 @@ window.__ModuleLoader__.load({
  				if (!response.ok || payload === undefined || payload.ok !== true) {
  					throw new Error(payload !== undefined && payload.error !== undefined ? String(payload.error) : "settings request failed (" + response.status + ")");
  				}
@@ -2483,7 +2487,7 @@ index 783cbe6..c91994b 100644
  		class UnifiedSearchCardController {
  			constructor(scope, connection, remote) {
  				this.scope = scope;
-@@ -258,11 +561,32 @@ window.__ModuleLoader__.load({
+@@ -258,11 +565,32 @@ window.__ModuleLoader__.load({
  				this.saving = false;
  				this.failed = false;
  				this.conflict = false;
@@ -2517,7 +2521,7 @@ index 783cbe6..c91994b 100644
  			}
  
  			sectionValue(field) {
-@@ -276,15 +600,37 @@ window.__ModuleLoader__.load({
+@@ -276,15 +604,37 @@ window.__ModuleLoader__.load({
  				return { text: staged.clear ? "" : staged.text, overridden: !staged.clear };
  			}
  
@@ -2555,7 +2559,7 @@ index 783cbe6..c91994b 100644
  					savedAt: this.savedAt,
  					stagedText: (field) => {
  						const s = this.staged.get(field);
-@@ -292,59 +638,242 @@ window.__ModuleLoader__.load({
+@@ -292,59 +642,242 @@ window.__ModuleLoader__.load({
  					},
  					conflict: this.conflict,
  					failedKeys: [...this.failedKeys].map(([ref, reason]) => ({ ref, reason })),
@@ -2585,16 +2589,16 @@ index 783cbe6..c91994b 100644
 +				this.dropTierDrafts({ intervention: tier });
 +				this.store.set(this.projection());
 +			}
-+
+ 
+-			edit(field, text) { this.savedAt = 0; this.staged.set(field, { text }); this.republish(); }
+-			reset(field) { this.staged.delete(field); this.republish(); }
+-			editKey(envRef, text) { this.savedAt = 0; this.stagedKeys.set(envRef, { text }); this.republish(); }
 +			/** Detach from the host scope; late responses must not publish. */
 +			dispose() {
 +				this.disposed = true;
 +				if (typeof this.unsubscribe === "function") this.unsubscribe();
 +			}
- 
--			edit(field, text) { this.savedAt = 0; this.staged.set(field, { text }); this.republish(); }
--			reset(field) { this.staged.delete(field); this.republish(); }
--			editKey(envRef, text) { this.savedAt = 0; this.stagedKeys.set(envRef, { text }); this.republish(); }
++
 +			/** Re-read the settings snapshot (used by the unavailable-state retry). */
 +			reload() {
 +				return typeof this.scope.load === "function" ? this.scope.load() : undefined;
@@ -2820,7 +2824,7 @@ index 783cbe6..c91994b 100644
  					return;
  				}
  				throw new Error("credentials service unavailable");
-@@ -354,73 +883,188 @@ window.__ModuleLoader__.load({
+@@ -354,73 +887,188 @@ window.__ModuleLoader__.load({
  				for (const b of BACKENDS) if (b.keyEnv) this.readCredential(b.keyEnv);
  			}
  
@@ -2911,12 +2915,10 @@ index 783cbe6..c91994b 100644
 -							doneFields.push(field);
 +							if (!Number.isInteger(num) || num < lo || num > hi || num % (STEP[field] ?? 1) !== 0) { this.failed = true; this.failedFields.add(field); continue; }
 +							fieldOps.push({ op: "set", path: [field], value: num }); fieldOpNames.push(field);
- 						} else {
--							await this.scope.set(field, staged.text);
--							doneFields.push(field);
++						} else {
 +							fieldOps.push({ op: "set", path: [field], value: staged.text }); fieldOpNames.push(field);
- 						}
- 					}
++						}
++					}
 +					if (this.failedFields.size > 0) {
 +						// All-or-nothing: never half-commit a Save the card reports as failed.
 +						this.focusRequest += 1;
@@ -2925,7 +2927,9 @@ index 783cbe6..c91994b 100644
 +					if (fieldOps.length > 0) {
 +						if (typeof this.scope.setMany === "function") {
 +							await this.scope.setMany(fieldOps);
-+						} else {
+ 						} else {
+-							await this.scope.set(field, staged.text);
+-							doneFields.push(field);
 +							let applied = 0;
 +							try {
 +								for (const op of fieldOps) {
@@ -2943,9 +2947,9 @@ index 783cbe6..c91994b 100644
 +								}
 +								throw err;
 +							}
-+						}
+ 						}
 +						doneFields.push(...fieldOpNames);
-+					}
+ 					}
  					for (const [ref, staged] of this.stagedKeys) {
 +						// Snapshot before any await, same reason as the field loop.
 +						savedKeyRefs.set(ref, staged);
@@ -3026,7 +3030,7 @@ index 783cbe6..c91994b 100644
  			inject() {
  				// Slot contract: hooks.{name} must be an observable store; the renderer
  				// converts it into props.use{Name} (observableHook). Actions go top-level.
-@@ -431,12 +1075,15 @@ window.__ModuleLoader__.load({
+@@ -431,12 +1079,15 @@ window.__ModuleLoader__.load({
  					reset: (f) => this.reset(f),
  					editKey: (r, t) => this.editKey(r, t),
  					save: () => this.save(),
@@ -3044,7 +3048,7 @@ index 783cbe6..c91994b 100644
  		function ToggleRow(props) {
  			const b = props.backend;
  			// The Host serves schema-resolved values, so defaults arrive materialized;
-@@ -444,16 +1091,94 @@ window.__ModuleLoader__.load({
+@@ -444,16 +1095,94 @@ window.__ModuleLoader__.load({
  			const checked = props.value === true;
  			// Status dot: green keyless-or-keyed, amber enabled-but-key-missing.
  			const needsKey = !!b.keyEnv && !b.optionalKey && !props.keyConfigured;
@@ -3147,7 +3151,7 @@ index 783cbe6..c91994b 100644
  			] });
  		}
  
-@@ -463,6 +1188,11 @@ window.__ModuleLoader__.load({
+@@ -463,6 +1192,11 @@ window.__ModuleLoader__.load({
  				react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: props.label }) }),
  				react_jsx_runtime.jsx("select", {
  					className: "wsc-input",
@@ -3159,7 +3163,7 @@ index 783cbe6..c91994b 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,181 +1202,632 @@ window.__ModuleLoader__.load({
+@@ -472,171 +1206,671 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -3503,26 +3507,26 @@ index 783cbe6..c91994b 100644
 -						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("numResults") ?? String(state.value.numResults ?? ""), onChange: e => card.edit("numResults", e.target.value), inputMode: "numeric" }),
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("numResultsLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-numResults", "name": "numResults", "aria-label": t("numResultsLabel"), "aria-describedby": official ? "wsc-intervention-hint" : undefined, "aria-invalid": state.failedFields.includes("numResults") || undefined, disabled: officialLocked("numResults"), value: state.stagedText("numResults") ?? String(state.value.numResults ?? ""), onChange: (e) => card.edit("numResults", e.target.value), inputMode: "numeric" }),
-+					] }),
-+					react_jsx_runtime.jsxs("div", { children: [
-+						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("concurrencyLabel") }) }),
-+						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-concurrency", "name": "concurrency", "aria-label": t("concurrencyLabel"), "aria-invalid": state.failedFields.includes("concurrency") || undefined, value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: (e) => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
-+					] }),
-+					react_jsx_runtime.jsxs("div", { children: [
-+						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("timeoutLabel") }) }),
-+						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-backendTimeoutMs", "name": "backendTimeoutMs", "aria-label": t("timeoutLabel"), "aria-invalid": state.failedFields.includes("backendTimeoutMs") || undefined, value: state.stagedText("backendTimeoutMs") ?? String(state.value.backendTimeoutMs ?? ""), onChange: (e) => card.edit("backendTimeoutMs", e.target.value), inputMode: "numeric" }),
  					] }),
-+					react_jsx_runtime.jsx(SelectField, { id: "wsc-cacheEnabled", label: t("cacheLabel"), value: selVal("cacheEnabled", "true"), options: boolOptions, onChange: (v) => card.edit("cacheEnabled", v) }),
  					react_jsx_runtime.jsxs("div", { children: [
 -						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: "concurrency" }) }),
 -						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: e => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
-+						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("cacheTtlLabel") }) }),
-+						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-cacheTtl", "aria-label": t("cacheTtlLabel"), "aria-describedby": "wsc-cacheTtl-hint", "aria-invalid": state.failedFields.includes("cacheTtl") || undefined, disabled: ttlLocked, value: state.stagedText("cacheTtl") ?? String(state.value.cacheTtl ?? ""), onChange: (e) => card.edit("cacheTtl", e.target.value), inputMode: "numeric" }),
-+						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-cacheTtl-hint", children: cacheOn ? t("cacheTtlHint") : t("cacheTtlHint") + " " + t("cacheOffHint") }),
++						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("concurrencyLabel") }) }),
++						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-concurrency", "name": "concurrency", "aria-label": t("concurrencyLabel"), "aria-invalid": state.failedFields.includes("concurrency") || undefined, value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: (e) => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
  					] }),
  					react_jsx_runtime.jsxs("div", { children: [
 -						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: "backendTimeoutMs" }) }),
 -						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("backendTimeoutMs") ?? String(state.value.backendTimeoutMs ?? ""), onChange: e => card.edit("backendTimeoutMs", e.target.value), inputMode: "numeric" }),
++						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("timeoutLabel") }) }),
++						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-backendTimeoutMs", "name": "backendTimeoutMs", "aria-label": t("timeoutLabel"), "aria-invalid": state.failedFields.includes("backendTimeoutMs") || undefined, value: state.stagedText("backendTimeoutMs") ?? String(state.value.backendTimeoutMs ?? ""), onChange: (e) => card.edit("backendTimeoutMs", e.target.value), inputMode: "numeric" }),
++					] }),
++					react_jsx_runtime.jsx(SelectField, { id: "wsc-cacheEnabled", label: t("cacheLabel"), value: selVal("cacheEnabled", "true"), options: boolOptions, onChange: (v) => card.edit("cacheEnabled", v) }),
++					react_jsx_runtime.jsxs("div", { children: [
++						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("cacheTtlLabel") }) }),
++						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-cacheTtl", "aria-label": t("cacheTtlLabel"), "aria-describedby": "wsc-cacheTtl-hint", "aria-invalid": state.failedFields.includes("cacheTtl") || undefined, disabled: ttlLocked, value: state.stagedText("cacheTtl") ?? String(state.value.cacheTtl ?? ""), onChange: (e) => card.edit("cacheTtl", e.target.value), inputMode: "numeric" }),
++						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-cacheTtl-hint", children: cacheOn ? t("cacheTtlHint") : t("cacheTtlHint") + " " + t("cacheOffHint") }),
++					] }),
++					react_jsx_runtime.jsxs("div", { children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("timeSensitiveCacheTtlLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-timeSensitiveCacheTtl", "aria-label": t("timeSensitiveCacheTtlLabel"), "aria-describedby": "wsc-timeSensitiveCacheTtl-hint", "aria-invalid": state.failedFields.includes("timeSensitiveCacheTtl") || undefined, disabled: !cacheOn && !hasDraft("timeSensitiveCacheTtl"), value: state.stagedText("timeSensitiveCacheTtl") ?? String(state.value.timeSensitiveCacheTtl ?? ""), onChange: (e) => card.edit("timeSensitiveCacheTtl", e.target.value), inputMode: "numeric" }),
 +						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-timeSensitiveCacheTtl-hint", children: t("timeSensitiveCacheTtlHint") }),
@@ -3558,18 +3562,6 @@ index 783cbe6..c91994b 100644
 -						value: selVal("dedupStrategy", "url"),
 -						options: dedupOptions,
 -						onChange: (v) => card.edit("dedupStrategy", v),
--					}),
--					react_jsx_runtime.jsx(SelectField, {
--						label: props.t("rerankLabel"),
--						value: selVal("rerank", "false"),
--						options: boolOptions,
--						onChange: (v) => card.edit("rerank", v),
--					}),
--					react_jsx_runtime.jsx(SelectField, {
--						label: props.t("safeSearchLabel"),
--						value: selVal("safeSearch", "true"),
--						options: boolOptions,
--						onChange: (v) => card.edit("safeSearch", v),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-recency", label: t("recencyLabel"), value: selVal("recency", "any"), options: recencyOptions, onChange: (v) => card.edit("recency", v) }),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-dedupStrategy", label: t("dedupLabel"), value: selVal("dedupStrategy", "url"), options: dedupOptions, onChange: (v) => card.edit("dedupStrategy", v) }),
 +				] }),
@@ -3605,6 +3597,7 @@ index 783cbe6..c91994b 100644
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-deepCoverage", label: t("deepCoverageLabel"), value: thorough ? "true" : selVal("deepCoverage", "false"), options: boolOptions, disabled: officialLocked("deepCoverage") || thorough, describedBy: "wsc-deepCoverage-hint", onChange: (v) => card.edit("deepCoverage", v) }),
 +					react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-deepCoverage-hint", children: t("deepCoverageHint") }),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-readerFallback", label: t("readerFallbackLabel"), value: selVal("readerFallback", "false"), options: boolOptions, describedBy: "wsc-readerFallback-hint", onChange: (v) => card.edit("readerFallback", v) }),
++					react_jsx_runtime.jsx(SelectField, { id: "wsc-deepseekApiEnabled", label: t("deepseekApiLabel"), value: selVal("deepseekApiEnabled", "false"), options: boolOptions, describedBy: "wsc-deepseekApiEnabled-hint", onChange: (v) => card.edit("deepseekApiEnabled", v) }),
 +					react_jsx_runtime.jsxs("div", { children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("readerBaseURLLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-readerBaseURL", "aria-label": t("readerBaseURLLabel"), "aria-describedby": "wsc-readerBaseURL-hint", disabled: selVal("readerFallback", "false") !== "true", value: state.stagedText("readerBaseURL") ?? String(state.value.readerBaseURL ?? ""), onChange: (e) => card.edit("readerBaseURL", e.target.value) }),
@@ -3617,6 +3610,74 @@ index 783cbe6..c91994b 100644
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-resultHeader", label: t("resultHeaderLabel"), value: selVal("resultHeader", "true"), options: boolOptions, disabled: officialLocked("resultHeader"), describedBy: official ? "wsc-intervention-hint" : undefined, onChange: (v) => card.edit("resultHeader", v) }),
 +				] }),
 +			] });
++		}
++
++		/**
++		 * The settings-nav glyph for this section.
++		 *
++		 * The shell renders `settings.section.icon` by section id and otherwise
++		 * keeps its generic gear, so this component exists to say what the
++		 * section is: a magnifier whose lens holds three result bars — search
++		 * plus the aggregation the plugin actually performs.
++		 *
++		 * Drawn here rather than imported: the host's icon set is a private
++		 * export that moves between versions, and this bundle depends only on
++		 * `react` and `react/jsx-runtime`. `currentColor` inherits the nav row's
++		 * own color, so light, dark and active states need no extra plumbing.
++		 *
++		 * @param {object} props `{ size, active }` — requested square edge and
++		 *   whether this section is the selected one.
++		 */
++		function WebSearchIcon(props) {
++			const size = Number.isFinite(props && props.size) && props.size > 0 ? props.size : 16;
++			const active = props !== undefined && props !== null && props.active === true;
++			// A selected row reads slightly heavier; the bars also come up to
++			// full opacity so the glyph does not look washed out on the
++			// active-cell background.
++			const strokeWidth = active ? 1.7 : 1.35;
++			const barOpacity = active ? 1 : 0.82;
++			return react_jsx_runtime.jsxs("svg", {
++				width: size, height: size, viewBox: "0 0 16 16",
++				fill: "none", stroke: "none",
++				"aria-hidden": "true", focusable: "false",
++				children: [
++					react_jsx_runtime.jsx("circle", {
++						cx: 6.9, cy: 6.9, r: 4.15,
++						stroke: "currentColor", strokeWidth,
++					}),
++					react_jsx_runtime.jsx("path", {
++						d: "M10.05 10.05L13.3 13.3",
++						stroke: "currentColor", strokeWidth, strokeLinecap: "round",
+ 					}),
+-					react_jsx_runtime.jsx(SelectField, {
+-						label: props.t("rerankLabel"),
+-						value: selVal("rerank", "false"),
+-						options: boolOptions,
+-						onChange: (v) => card.edit("rerank", v),
++					react_jsx_runtime.jsx("rect", {
++						x: 4.9, y: 5.1, width: 4, height: 0.9, rx: 0.45,
++						fill: "currentColor", opacity: barOpacity, stroke: "none",
+ 					}),
+-					react_jsx_runtime.jsx(SelectField, {
+-						label: props.t("safeSearchLabel"),
+-						value: selVal("safeSearch", "true"),
+-						options: boolOptions,
+-						onChange: (v) => card.edit("safeSearch", v),
++					react_jsx_runtime.jsx("rect", {
++						x: 4.9, y: 6.6, width: 2.9, height: 0.9, rx: 0.45,
++						fill: "currentColor", opacity: barOpacity, stroke: "none",
+ 					}),
+-					react_jsx_runtime.jsx(SelectField, {
+-						label: props.t("telemetryLabel"),
+-						value: selVal("resultTelemetry", "true"),
+-						options: boolOptions,
+-						onChange: (v) => card.edit("resultTelemetry", v),
++					react_jsx_runtime.jsx("rect", {
++						x: 4.9, y: 8.1, width: 1.9, height: 0.9, rx: 0.45,
++						fill: "currentColor", opacity: active ? 0.72 : 0.55, stroke: "none",
++					}),
++				],
++			});
 +		}
 +
 +		/**
@@ -3732,12 +3793,7 @@ index 783cbe6..c91994b 100644
 +						disabled: discovery.running || !canDiscover,
 +						onClick: discover,
 +						children: discovery.running ? t("customDiscovering") : t("customDiscover"),
- 					}),
--					react_jsx_runtime.jsx(SelectField, {
--						label: props.t("telemetryLabel"),
--						value: selVal("resultTelemetry", "true"),
--						options: boolOptions,
--						onChange: (v) => card.edit("resultTelemetry", v),
++					}),
 +					discovery.message !== "" && react_jsx_runtime.jsx("span", {
 +						className: "wsc-hint",
 +						role: "status",
@@ -3833,10 +3889,10 @@ index 783cbe6..c91994b 100644
 +						!state.failed && !state.saving && state.savedAt > 0 && react_jsx_runtime.jsx("span", { className: "wsc-status", children: t("savedOk") }),
 +					] }),
 +					state.conflict && react_jsx_runtime.jsx("button", { className: "wsc-btn wsc-btnGhost", disabled: state.saving, onClick: () => card.retry(), children: t("retry") }),
- 				] }),
- 			] });
- 		}
- 
++				] }),
++			] });
++		}
++
 +		function UnifiedSearchSection(props) {
 +			const state = props.useUnifiedSearchCard((snapshot) => snapshot);
 +			const card = { edit: props.edit, setToggle: props.setToggle, reset: props.reset, editKey: props.editKey, save: props.save, discard: props.discard, retry: props.retry, clearOverride: props.clearOverride, retryCredentials: props.retryCredentials };
@@ -3898,14 +3954,12 @@ index 783cbe6..c91994b 100644
 +					react_jsx_runtime.jsx(BackendToggles, { state, card, toggleField, overridden, overrideIds, t: props.t }),
 +					react_jsx_runtime.jsx(CustomBackendsEditor, { state, card, t: props.t }),
 +					react_jsx_runtime.jsx(SettingsFields, { state, card, t: props.t }),
-+				] }),
+ 				] }),
 +				react_jsx_runtime.jsx(OptionalKeysAndActions, { state, card, t: props.t }),
-+			] });
-+		}
-+
- 		/**
- 		 * Plugin entry: register the card into the settings plugins page.
- 		 * Compatibility: the legacy `settingsScope` client service was removed on
+ 			] });
+ 		}
+ 
+@@ -646,7 +1880,12 @@ window.__ModuleLoader__.load({
  		 * the 0.2.x line; the card binds whichever data source the build offers
  		 * (see selectBridge) and registers the section unconditionally.
  		 */
@@ -3919,7 +3973,7 @@ index 783cbe6..c91994b 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -672,12 +1853,15 @@ window.__ModuleLoader__.load({
+@@ -672,12 +1911,15 @@ window.__ModuleLoader__.load({
  				ctx.get("connection"),
  				ctx.get("remote"),
  			);
@@ -3936,7 +3990,23 @@ index 783cbe6..c91994b 100644
  				} catch (_noEventFace) { /* this build does not forward that event */ }
  			}
  			// Re-read when another client saves this namespace (settings document
-@@ -705,22 +1889,25 @@ window.__ModuleLoader__.load({
+@@ -693,6 +1935,15 @@ window.__ModuleLoader__.load({
+ 				locale: NS,
+ 				inject: () => controller.inject(),
+ 			}, UnifiedSearchSection));
++			// The settings shell paints each nav row's glyph through
++			// `settings.section.icon`, addressed by the section id; without a
++			// registration for "websearch" it falls back to the generic gear.
++			ctx.slots.inject("settings.section.icon", () => ctx.slots.register({
++				name: "settings.section.icon",
++				id: "websearch",
++				order: 16,
++				inject: () => ({}),
++			}, WebSearchIcon));
+ 			controller.refreshAllCredentials();
+ 
+ 			// Interop: devkit (and any third-party plugin) dispatches the window
+@@ -705,22 +1956,25 @@ window.__ModuleLoader__.load({
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });
@@ -5227,7 +5297,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 549b13b..a754d69 100644
+index 549b13b..e57c8aa 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -5250,7 +5320,7 @@ index 549b13b..a754d69 100644
  
  // Import all backends
  import { exaBackend } from "./backends/exa.js";
-@@ -28,16 +30,27 @@ import {
+@@ -28,16 +30,29 @@ import {
    anthropicBackend,
  } from "./backends/anthropic-like.js";
  import { openaiBackend } from "./backends/openai.js";
@@ -5264,6 +5334,8 @@ index 549b13b..a754d69 100644
 +import { firecrawlBackend } from "./backends/firecrawl.js";
 +import { tinyfishBackend } from "./backends/tinyfish.js";
 +import { perplexityBackend } from "./backends/perplexity.js";
++import { deepseekApiBackend, createDeepseekFetchExtractor } from "./backends/deepseek-api.js";
++import { authorizeDeepSeek } from "./util/deepseek-auth.js";
 +import { normalizeCustomBackends, createCustomMcpBackend, invalidEndpointReason, staticHeaders } from "./custom/mcp.js";
 +import { buildMcpFetchers } from "./custom/fetch.js";
 +import { createEgressFetchProvider } from "./web-fetch.js";
@@ -5278,7 +5350,7 @@ index 549b13b..a754d69 100644
  import { BREAKER_DEFAULTS } from "./breaker.js";
  import os from "node:os";
  import path from "node:path";
-@@ -51,7 +64,9 @@ export const inject = ["web"];
+@@ -51,7 +66,9 @@ export const inject = ["web"];
  const NAMESPACE = "unified-search";
  
  /** Full backend registry. Order = default fan-out priority. */
@@ -5289,7 +5361,7 @@ index 549b13b..a754d69 100644
    exa: exaBackend,
    parallel: parallelBackend,
    ddg: ddgBackend,
-@@ -63,27 +78,56 @@ const BACKENDS = {
+@@ -63,27 +80,59 @@ const BACKENDS = {
    deepseek: deepseekBackend,
    anthropic: anthropicBackend,
    openai: openaiBackend,
@@ -5300,6 +5372,9 @@ index 549b13b..a754d69 100644
 +  firecrawl: firecrawlBackend,
 +  tinyfish: tinyfishBackend,
 +  perplexity: perplexityBackend,
++  // DeepSeek's own direct Search API. Appended last for the same reason as the
++  // two above: default fan-out order must not shift.
++  deepseekApi: deepseekApiBackend,
  };
  
  /** All backend ids in registry order. */
@@ -5339,7 +5414,7 @@ index 549b13b..a754d69 100644
 +/** Backends whose key only raises the hosted tier's limits, not a prerequisite. */
 +const OPTIONAL_KEY_IDS = new Set(["searxng", "exa", "firecrawl", "tinyfish"]);
 +/** Metered, opt-in backends surfaced separately in the card. */
-+const METERED_IDS = new Set(["firecrawl", "tinyfish"]);
++const METERED_IDS = new Set(["firecrawl", "tinyfish", "deepseekApi"]);
 +
 +/**
 + * Default base URLs. Exported for `tests/endpoint-defaults.test.js`: the
@@ -5350,7 +5425,7 @@ index 549b13b..a754d69 100644
    exa: "https://mcp.exa.ai/mcp",
    parallel: "https://search.parallel.ai/mcp",
    ddg: "https://html.duckduckgo.com/html/",
-@@ -91,10 +135,17 @@ const DEFAULT_BASE_URLS = {
+@@ -91,10 +140,18 @@ const DEFAULT_BASE_URLS = {
    brave: "https://api.search.brave.com/res/v1/web/search",
    tavily: "https://api.tavily.com/search",
    serper: "https://google.serper.dev/search",
@@ -5366,10 +5441,11 @@ index 549b13b..a754d69 100644
 +  firecrawl: "https://mcp.firecrawl.dev/v2/mcp",
 +  tinyfish: "https://agent.tinyfish.ai/mcp",
 +  perplexity: "https://api.perplexity.ai/search",
++  deepseekApi: "https://api.deepseek.com/v1/tools",
  };
  
  /** Env var that overrides the default backend sweep order / enabled set. */
-@@ -105,6 +156,7 @@ const DEFAULT_MODELS = {
+@@ -105,6 +162,7 @@ const DEFAULT_MODELS = {
    deepseek: "deepseek-v4-flash",
    anthropic: "claude-sonnet-4-6",
    openai: "gpt-4o",
@@ -5377,7 +5453,7 @@ index 549b13b..a754d69 100644
  };
  
  /**
-@@ -122,6 +174,12 @@ const DEFAULT_LABELS = {
+@@ -122,6 +180,13 @@ const DEFAULT_LABELS = {
    deepseek: "DeepSeek (原生 web_search, 需 Key)",
    anthropic: "Anthropic (Claude 原生 web_search, 需 Key)",
    openai: "OpenAI (Responses API web_search, 需 Key)",
@@ -5387,10 +5463,11 @@ index 549b13b..a754d69 100644
 +  firecrawl: "Firecrawl (MCP, keyless with quota, off by default)",
 +  tinyfish: "TinyFish (MCP, keyless 30/min and 50/day, off by default)",
 +  perplexity: "Perplexity Search (ranked pages, API key required)",
++  deepseekApi: "DeepSeek Search API (直连聚合, 按次计费, 需账号或 Key)",
  };
  
  /**
-@@ -132,13 +190,20 @@ const DEFAULT_LABELS = {
+@@ -132,13 +197,20 @@ const DEFAULT_LABELS = {
   */
  export const Config = z.object({
    // Global
@@ -5416,7 +5493,7 @@ index 549b13b..a754d69 100644
    // v2.1 result shaping
    recency: z.union(["any", "day", "week", "month", "year"]).default("any")
      .description("时间范围过滤（映射到各后端原生参数；any=不过滤）"),
-@@ -146,12 +211,18 @@ export const Config = z.object({
+@@ -146,12 +218,18 @@ export const Config = z.object({
      .description("搜索语言（如 en、zh-CN；留空用各后端默认）"),
    safeSearch: z.boolean().default(true)
      .description("安全搜索（SearXNG / Brave 支持开关，其余后端忽略）"),
@@ -5437,7 +5514,7 @@ index 549b13b..a754d69 100644
  
    // v2.7.0 disk cache / circuit breaker / search history
    // W1 (fe-ui review): labels speak user language with a group prefix
-@@ -159,22 +230,33 @@ export const Config = z.object({
+@@ -159,22 +237,33 @@ export const Config = z.object({
    // spelled out (秒 / 毫秒) and grouping follows the field order below.
    cacheEnabled: z.boolean().default(true)
      .description("启用搜索结果缓存【缓存】：相同查询+过滤+条数在有效期内直接命中，不再请求后端"),
@@ -5476,7 +5553,7 @@ index 549b13b..a754d69 100644
  
    // Enable toggles (one per backend)
    enableExa: z.boolean().default(true).description(DEFAULT_LABELS.exa),
-@@ -188,26 +270,45 @@ export const Config = z.object({
+@@ -188,26 +277,48 @@ export const Config = z.object({
    enableDeepseek: z.boolean().default(false).description(DEFAULT_LABELS.deepseek),
    enableAnthropic: z.boolean().default(false).description(DEFAULT_LABELS.anthropic),
    enableOpenai: z.boolean().default(false).description(DEFAULT_LABELS.openai),
@@ -5485,6 +5562,9 @@ index 549b13b..a754d69 100644
 +  enableFirecrawl: z.boolean().default(false).description(DEFAULT_LABELS.firecrawl),
 +  enableTinyfish: z.boolean().default(false).description(DEFAULT_LABELS.tinyfish),
 +  enablePerplexity: z.boolean().default(false).description(DEFAULT_LABELS.perplexity),
++  // Off by default: every call is billed, and a deployment that never opted in
++  // must not start paying because it upgraded.
++  deepseekApiEnabled: z.boolean().default(false).description(DEFAULT_LABELS.deepseekApi),
  
    // Credential refs (env-var names; secrets live in the credentials service)
 -  braveApiKeyEnv: z.string().role("credential-ref").default(DEFAULT_KEY_ENV.brave)
@@ -5530,7 +5610,7 @@ index 549b13b..a754d69 100644
    braveBaseURL: z.string().default(DEFAULT_BASE_URLS.brave)
      .description("Brave API 端点（默认官方；自托管/代理实例改此项）"),
    tavilyBaseURL: z.string().default(DEFAULT_BASE_URLS.tavily)
-@@ -218,12 +319,24 @@ export const Config = z.object({
+@@ -218,12 +329,26 @@ export const Config = z.object({
      .description("Mojeek API 端点（默认官方；自托管/代理实例改此项）"),
    searxngBaseURL: z.string().default(DEFAULT_BASE_URLS.searxng)
      .description("SearXNG API 端点（默认官方；自托管/代理实例改此项）"),
@@ -5551,11 +5631,13 @@ index 549b13b..a754d69 100644
 +  tinyfishBaseURL: z.string().default(DEFAULT_BASE_URLS.tinyfish)
 +    .description("TinyFish MCP endpoint (official by default; may point at a TLS sidecar)"),
 +  perplexityBaseURL: z.string().default(DEFAULT_BASE_URLS.perplexity)
-+    .description("Perplexity Search endpoint (official by default)"),
++    .description("Perplexity Search API 端点（默认官方）"),
++  deepseekApiBaseURL: z.string().default(DEFAULT_BASE_URLS.deepseekApi)
++    .description("DeepSeek Search / Fetch API 基址（默认 https://api.deepseek.com/v1/tools；路径 /search 与 /fetch 自动拼接）"),
  
    // Models
    deepseekModel: z.string().default(DEFAULT_MODELS.deepseek)
-@@ -232,9 +345,32 @@ export const Config = z.object({
+@@ -232,9 +357,32 @@ export const Config = z.object({
      .description("Anthropic 后端使用的模型名"),
    openaiModel: z.string().default(DEFAULT_MODELS.openai)
      .description("OpenAI 后端使用的模型名"),
@@ -5588,7 +5670,7 @@ index 549b13b..a754d69 100644
    // Legacy compatibility: explicit enabled-backend list overrides toggles
    enabledBackends: z.array(z.string())
      .description("显式启用后端列表（优先于上方开关；留空则用开关）"),
-@@ -258,8 +394,9 @@ Config.meta = { ...Config.meta, volatile: true };
+@@ -258,8 +406,9 @@ Config.meta = { ...Config.meta, volatile: true };
   * provides the field regardless.
   */
  const FIELD_LABELS = {
@@ -5599,7 +5681,7 @@ index 549b13b..a754d69 100644
    breakerEnabled: "后端熔断器",
    breakerThreshold: "熔断阈值（连续失败次数）",
    breakerCooldownMs: "熔断冷却时长（毫秒）",
-@@ -278,8 +415,105 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
+@@ -278,8 +427,105 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
   * serves its NEXT search with. Key resolution: credentialRef -> credentials
   * service -> env.
   */
@@ -5706,7 +5788,7 @@ index 549b13b..a754d69 100644
    let enabledBackends = [];
  
    if (config?.enabledBackends && config.enabledBackends.length > 0) {
-@@ -287,20 +521,9 @@ export function resolveOptions(ctx, config) {
+@@ -287,20 +533,9 @@ export function resolveOptions(ctx, config) {
    }
  
    if (enabledBackends.length === 0) {
@@ -5730,7 +5812,7 @@ index 549b13b..a754d69 100644
    }
  
    if (enabledBackends.length === 0) {
-@@ -316,8 +539,22 @@ export function resolveOptions(ctx, config) {
+@@ -316,11 +551,30 @@ export function resolveOptions(ctx, config) {
    if (enabledBackends.length === 0) {
      enabledBackends = [...DEFAULT_ENABLED];
    }
@@ -5752,8 +5834,17 @@ index 549b13b..a754d69 100644
 +  ) ? "domain filter contains no valid hostname" : undefined;
    const backends = {};
    for (const id of ALL_BACKENDS) {
-     const keyEnvName = config?.[`${id}ApiKeyEnv`] ?? DEFAULT_KEY_ENV[id];
-@@ -328,9 +565,18 @@ export function resolveOptions(ctx, config) {
+-    const keyEnvName = config?.[`${id}ApiKeyEnv`] ?? DEFAULT_KEY_ENV[id];
++    // One DeepSeek key serves both DeepSeek backends: the Messages search and
++    // the direct Search API differ in endpoint and cost, not in credential, so
++    // `deepseekApi` reads `deepseekApiKeyEnv` (named after the `deepseek` id)
++    // instead of owning a second field with the same value.
++    const keyEnvField = id === "deepseekApi" ? "deepseekApiKeyEnv" : `${id}ApiKeyEnv`;
++    const keyEnvName = config?.[keyEnvField] ?? DEFAULT_KEY_ENV[id] ?? DEFAULT_KEY_ENV.deepseek;
+     const ref = credentialRef(keyEnvName);
+ 
+     backends[id] = {
+@@ -328,9 +582,23 @@ export function resolveOptions(ctx, config) {
        baseURL: config?.[`${id}BaseURL`] ?? DEFAULT_BASE_URLS[id],
        model: config?.[`${id}Model`] ?? DEFAULT_MODELS[id],
        ...(id === "tavily" ? { searchDepth: config?.tavilySearchDepth ?? "basic" } : {}),
@@ -5770,10 +5861,15 @@ index 549b13b..a754d69 100644
 +      requiresKey: DEFAULT_KEY_ENV[id] !== undefined && !OPTIONAL_KEY_IDS.has(id),
 +      optionalKey: OPTIONAL_KEY_IDS.has(id),
 +      metered: METERED_IDS.has(id),
++      // DeepSeek's APIs accept an account sign-in as well as a key, and only the
++      // host's auth service knows which is present. A callback rather than the
++      // whole context: this object is also the cache-key input, and a captured
++      // context there would be both unclassifiable and a leak risk.
++      deepseekAuthorize: (authorizeRequest) => authorizeDeepSeek(ctx, authorizeRequest),
        resolveApiKey: async () => {
          const credentials = ctx.get("credentials");
          if (credentials !== undefined) return (await credentials.resolve(ref))?.value;
-@@ -340,33 +586,127 @@ export function resolveOptions(ctx, config) {
+@@ -340,33 +608,127 @@ export function resolveOptions(ctx, config) {
      };
    }
  
@@ -5918,7 +6014,7 @@ index 549b13b..a754d69 100644
      backends,
      ctx,
    };
-@@ -407,11 +747,28 @@ export function apply(ctx, config) {
+@@ -407,11 +769,28 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -5952,7 +6048,7 @@ index 549b13b..a754d69 100644
    });
  
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -433,10 +790,9 @@ export function apply(ctx, config) {
+@@ -433,10 +812,9 @@ export function apply(ctx, config) {
      ctx,
      resolveOptions: () => resolveOptions(ctx, current()),
      backends: BACKENDS,
@@ -5966,7 +6062,7 @@ index 549b13b..a754d69 100644
      history: {
        record: (entry) => {
          if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -447,6 +803,63 @@ export function apply(ctx, config) {
+@@ -447,6 +825,73 @@ export function apply(ctx, config) {
  
    ctx.web.registerSearchProvider(provider);
  
@@ -6012,9 +6108,12 @@ index 549b13b..a754d69 100644
 +      // pages that only exist after JavaScript runs. Only servers whose
 +      // declaration names a fetchTool are consulted, so a search-only server
 +      // keeps working without ever being asked to fetch.
-+      resolveMcpFetchers: () => {
++      resolveExtractors: () => {
 +        const live = resolveOptions(ctx, current());
-+        return buildMcpFetchers(live.customBackends ?? [], {
++        // Declared MCP fetch tools first (they are the operator's explicit
++        // choice), the billed DeepSeek Fetch API last so a free source always
++        // gets the first attempt.
++        const extractors = buildMcpFetchers(live.customBackends ?? [], {
 +          resolveApiKey: async (def) => {
 +            if (typeof def.authRef !== "string" || def.authRef === "") return undefined;
 +            const credentials = ctx.get("credentials");
@@ -6023,6 +6122,13 @@ index 549b13b..a754d69 100644
 +            return ambient !== undefined && ambient.value.length > 0 ? ambient.value : undefined;
 +          },
 +        });
++        if (live.deepseekApiEnabled === true) {
++          extractors.push(createDeepseekFetchExtractor(ctx, {
++            baseURL: live.deepseekApiBaseURL,
++            apiKeyEnv: live.deepseekApiKeyEnv,
++          }));
++        }
++        return extractors;
 +      },
 +    }));
 +  }
@@ -6030,7 +6136,7 @@ index 549b13b..a754d69 100644
    // Read-only health route: webServer is an optional, late-mounted host
    // service (same pattern as dsh-chat-import's panel routes). Headless / CI
    // profiles never mount it and the callback simply never runs. The route
-@@ -460,26 +873,71 @@ export function apply(ctx, config) {
+@@ -460,26 +905,71 @@ export function apply(ctx, config) {
          return undefined;
        }
      };
@@ -9925,10 +10031,10 @@ index 0000000..16d232f
 +}
 diff --git a/lib/web-fetch.js b/lib/web-fetch.js
 new file mode 100644
-index 0000000..e0b3ecb
+index 0000000..c8bbb51
 --- /dev/null
 +++ b/lib/web-fetch.js
-@@ -0,0 +1,479 @@
+@@ -0,0 +1,484 @@
 +// web-fetch.js — an anonymous HTTP(S) `WebFetchProvider` over the plugin's
 +// egress transport (`util/egress-fetch.js`), registered with
 +// `ctx.web.registerFetchProvider`.
@@ -9940,10 +10046,10 @@ index 0000000..e0b3ecb
 +// plugin already hardens (proxy CONNECT, streaming caps, abort cleanup).
 +//
 +// Two optional extraction sources extend it, both opt-in and both used only
-+// when the raw fetch cannot produce usable text: an operator-declared MCP
-+// server's fetch tool (`resolveMcpFetchers`) and the third-party reader
-+// (`resolveReader`). Search and fetch stay separate providers: a server takes
-+// part in fetch only by declaring a `fetchTool`.
++// when the raw fetch cannot produce usable text: `resolveExtractors` (an
++// operator-declared MCP server's fetch tool, or the DeepSeek Fetch API) and
++// `resolveReader` (the third-party reader). Search and fetch stay separate
++// providers: a server takes part in fetch only by declaring a `fetchTool`.
 +
 +import { WebError } from "@deepseek-ai/dsh-web";
 +import { egressFetch } from "./util/egress-fetch.js";
@@ -10087,12 +10193,17 @@ index 0000000..e0b3ecb
 +  const limits = { ...DEFAULTS, ...overrides };
 +  // Reader settings come from live provider options (`resolveReader`) so a
 +  // settings change applies to the next fetch without recreating the provider.
-+  // MCP fetchers come from live provider options too, so adding or editing a
-+  // declaration applies to the next fetch without recreating the provider.
-+  const mcpFetchers = (request) => {
-+    if (typeof limits.resolveMcpFetchers !== "function") return [];
++  // Extraction sources come from live provider options too, so adding or editing
++  // one applies to the next fetch without recreating the provider. The hook was
++  // introduced for MCP fetch tools; DeepSeek's Fetch API produces the same shape
++  // and is appended by the caller, so the name no longer says MCP.
++  const externalExtractors = (request) => {
++    const hook = typeof limits.resolveExtractors === "function"
++      ? limits.resolveExtractors
++      : limits.resolveMcpFetchers;   // pre-2.45 spelling
++    if (typeof hook !== "function") return [];
 +    try {
-+      const live = limits.resolveMcpFetchers(request);
++      const live = hook(request);
 +      return Array.isArray(live) ? live.filter((f) => f !== null && typeof f === "object" && typeof f.fetchText === "function") : [];
 +    } catch {
 +      return [];
@@ -10176,7 +10287,7 @@ index 0000000..e0b3ecb
 +          caller: signal,
 +          timeout,
 +          reader: { enabled: readerEnabled, baseURL: readerBase },
-+          mcp: mcpFetchers(request),
++          mcp: externalExtractors(request),
 +        });
 +      }
 +    },

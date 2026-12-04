@@ -3,7 +3,7 @@
 [English](README.md) · [简体中文](README.zh-CN.md)
 
 A unified web search **and** fetch provider for [DeepSeek Harness](https://github.com/deepseek-ai/dsh) — one plugin id,
-`unified`, that fans out to fifteen backends concurrently, merges and de-duplicates the results, and stays usable when
+`unified`, that fans out to sixteen backends concurrently, merges and de-duplicates the results, and stays usable when
 some backends are unreachable. It registers two independent providers on `ctx.web`:
 
 | seam | provider id | what it does |
@@ -38,6 +38,7 @@ To add a language, copy `README.md` to `README.<bcp47-tag>.md` and add one link 
 | `firecrawl` | none/optional | `https://mcp.firecrawl.dev/v2/mcp` | streamable-http MCP, hosted keyless tier (metered), optional key raises limits | keyless daily quota; opt-in |
 | `tinyfish` | none/optional | `https://agent.tinyfish.ai/mcp` | streamable-http MCP, keyless 30/min · 50/day, optional key raises limits | keyless; opt-in |
 | `perplexity` | `PERPLEXITY_API_KEY` | `https://api.perplexity.ai/search` | REST JSON `results[] {title,url,snippet,date,last_updated}`, ranked pages (no generated answer) | keyed |
+| `deepseekApi` | account sign-in or `DEEPSEEK_API_KEY` | `https://api.deepseek.com/v1/tools` | REST JSON `POST /search {query,count}` → `results[]{url,title,snippet,summary,date}` | DeepSeek's own direct Search API; one request, no model turn, billed per call |
 
 **Keyless backends (Exa / Parallel / DDG / SearXNG) are exercised live on every recording run**; the keyed ones are
 implemented against their documented responses and covered by vendor-contract fakes. The per-backend availability
@@ -49,7 +50,7 @@ actually observed from this host is measured in [Choosing backends](#choosing-ba
 ### Recommended: DSH's own `dsh plugin` (not npm)
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.44.1   # pick your version / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.0   # pick your version / profile
 # then restart the DSH process (neither the JS modules nor the client bundle is hot-replaced)
 ```
 
@@ -68,7 +69,7 @@ the previous version" while the official registry already has the new one, the m
 3. switch source explicitly — `--registry` must come **after** the package name, where pnpm forwards it:
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.44.1 --registry=https://registry.npmjs.org
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.0 --registry=https://registry.npmjs.org
 ```
 
 `dsh plugin` is DSH's official install entry point. It calls pnpm internally, but adds what neither npm nor a bare
@@ -207,9 +208,9 @@ profile (see the profile-only table below).
 ## Settings
 
 The plugin registers a `unified-search` namespace with the DSH settings panel (Settings → "Web Search" in the left
-rail, a top-level section). **The panel edits 27 fields**; the other **47** split into two groups: 28 are driven by the
-panel's per-backend matrix (toggle / credential ref / endpoint / model family) and 19 are profile-only (table at the
-end of this section). The tables below are the full reference for all 74 Config fields; every one carries a
+rail, a top-level section). **The panel edits 28 fields**; the other **48** split into two groups: 28 are driven by the
+panel's per-backend matrix (toggle / credential ref / endpoint / model family) and 20 are profile-only (table at the
+end of this section). The tables below are the full reference for all 76 Config fields; every one carries a
 `description`.
 
 ### Core
@@ -291,6 +292,34 @@ evidence discipline, a citation pass, and confidence/gaps. Rationale in
 `[websearch backends] exa ✓5ms/3 · ddg ✗8000ms (timeout)` — so the model can self-diagnose. Labels come from a
 structured classification (a real 429 → `rate-limited (HTTP 429)`; a keyless-tier limit → `rate-limited (free tier)`).
 
+### DeepSeek's own web APIs
+
+The bundle patch pins `searchProvider: unified`, so the official `deepseek-official` and
+`deepseek-search-api` providers stop being reached. This plugin can put DeepSeek's own APIs back into the fan-out
+instead of choosing one side:
+
+| what you want | how |
+|---|---|
+| keep using DeepSeek's server-side Messages search inside the aggregation | the existing `deepseek` backend (needs `DEEPSEEK_API_KEY`; a full model turn per search) |
+| use DeepSeek's **direct** Search API, no model turn | `deepseekApiEnabled: true` → the `deepseekApi` backend calls `POST {base}/search` with `{query, count}` |
+| use DeepSeek's Fetch API for PDFs and JS-rendered shells | same switch: `POST {base}/fetch` becomes the last extraction source for `web_fetch` |
+| use the official provider untouched, without aggregation | override the `web` row in the profile (see Install) and drop this plugin's seams |
+
+```yaml
+- id: dsh-websearch
+  config:
+    deepseekApiEnabled: true      # billed per call; off by default
+    deepseekApiBaseURL: "https://api.deepseek.com/v1/tools"   # profile-only
+```
+
+Credentials resolve in the host's own order through `ctx.deepseekAuth`: the **signed-in DeepSeek account** first,
+then the API key — so a deployment that only signed in works without storing a key anywhere. Without that service the
+plugin falls back to `DEEPSEEK_API_KEY` (credentials service, then the launching environment). `deepseekApi` and the
+Messages `deepseek` backend share one credential reference: they differ in endpoint and cost, not in identity.
+
+Two honest limits: every call is **billed** (hence the default off), and the Search API serves five requests per second
+per account, so calls queue under that window rather than fail a search.
+
 ### Cache / breaker / history
 
 | field | default | meaning |
@@ -353,6 +382,7 @@ multi-query is off (a 429/5xx on page 2 falls back to page 1 and cools 60 s; mul
 | `firecrawl` | `enableFirecrawl` ☐ | `firecrawlApiKeyEnv` → `FIRECRAWL_API_KEY` (optional; the keyless tier has a daily quota) | `firecrawlBaseURL` | — |
 | `tinyfish` | `enableTinyfish` ☐ | `tinyfishApiKeyEnv` → `TINYFISH_API_KEY` (optional; keyless 30/min · 50/day) | `tinyfishBaseURL` | — |
 | `perplexity` | `enablePerplexity` ☐ | `perplexityApiKeyEnv` → `PERPLEXITY_API_KEY` | `perplexityBaseURL` | — |
+| `deepseekApi` | `deepseekApiEnabled` ☐ (card switch) | shares `deepseekApiKeyEnv` → `DEEPSEEK_API_KEY`, or the signed-in DeepSeek account | `deepseekApiBaseURL` | — |
 
 A credential ref holds an **environment variable name**; the secret itself lives in the DSH credentials service or the
 environment and is never written into the config. When the credential is not configured, the same-named environment
@@ -462,7 +492,7 @@ Intranet URLs are still fetchable, only over the local raw transport.
 Endpoint discovery also reports whether the server exposes a fetch tool: `fetchToolSuggestion` in the response (for
 example `web_fetch_exa`).
 
-### profile-only fields (19, not in the panel)
+### profile-only fields (20, not in the panel)
 
 (There is also one derived diagnostic, `customBackendErrors`: the output of a failed `customBackends` validation.
 Read-only, and not a Config field.)
@@ -471,7 +501,7 @@ Read-only, and not a Config field.)
 |---|---|
 | `enabledBackends` | derived from the per-backend switches; writing a bare list would bypass the switch semantics |
 | `searxngBaseURLs` | multi-instance rotation: try in order when the primary fails, cooling a failed instance for 10 minutes |
-| `exaBaseURL` / `braveBaseURL` / `tavilyBaseURL` / `serperBaseURL` / `mojeekBaseURL` / `searxngBaseURL` / `deepseekBaseURL` / `anthropicBaseURL` / `openaiBaseURL` / `arkBaseURL` / `firecrawlBaseURL` / `tinyfishBaseURL` / `perplexityBaseURL` | deployment endpoint overrides: a private gateway, a proxy or a TLS sidecar. Keeping them in the profile means the card cannot point a backend at an arbitrary host |
+| `exaBaseURL` / `braveBaseURL` / `tavilyBaseURL` / `serperBaseURL` / `mojeekBaseURL` / `searxngBaseURL` / `deepseekBaseURL` / `anthropicBaseURL` / `openaiBaseURL` / `arkBaseURL` / `firecrawlBaseURL` / `tinyfishBaseURL` / `perplexityBaseURL` / `deepseekApiBaseURL` | deployment endpoint overrides: a private gateway, a proxy or a TLS sidecar. Keeping them in the profile means the card cannot point a backend at an arbitrary host |
 | `deepseekModel` / `anthropicModel` / `openaiModel` / `arkModel` | fixed model ids / inference endpoint ids (`ep-...`), which are deployment facts |
 
 ### Platform compatibility
@@ -584,6 +614,7 @@ lib/
     redact.js              # credential-shaped text redaction
     time.js                # recency windows
     public-host.js         # which destinations may be handed to a third party
+    deepseek-auth.js       # account-sign-in vs API-key authorization for DeepSeek web APIs
     web-error.js           # WebError helpers (status/retryAfter/rateLimited/quota)
   custom/
     mcp.js                 # config-declared MCP backends (explicit endpoint or host connector)
@@ -593,6 +624,7 @@ lib/
   backends/
     exa.js parallel.js ddg.js searxng.js firecrawl.js tinyfish.js   # MCP / scrape / meta
     brave.js tavily.js serper.js mojeek.js perplexity.js            # REST search APIs
+    deepseek-api.js        # DeepSeek Search / Fetch API (direct, billed) + its fetch extractor
     anthropic-like.js      # shared: DeepSeek + Anthropic (Messages API + web_search_20250305)
     openai.js ark.js       # Responses API + web_search (url_citation parsing)
 tests/

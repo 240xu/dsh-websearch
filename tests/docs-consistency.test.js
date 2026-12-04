@@ -224,7 +224,12 @@ for (const lang of LANGUAGES) {
   test(`${lang.label}: the backend count matches the registry`, () => {
     const text = readLanguage(lang);
     const count = Object.keys(BACKENDS).length;
-    const words = { 11: ["eleven backends", "十一后端"], 13: ["thirteen backends", "十三后端"], 15: ["fifteen backends", "十五后端"] };
+    const words = {
+      11: ["eleven backends", "十一后端"],
+      13: ["thirteen backends", "十三后端"],
+      15: ["fifteen backends", "十五后端"],
+      16: ["sixteen backends", "十六后端"],
+    };
     const [en, zh] = words[count] ?? [];
     if (en === undefined) assert.fail(`add ${count} to this word table`);
     const expected = lang.label === "en" ? en : zh;

@@ -759,7 +759,9 @@ test("resolveOptions classifies every option as result-affecting or explicitly n
       assert.ok(Object.hasOwn(opts.backends[id], key), `${id}.${key} missing`);
       assert.deepEqual(fields[key], opts.backends[id][key], `${id}.${key} drifted`);
     }
-    const beNonResult = new Set(["label", "requiresKey", "optionalKey", "metered", "resolveApiKey"]);
+    // Callbacks and labels describe how to reach a backend, not what it returns;
+    // `deepseekAuthorize` resolves an account sign-in or API key at call time.
+    const beNonResult = new Set(["label", "requiresKey", "optionalKey", "metered", "resolveApiKey", "deepseekAuthorize"]);
     for (const key of Object.keys(opts.backends[id])) {
       assert.ok(Object.hasOwn(fields, key) || beNonResult.has(key), `${id}.${key} is unclassified`);
     }

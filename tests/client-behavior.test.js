@@ -620,7 +620,7 @@ test("R3-1 the language field stays free text, not a select", async () => {
   assert.ok(langInput, "language must render as an input with the langPlaceholder hint");
   assert.equal(String(langInput.props.value), "zh-CN", "the input shows the stored language");
   const selects = nodes.filter((n) => n.type === "select");
-  assert.equal(selects.length, 14, "fourteen enum selects (intervention is a slider; the reader fallback and the four advanced flags are the newest)");
+  assert.equal(selects.length, 15, "fifteen enum selects (intervention is a slider; DeepSeek's official API toggle is the newest)");
 });
 
 test("R3-2 the save button is disabled while the scope is read-only", async () => {
@@ -1756,4 +1756,100 @@ test("the discover button stays disabled when every entry is complete", async ()
   };
   walk(component(hostProps));
   assert.equal(found[0]?.props.disabled, true);
+});
+
+/* ------------------------------------------------------------------ */
+/* settings navigation icon                                            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Boot the module and return every slot registration it made.
+ * The shell addresses `settings.section.icon` by section id, so both the id
+ * match and the glyph itself are worth pinning.
+ */
+function bootRegistrations() {
+  const module = loadModule();
+  const registrations = [];
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, writable: true, value: {}, base: {}, user: {}, revision: 1 }) });
+  const ctx = {
+    effect: (fn) => { fn(); return () => {}; },
+    locale: { register() {}, bind: () => (key) => key },
+    get: () => undefined,
+    slots: {
+      inject: (_name, fn) => { fn(); },
+      register: (desc, component) => { registrations.push({ desc, component }); return () => {}; },
+    },
+    remote: { $on: () => () => {} },
+  };
+  module.apply(ctx);
+  return registrations;
+}
+
+test("the settings icon is registered under the section's own id", () => {
+  const registrations = bootRegistrations();
+  const section = registrations.find((r) => r.desc?.name === "settings.section");
+  const icon = registrations.find((r) => r.desc?.name === "settings.section.icon");
+  assert.ok(section, "the settings section must be registered");
+  assert.ok(icon, "a settings.section.icon registration replaces the shell's generic gear");
+  // The shell renders an icon with `only: row.id`; a mismatched id never shows.
+  assert.equal(icon.desc.id, section.desc.id, "the icon id must equal the section id or it never renders");
+});
+
+test("the settings icon is a magnifier drawn with currentColor", () => {
+  const icon = bootRegistrations().find((r) => r.desc?.name === "settings.section.icon");
+  const element = icon.component({ size: 16, active: false });
+  assert.equal(element.type, "svg");
+  assert.equal(element.props.viewBox, "0 0 16 16");
+  assert.equal(element.props["aria-hidden"], "true", "the shell already hides the slot; the svg must agree");
+  assert.equal(element.props.focusable, "false");
+  assert.equal(element.props.width, 16);
+  assert.equal(element.props.height, 16);
+
+  const children = element.props.children.flat(Infinity).filter((c) => c && typeof c === "object");
+  const kinds = children.map((c) => c.type);
+  assert.ok(kinds.includes("circle"), "a lens");
+  assert.ok(kinds.includes("path"), "a handle");
+  assert.equal(kinds.filter((k) => k === "rect").length, 3, "three result bars inside the lens");
+
+  const colors = [];
+  const walk = (node) => {
+    if (node === null || typeof node !== "object") return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    const p = node.props ?? {};
+    for (const key of ["fill", "stroke"]) if (typeof p[key] === "string") colors.push(p[key]);
+    walk(p.children);
+  };
+  walk(element);
+  assert.ok(colors.length > 0);
+  for (const color of colors) {
+    assert.equal(color === "none" || color === "currentColor", true,
+      `the icon must inherit its color, found ${color}`);
+  }
+  // The theme-token rule from the card CSS applies here too: no raw colors.
+  assert.equal(/#[0-9a-f]{3,8}\b|rgba?\(/i.test(JSON.stringify(element.props)), false,
+    "no hardcoded colors");
+});
+
+test("the settings icon follows size and the active state", () => {
+  const icon = bootRegistrations().find((r) => r.desc?.name === "settings.section.icon");
+  const small = icon.component({ size: 16, active: false });
+  const large = icon.component({ size: 20, active: false });
+  assert.equal(large.props.width, 20);
+  assert.equal(large.props.height, 20);
+  assert.equal(small.props.width, 16);
+
+  const strokeOf = (element) => element.props.children.flat(Infinity)
+    .find((c) => c && c.type === "circle").props.strokeWidth;
+  assert.notEqual(strokeOf(icon.component({ size: 16, active: true })), strokeOf(small),
+    "the selected row must read differently");
+
+  // No props at all must not crash: the shell may render before injecting.
+  const bare = icon.component({});
+  assert.equal(bare.props.width, 16);
+});
+
+test("the client bundle does not import host icon primitives", () => {
+  const src = readFileSync(CLIENT, "utf8");
+  assert.equal(/dsh-client-ui-primitives/.test(src), false,
+    "host icon exports move between versions; the glyph is drawn locally");
 });

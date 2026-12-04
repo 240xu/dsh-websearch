@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.45.0 - 2026-12-05
+
+两件产品细节：设置导航里换成自绘的放大镜图标；把 DeepSeek 官方的搜索/抓取 API 接回聚合。
+
+- **[Feature] 设置图标**：宿主按 `settings.section.icon`（以 section id 寻址）渲染导航图标，没注册就回落到通用齿轮。
+  现在注册 `id: "websearch"`，画一个 16×16 的放大镜——镜片内三条结果条表示"搜索 + 聚合"，`currentColor` 继承导航颜色，
+  选中态描边加粗、条更实。**不用宿主图标导出**：那是私有 API，跨版本会移走；本 bundle 仍只依赖 `react`。
+- **[Feature] DeepSeek 官方 Search API 后端（`deepseekApi`）**：`POST {base}/search` `{query, count}`，
+  单请求、无模型轮次；`results[]{url,title,snippet,summary,date}` 全字段映射（`summary` 与 `snippet` 分开保留，
+  `date: null` 丢弃）。按官方文档的**每账号 5 请求/秒**排队，超限等待而不是让搜索失败。
+- **[Feature] DeepSeek Fetch API 作为抓取抽取源**：同一个开关下，`POST {base}/fetch` `{url}` → `{content}`
+  接入 `web_fetch` 的抽取链（只在 PDF/二进制与 JS 空壳两条路径触发，内网地址不外发），排在已声明的 MCP 抓取工具**之后**，
+  免费源先试。
+- **[Feature] 凭证走宿主的 `ctx.deepseekAuth`**：**优先 DeepSeek 账号登录态**，其次 API Key——只登录过、没存 Key 的部署
+  也能用。宿主没有该服务、或调用抛错时**退回 `DEEPSEEK_API_KEY`**（照 audit 190 的教训：宿主的异常不是判决）。
+  `deepseekApi` 与 Messages 的 `deepseek` 共用 `deepseekApiKeyEnv`，不新增第二个同值字段。
+- **默认关**：`deepseekApiEnabled` 默认 false，因为每次调用计费；卡片里有开关与说明。
+- 字段 74 → **76**（面板 27 → 28，profile-only 19 → 20）；后端 15 → **16**；用例 560 → **575**。
+
 ## 2.44.1 - 2026-12-04
 
 README 规范化：修掉一个坏表格，并把中英文拆成两份可切换的文档。

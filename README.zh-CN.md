@@ -5,13 +5,13 @@
 [![npm version](https://img.shields.io/npm/v/@240xu/dsh-websearch.svg)](https://www.npmjs.com/package/@240xu/dsh-websearch)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-> Aggregated web search provider for [DeepSeek Harness](https://github.com/deepseek-ai/dsh) — one plugin id `unified` that fans out to fifteen backends concurrently, merges + URL-dedups results, and stays usable even when some backends go down.
+> Aggregated web search provider for [DeepSeek Harness](https://github.com/deepseek-ai/dsh) — one plugin id `unified` that fans out to sixteen backends concurrently, merges + URL-dedups results, and stays usable even when some backends go down.
 
 A pure-Cordis drop-in: registers one provider id at `ctx.web`; with `searchProvider: unified` pinned (see Install), the `dsh-web` selection rule never has to choose between it and the host's DeepSeek search providers. Zero-config search out of the box (Exa + Parallel + DuckDuckGo + SearXNG are keyless); API-key backends (DeepSeek / Anthropic / OpenAI / Ark / Brave / Tavily / Serper / Mojeek / Perplexity) auto-activate once their key is supplied via the credentials service or env.
 
 ---
 
-DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：向 `ctx.web` 注册**唯一**的聚合搜索 provider `unified`，内置十五后端并发 fan-out，合并 + URL 去重后返回——即使部分后端宕机仍可用。
+DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：向 `ctx.web` 注册**唯一**的聚合搜索 provider `unified`，内置十六后端并发 fan-out，合并 + URL 去重后返回——即使部分后端宕机仍可用。
 
 纯 Cordis 直插：只注册一个 provider，所以 `dsh-web` 的选择规则永远不会触发 `WEB_PROVIDER_AMBIGUOUS`。**零配置即可搜索**——Exa + Parallel + DuckDuckGo + SearXNG 四者皆无 key、开箱即用；DeepSeek / Anthropic / OpenAI / 火山方舟 Ark / Brave / Tavily / Serper / Mojeek / Perplexity 在提供 API key 后自动激活。
 
@@ -34,6 +34,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 | `firecrawl` | 无/可选 | `https://mcp.firecrawl.dev/v2/mcp` | streamable-http MCP，托管免 Key 层（有计量），可选 Key 提额 | 免 Key 按日限额；需显式开启 |
 | `tinyfish` | 无/可选 | `https://agent.tinyfish.ai/mcp` | streamable-http MCP，免 Key 30/分 · 50/日，可选 Key 提额 | 免 Key；需显式开启 |
 | `perplexity` | `PERPLEXITY_API_KEY` | `https://api.perplexity.ai/search` | REST JSON `results[] {title,url,snippet,date,last_updated}`，排序后的页面（不返回生成式答案） | 需 Key |
+| `deepseekApi` | 账号登录态或 `DEEPSEEK_API_KEY` | `https://api.deepseek.com/v1/tools` | REST JSON `POST /search {query,count}` → `results[]{url,title,snippet,summary,date}` | DeepSeek 官方**直连**搜索 API；单请求、无模型轮次、按次计费 |
 
 **四个免 Key 后端（Exa / Parallel / DDG / SearXNG）在每次录制运行中都会真机调用**；需要 Key 的后端按各家文档实现，
 并由厂商契约 fake 覆盖。「免 Key」指不需要凭证，**不等于**每个出口都能连上——本机实测见
@@ -44,7 +45,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 ### 推荐：用 DSH 自带的 `dsh plugin`（不要用 npm）
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.44.1   # 换成你要的版本 / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.0   # 换成你要的版本 / profile
 # 然后重启 DSH 进程（JS 模块与 client bundle 都不会被热替换）
 ```
 
@@ -61,7 +62,7 @@ npm view @240xu/dsh-websearch version --registry=https://registry.npmjs.org
 仍不行就显式换源（`--registry` 必须放在包名之后，走 pnpm 透传）：
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.44.1 --registry=https://registry.npmjs.org
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.0 --registry=https://registry.npmjs.org
 ```
 
 `dsh plugin` 是 DSH 的官方安装入口。它内部调用 pnpm，但补上了 npm 和裸 `pnpm add` 都没有的东西：
@@ -187,8 +188,8 @@ ls -d ~/.dsh/profiles/web/node_modules/@deepseek-ai/* 2>/dev/null | xargs -n1 ba
 ## 配置
 
 插件向 DSH 设置面板注册 `unified-search` namespace（Settings → 左侧栏「搜索 / Web Search」，顶级分区）。
-**面板可编辑 27 个字段**；其余 **47 个字段**按用途分两类：28 个由面板的每后端矩阵驱动（开关 / 凭证引用 / 端点 / 模型家族），
-19 个是 profile-only（见文末表格）。下面的表格就是全部 74 个 Config 字段的参照，每个字段都有 `description`。
+**面板可编辑 28 个字段**；其余 **48 个字段**按用途分两类：28 个由面板的每后端矩阵驱动（开关 / 凭证引用 / 端点 / 模型家族），
+20 个是 profile-only（见文末表格）。下面的表格就是全部 76 个 Config 字段的参照，每个字段都有 `description`。
 
 ### 核心
 
@@ -253,6 +254,31 @@ straight/depth-first/breadth-first，拆 3–5 子问题（或按实体），在
 **结果健康遥测（`resultTelemetry`，默认开）**：每次搜索的 `content` 尾部附一行 `[websearch backends] exa ✓5ms/3 · ddg ✗8000ms (timeout)`，
 模型可据此自诊断。标签来自结构化分类（真 429 → `rate-limited (HTTP 429)`；免 Key 层限流 → `rate-limited (free tier)`）。
 
+### DeepSeek 自己的 web API
+
+bundle patch 把 `searchProvider` 钉成 `unified`，所以官方的 `deepseek-official` 与 `deepseek-search-api`
+都不会再被选中。本插件可以**把 DeepSeek 官方 API 重新放回扇出**，而不是二选一：
+
+| 你的需求 | 做法 |
+|---|---|
+| 继续用 DeepSeek 服务端 Messages 搜索，但要参与聚合 | 现有 `deepseek` 后端（需 `DEEPSEEK_API_KEY`；一次搜索=一个模型轮次） |
+| 用 DeepSeek **直连** Search API，不走模型轮次 | `deepseekApiEnabled: true` → `deepseekApi` 后端调 `POST {base}/search`，body `{query, count}` |
+| 用 DeepSeek Fetch API 抓 PDF 与 JS 空壳页 | 同一个开关：`POST {base}/fetch` 成为 `web_fetch` 的最后一个抽取源 |
+| 完全用官方 provider、不要聚合 | 在 profile 里覆盖 `web` 行（见「安装」），去掉本插件的两条 seam |
+
+```yaml
+- id: dsh-websearch
+  config:
+    deepseekApiEnabled: true      # 按次计费，默认关
+    deepseekApiBaseURL: "https://api.deepseek.com/v1/tools"   # profile-only
+```
+
+凭证按宿主自己的顺序解析（`ctx.deepseekAuth`）：**优先 DeepSeek 账号登录态**，其次 API Key——所以只登录过、
+没在任何地方存 Key 的部署也能用。宿主没有该服务时退回 `DEEPSEEK_API_KEY`（凭证库 → 启动环境）。
+`deepseekApi` 与 Messages 的 `deepseek` 共用同一个凭证引用：两者差在端点与计费，不在身份。
+
+两条如实说明：每次调用**按次计费**（所以默认关）；Search API 每账号 5 请求/秒，超出的调用**排队**而不是让搜索失败。
+
 ### 缓存 / 熔断 / 历史
 
 | 字段 | 默认 | 说明 |
@@ -308,6 +334,7 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 | `firecrawl` | `enableFirecrawl` ☐ | `firecrawlApiKeyEnv` → `FIRECRAWL_API_KEY`（可选，免 Key 层有日限额） | `firecrawlBaseURL` | — |
 | `tinyfish` | `enableTinyfish` ☐ | `tinyfishApiKeyEnv` → `TINYFISH_API_KEY`（可选，免 Key 30/分·50/日） | `tinyfishBaseURL` | — |
 | `perplexity` | `enablePerplexity` ☐ | `perplexityApiKeyEnv` → `PERPLEXITY_API_KEY` | `perplexityBaseURL` | — |
+| `deepseekApi` | `deepseekApiEnabled` ☐（卡片开关） | 与 `deepseek` 共用 `deepseekApiKeyEnv` → `DEEPSEEK_API_KEY`，或直接用 DeepSeek 账号登录态 | `deepseekApiBaseURL` | — |
 
 凭证引用填**环境变量名**，实际密钥存在 DSH credentials 服务或环境变量里，不写进配置。未在 credentials 配置时回退读同名环境变量。
 `DSH_UNIFIED_SEARCH_BACKENDS` 可逗号分隔指定启用集合，但优先级低于 `enabledBackends` 与 `enableXxx` 开关；
@@ -426,7 +453,7 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 `tool` 名写错时错误会附上服务端实际暴露的工具名（`available tools: search, fetch, …`），探测结果缓存 10 分钟。
 校验失败的声明不会替换有效的内置后端，诊断见 `customBackendErrors`（只读）。
 
-### profile-only 字段（19 个，不在面板）
+### profile-only 字段（20 个，不在面板）
 
 （另有一个派生诊断 `customBackendErrors`：`customBackends` 校验失败时的输出，只读、不是 Config 字段。）
 
@@ -434,7 +461,7 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 |---|---|
 | `enabledBackends` | 由每后端开关派生；直接写裸列表会绕开开关语义 |
 | `searxngBaseURLs` | 多实例轮换：主实例失败时按序尝试、失败实例冷却 10 分钟 |
-| `exaBaseURL` / `braveBaseURL` / `tavilyBaseURL` / `serperBaseURL` / `mojeekBaseURL` / `searxngBaseURL` / `deepseekBaseURL` / `anthropicBaseURL` / `openaiBaseURL` / `arkBaseURL` / `firecrawlBaseURL` / `tinyfishBaseURL` / `perplexityBaseURL` | 部署端点覆盖：私有网关、代理或 TLS sidecar。放在 profile 里，卡片就不能把某个后端指到任意主机 |
+| `exaBaseURL` / `braveBaseURL` / `tavilyBaseURL` / `serperBaseURL` / `mojeekBaseURL` / `searxngBaseURL` / `deepseekBaseURL` / `anthropicBaseURL` / `openaiBaseURL` / `arkBaseURL` / `firecrawlBaseURL` / `tinyfishBaseURL` / `perplexityBaseURL` / `deepseekApiBaseURL` | 部署端点覆盖：私有网关、代理或 TLS sidecar。放在 profile 里，卡片就不能把某个后端指到任意主机 |
 | `deepseekModel` / `anthropicModel` / `openaiModel` / `arkModel` | 固定模型 id / 推理接入点（`ep-...`），属于部署事实 |
 
 ### 平台兼容
@@ -540,6 +567,7 @@ lib/
     redact.js  # 凭证形状文本脱敏
     time.js  # 时效窗口
     public-host.js  # 哪些目标可以交给第三方
+    deepseek-auth.js  # DeepSeek web API 的账号登录态 / API Key 授权
     web-error.js  # WebError 助手（status/retryAfter/rateLimited/quota）
   custom/
     mcp.js  # 配置级 MCP 后端（直写端点或复用宿主连接器）
@@ -549,6 +577,7 @@ lib/
   backends/
     exa.js parallel.js ddg.js searxng.js firecrawl.js tinyfish.js  # MCP / 抓取 / 元搜索
     brave.js tavily.js serper.js mojeek.js perplexity.js  # REST 搜索 API
+    deepseek-api.js  # DeepSeek Search / Fetch API（直连、按次计费）+ 其抓取抽取器
     anthropic-like.js  # 共用：DeepSeek + Anthropic（Messages API + web_search_20250305）
     openai.js ark.js  # Responses API + web_search（解析 url_citation）
 tests/

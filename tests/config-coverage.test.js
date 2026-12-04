@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   CLIENT, SHAPE, KEYS, CARD_BACKENDS, CONFIG_ONLY,
-  hasControl, familyOf, familyBackendId, accounting,
+  cardKnows, hasControl, familyOf, familyBackendId, accounting,
 } from "./lib/config-accounting.js";
 
 test("every Config field carries a description", () => {
@@ -93,7 +93,7 @@ test("every per-backend Config field belongs to a backend the card renders", () 
     if (CONFIG_ONLY.has(key)) continue;
     const id = familyBackendId(key);
     if (id === undefined) continue;
-    if (!CARD_BACKENDS.has(id)) orphans.push(`${key} -> ${id}`);
+    if (!cardKnows(id)) orphans.push(`${key} -> ${id}`);
   }
   assert.deepEqual(orphans, [], `per-backend fields without a card row: ${orphans.join(", ")}`);
   assert.ok(CARD_BACKENDS.size >= 15, `card should know at least 15 backends, got ${CARD_BACKENDS.size}`);

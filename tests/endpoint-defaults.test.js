@@ -25,6 +25,7 @@ import { MOJEEK_ENDPOINT } from "../lib/backends/mojeek.js";
 import { FIRECRAWL_ENDPOINT } from "../lib/backends/firecrawl.js";
 import { TINYFISH_ENDPOINT } from "../lib/backends/tinyfish.js";
 import { PERPLEXITY_ENDPOINT } from "../lib/backends/perplexity.js";
+import { DEEPSEEK_API_SEARCH_PATH } from "../lib/backends/deepseek-api.js";
 import { mojeekBackend } from "../lib/backends/mojeek.js";
 
 const SHAPE = Config.dict ?? Config._def.shape;
@@ -46,12 +47,17 @@ const FIXED_ENDPOINTS = {
   perplexity: PERPLEXITY_ENDPOINT,
 };
 
-/** Backends that append a route to the configured base. */
+/**
+ * Backends that append a route to the configured base.
+ * `file` names the module that does the concatenation, because the endpoint gate
+ * greps it for the template literal rather than trusting the table alone.
+ */
 const PATH_APPENDED = {
-  deepseek: "/messages",
-  anthropic: "/messages",
-  openai: "/responses",
-  ark: "/responses",
+  deepseek: { suffix: "/messages", file: "anthropic-like" },
+  anthropic: { suffix: "/messages", file: "anthropic-like" },
+  openai: { suffix: "/responses", file: "openai" },
+  ark: { suffix: "/responses", file: "openai" },
+  deepseekApi: { suffix: DEEPSEEK_API_SEARCH_PATH, file: "deepseek-api" },
 };
 
 test("every backend resolves to a usable endpoint URL", () => {
@@ -77,12 +83,12 @@ test("a fixed-endpoint default (Config or table) equals the module's documented 
 });
 
 test("a path-appended Config default is the prefix the module concatenates", () => {
-  for (const [id, suffix] of Object.entries(PATH_APPENDED)) {
+  for (const [id, { suffix, file }] of Object.entries(PATH_APPENDED)) {
     const base = runtimeDefault(id);
     assert.equal(base.endsWith("/"), false, `${id}BaseURL default must not end with a slash (module strips one)`);
-    const source = readFileSync(new URL(`../lib/backends/${id === "ark" ? "openai" : "anthropic-like"}.js`, import.meta.url), "utf8");
+    const source = readFileSync(new URL(`../lib/backends/${file}.js`, import.meta.url), "utf8");
     assert.ok(
-      source.includes(`\`\${baseURL`) || source.includes(`/responses\``) || source.includes(`/messages\``),
+      source.includes(`\`\${baseURL`) || source.includes("/responses`") || source.includes("/messages`"),
       `${id}: module does not build a request path from baseURL with ${suffix}`,
     );
   }
