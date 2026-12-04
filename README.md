@@ -40,7 +40,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 ### 推荐：用 DSH 自带的 `dsh plugin`（不要用 npm）
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.43.4   # 换成你要的版本 / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.44.0   # 换成你要的版本 / profile
 # 然后重启 DSH 进程（JS 模块与 client bundle 都不会被热替换）
 ```
 
@@ -57,7 +57,7 @@ npm view @240xu/dsh-websearch version --registry=https://registry.npmjs.org
 仍不行就显式换源（`--registry` 必须放在包名之后，走 pnpm 透传）：
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.43.4 --registry=https://registry.npmjs.org
+dsh plugin --profile web add @240xu/dsh-websearch@2.44.0 --registry=https://registry.npmjs.org
 ```
 
 `dsh plugin` 是 DSH 的官方安装入口。它内部调用 pnpm，但补上了 npm 和裸 `pnpm add` 都没有的东西：
@@ -353,6 +353,51 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 不能作为远程搜索后端；连接器请求头里若用了宿主模板（`{{credential:…}}`），会明确提示改用 `authRef`——
 模板由宿主展开，本插件原样转发只会把字面量发给服务器。
 
+### 让 fetch 也能用 MCP 的抓取工具（`fetchTool`）
+
+搜索与抓取是**两个独立 provider**（`unified` / `unified-fetch`），fetch 从不依赖任何搜索后端——
+所以「只能搜索、不能抓取」的服务器本来就照常用。反过来，**服务器有抓取工具时可以让 `web_fetch` 用它**，
+靠的是一个可选字段 `fetchTool`：写了才参与，不写就完全不参与。
+
+```yaml
+- id: exa-like
+  label: "Exa-like MCP"
+  endpoint: "https://mcp.exa.ai/mcp"
+  tool: "web_search_exa"          # 搜索用
+  fetchTool: "web_fetch_exa"      # 抓取用；本机实测该端点确实同时提供两者
+  fetchUrlArg: "urls"             # 该工具的参数名（默认 url）
+  fetchUrlArray: true             # 该工具要数组（Exa 是 urls: [url]）
+  enabled: true
+  # 只想要抓取、不想让它进搜索扇出：enabled: false
+  # 临时停用抓取而不删声明：fetchEnabled: false
+```
+
+| 字段 | 默认 | 作用 |
+|---|---|---|
+| `fetchTool` | 空 | 抓取工具名；**空 = 不参与 fetch** |
+| `fetchUrlArg` | `url` | 目标 URL 的参数名（Exa 是 `urls`，Firecrawl 是 `url`） |
+| `fetchUrlArray` | `false` | 该参数是否要单元素数组 |
+| `fetchArgs` | `{}` | 额外固定参数（如 Firecrawl 必填的 `objective`）；只接受字符串/数字/布尔 |
+| `fetchTextPath` | 空 | 从结果里取正文的路径；空表示按常见键（`markdown`/`content`/`text`/`body`/`html`）自动挑 |
+| `fetchEnabled` | 有 `fetchTool` 即 `true` | 声明保留但暂停抓取 |
+
+**什么时候用它**：裸 HTTP 抓不了的东西——PDF/二进制（`WEB_UNSUPPORTED_CONTENT_TYPE`）、
+以及只有 JS 跑完才有内容的空壳页。只有这两条路径会求助 MCP，**正常的 HTML 页不会**：
+
+| 场景 | 不带 `fetchTool` | 带 `fetchTool` |
+|---|---|---|
+| 普通 HTML | 原文 | 原文（不问 MCP） |
+| 只有 JS 渲染的空壳 | 返回空壳，`web_fetch` 几乎无正文 | 换成 MCP 抽取的正文，并注明来源 |
+| PDF / 二进制 | `WEB_UNSUPPORTED_CONTENT_TYPE` | MCP 抽取的正文 |
+| MCP 返回太短（< 400 字符）或失败 | — | **保留原结果**，不拿残句替换正文 |
+
+**隐私边界（重要）**：走 MCP 抓取等于**把目标 URL 交给那台服务器**，和开启 reader 兜底同类。
+所以内网 / 回环 / 单段主机名（`nas`、`printer.local`、`10.x`、`192.168.x`、`::1`…）**永远不会**交给 MCP——
+由 `lib/util/public-host.js` 统一判定，**provider 自己也再判一次**，换任何 fetcher 来源都绕不过。
+内网地址仍然可以抓，只是走本机裸 HTTP。
+
+探测端点时会顺带告诉你服务器有没有抓取工具：返回里的 `fetchToolSuggestion`（如 `web_fetch_exa`）。
+
 **`server` 只认「连接器页面里添加的」服务器。** 那类条目落在宿主的 `servers` 配置里，端点可读。
 由 profile/composition 的 `mcp-server-*` 行注册的服务器（本 profile 的 `open-design`、`chrome-devtools` 就是）
 只存在于宿主私有的注册表里，任何服务方法都不暴露它们的端点——所以指向它们会得到明确解释
@@ -488,11 +533,13 @@ lib/
     rank.js                # deterministic rerank
     redact.js              # credential-shaped text redaction
     time.js                # recency windows
+    public-host.js         # which destinations may be handed to a third party
     web-error.js           # WebError helpers (status/retryAfter/rateLimited/quota)
   custom/
     mcp.js                 # config-declared MCP backends (explicit endpoint or host connector)
     inspect.js             # endpoint discovery: tools, handshake mode, result mapping
     text.js                # labeled-text record lists (Exa/TinyFish-shaped servers)
+    fetch.js               # an MCP fetch tool as a web_fetch extraction source
   backends/
     exa.js parallel.js ddg.js searxng.js firecrawl.js tinyfish.js   # MCP / scrape / meta
     brave.js tavily.js serper.js mojeek.js perplexity.js            # REST search APIs

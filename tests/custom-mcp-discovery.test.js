@@ -510,3 +510,22 @@ test("a composition-registered connector is explained, not reported missing", ()
   const some = managerCtx({ team: { transport: "streamable-http", url: "https://mcp.example.com/mcp" } });
   assert.match(String(resolveHostMcpServer(some, "other").error), /configured: team/);
 });
+
+test("discovery suggests a fetch tool when the server exposes one", async () => {
+  const transports = stubTransports({
+    listAnswers: [["web_search_exa", "web_fetch_exa"]],
+    callResult: { structuredContent: { result: { content: [{ url: "https://a.example/1", title: "A" }] } } },
+  });
+  const outcome = await inspectEndpoint(
+    { endpoint: "https://mcp.example.com/mcp" },
+    { ...transports, signal: AbortSignal.timeout(2000) },
+  );
+  assert.equal(outcome.tool, "web_search_exa");
+  assert.equal(outcome.fetchToolSuggestion, "web_fetch_exa", "the fetch tool is named so it need not be guessed");
+
+  const searchOnly = await inspectEndpoint(
+    { endpoint: "https://mcp.example.com/mcp" },
+    { ...stubTransports({ listAnswers: [["search"]], callResult: { structuredContent: { results: [] } } }), signal: AbortSignal.timeout(2000) },
+  );
+  assert.equal("fetchToolSuggestion" in searchOnly, false, "no fetch tool means no suggestion");
+});

@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.44.0 - 2026-12-04
+
+搜索与抓取本就是两个 provider（`unified` / `unified-fetch`），fetch 不依赖任何搜索后端——
+所以「只能搜索不能抓取」的服务器一直可用。这轮补上反向缺口：**有抓取工具的服务器可以让 `web_fetch` 用它**。
+
+- **[Feature] `fetchTool`：把 MCP 的抓取工具接成 web_fetch 的抽取源**。声明里写了 `fetchTool`
+  才参与；不写就完全不参与，搜索链路一字不变。只为裸 HTTP 抓不了的两类文档服务：
+  `WEB_UNSUPPORTED_CONTENT_TYPE`（PDF/二进制）与 JavaScript 渲染的空壳页。
+  普通 HTML 页一律不问 MCP。
+- **可选参数**：`fetchUrlArg`（默认 `url`；Exa 是 `urls`）、`fetchUrlArray`（Exa 要单元素数组）、
+  `fetchArgs`（额外固定参数，如 Firecrawl 必填的 `objective`）、`fetchTextPath`（正文路径，
+  空则按 `markdown`/`content`/`text`/`body`/`html` 自动挑）、`fetchEnabled`（保留声明但暂停抓取）。
+- **[Fix] 隐私边界统一**：走 MCP 等于把目标 URL 交给对方，因此内网/回环/单段主机名**永不外发**。
+  规则抽到 `lib/util/public-host.js`，**provider 自己也再判一次**——只靠 fetcher 工厂判，
+  将来换来源就会绕过。
+- **不拿残句换正文**：MCP 返回少于 400 字符（JS 空壳分支）或抛错时**保留原结果**，不降级成半截文本。
+- **[Feature] 探测顺带给出 `fetchToolSuggestion`**：服务器若同时暴露抓取工具（如 `web_fetch_exa`），
+  探测结果直接点名，省得去猜字段值。
+- **实测（真实端点，非桩）**：
+  - PDF `https://www.w3.org/.../dummy.pdf`：无 MCP → `WEB_UNSUPPORTED_CONTENT_TYPE`；
+    带 `fetchTool` → 260 字符正文，前缀注明「extracted by MCP tool "Exa web_fetch_exa"; the response was application/pdf…」。
+  - JS 空壳 `https://app.diagrams.net/`：裸抓 4134 字节但只有 411 字符可见文本；
+    带 `fetchTool` → 589 字符正文，前缀注明「the raw HTML carried 411 characters of text because the page renders with JavaScript」。
+  - `https://excalidraw.com/`（MCP 只抽出 252 字符）：**正确保留原空壳**，未被残句替换。
+- 用例 527 → **546**；`lib/util/public-host.js` 100% 行 / 84.62% 分支，`lib/web-fetch.js` 94.57% 行。
+
 ## 2.43.4 - 2026-12-04
 
 逐个后端的可用性实测，修正一处错误结论。只改文档。

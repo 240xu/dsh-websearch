@@ -3974,10 +3974,10 @@ index 783cbe6..c91994b 100644
  
 diff --git a/lib/custom/inspect.js b/lib/custom/inspect.js
 new file mode 100644
-index 0000000..bfee7c8
+index 0000000..9dd79a2
 --- /dev/null
 +++ b/lib/custom/inspect.js
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,266 @@
 +// custom/inspect.js — discover an MCP endpoint's contract before saving it.
 +//
 +// The custom-backend declaration used to ask for eleven fields, five of which
@@ -4206,7 +4206,14 @@ index 0000000..bfee7c8
 +    return { ok: false, error: String(error?.message ?? "listing failed").slice(0, 300), stage: "list" };
 +  }
 +  const tools = listed.names.slice(0, MAX_TOOLS);
-+  const base = { ok: true, endpoint, tools, truncated: listed.names.length > tools.length, stateless: listed.stateless };
++  // A server that also exposes a fetch tool can serve web_fetch; naming it here
++  // saves the operator from guessing the field value. It is a suggestion only:
++  // the declaration has to opt in with fetchTool.
++  const fetchToolSuggestion = tools.find((name) => /fetch|scrape|read|extract/i.test(name));
++  const base = {
++    ok: true, endpoint, tools, truncated: listed.names.length > tools.length, stateless: listed.stateless,
++    ...(fetchToolSuggestion === undefined ? {} : { fetchToolSuggestion }),
++  };
 +  if (tools.length === 0) return { ...base, note: "the endpoint advertises no tools" };
 +
 +  const requested = typeof request?.tool === "string" ? request.tool.trim() : "";
@@ -4239,10 +4246,10 @@ index 0000000..bfee7c8
 +}
 diff --git a/lib/custom/mcp.js b/lib/custom/mcp.js
 new file mode 100644
-index 0000000..c3af75b
+index 0000000..fdc80e3
 --- /dev/null
 +++ b/lib/custom/mcp.js
-@@ -0,0 +1,305 @@
+@@ -0,0 +1,363 @@
 +// custom/mcp.js — a config-declared MCP search backend.
 +//
 +// This is deliberately narrow: a trusted HTTPS MCP endpoint, one named tool,
@@ -4258,6 +4265,10 @@ index 0000000..c3af75b
 +const ID_RE = /^[a-z][a-z0-9-]{1,31}$/;
 +const TOOL_RE = /^[A-Za-z0-9_.-]{1,80}$/;
 +const FIELD_RE = /^[A-Za-z0-9_.[\]-]{1,80}$/;
++/** An MCP argument name: no dots or brackets, so it stays a single JSON key. */
++const FETCH_ARG_RE = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
++/** A dotted path into a fetch payload. */
++const FETCH_PATH_RE = /^[A-Za-z0-9_]{1,40}(\.[A-Za-z0-9_]{1,40}){0,3}$/;
 +/** Host template syntax (`{{credential:NAME}}`). Those values are expanded by
 + * the MCP manager, not by this plugin, so forwarding them verbatim would send
 + * the literal template to the server. */
@@ -4365,12 +4376,66 @@ index 0000000..c3af75b
 +    // `text` reads one record per labeled block; anything else is the JSON
 +    // envelope the plugin has always accepted.
 +    const format = item.format === "text" ? "text" : "json";
++    // Fetch participation is opt-in per declaration: a server that only
++    // searches simply omits fetchTool and never enters the fetch path.
++    const fetchTool = typeof item.fetchTool === "string" ? item.fetchTool.trim() : "";
++    if (fetchTool !== "" && !TOOL_RE.test(fetchTool)) {
++      errors.push(`custom backend "${id}" fetchTool is invalid`);
++      continue;
++    }
++    const fetchUrlArg = typeof item.fetchUrlArg === "string" && item.fetchUrlArg.trim() !== ""
++      ? item.fetchUrlArg.trim() : "url";
++    if (fetchTool !== "" && !FETCH_ARG_RE.test(fetchUrlArg)) {
++      errors.push(`custom backend "${id}" fetchUrlArg is invalid`);
++      continue;
++    }
++    const fetchTextPath = typeof item.fetchTextPath === "string" ? item.fetchTextPath.trim() : "";
++    if (fetchTextPath !== "" && !FETCH_PATH_RE.test(fetchTextPath)) {
++      errors.push(`custom backend "${id}" fetchTextPath is invalid`);
++      continue;
++    }
++    const fetchArgs = {};
++    if (item.fetchArgs !== undefined && item.fetchArgs !== null) {
++      if (typeof item.fetchArgs !== "object" || Array.isArray(item.fetchArgs)) {
++        errors.push(`custom backend "${id}" fetchArgs must be an object`);
++        continue;
++      }
++      const keys = Object.keys(item.fetchArgs);
++      if (keys.length > 12) {
++        errors.push(`custom backend "${id}" fetchArgs has more than 12 keys`);
++        continue;
++      }
++      let bad = false;
++      for (const key of keys) {
++        if (!FETCH_ARG_RE.test(key)) { errors.push(`custom backend "${id}" fetchArgs key "${key}" is invalid`); bad = true; break; }
++        const value = item.fetchArgs[key];
++        const kind = typeof value;
++        if (kind !== "string" && kind !== "number" && kind !== "boolean") {
++          errors.push(`custom backend "${id}" fetchArgs.${key} must be a string, number or boolean`);
++          bad = true;
++          break;
++        }
++        if (kind === "string" && value.length > 400) {
++          errors.push(`custom backend "${id}" fetchArgs.${key} is longer than 400 characters`);
++          bad = true;
++          break;
++        }
++        fetchArgs[key] = value;
++      }
++      if (bad) continue;
++    }
 +    defs.push({
 +      id, label, endpoint, tool, authRef, server,
 +      ...(headers === undefined ? {} : { headers }),
 +      enabled: item.enabled === true,
 +      stateless: item.stateless === true,
 +      queryArg, limitArg, resultsPath, format,
++      fetchTool, fetchUrlArg, fetchUrlArray: item.fetchUrlArray === true,
++      fetchTextPath, fetchArgs,
++      // A declared fetch tool participates unless explicitly disabled; search
++      // participation stays governed by `enabled`, so a fetch-only server is
++      // expressible as `enabled: false` plus a fetchTool.
++      fetchEnabled: fetchTool !== "" && item.fetchEnabled !== false,
 +      timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(Math.max(timeoutMs, 500), 60_000) : 15_000,
 +      ...fields,
 +    });
@@ -5021,7 +5086,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 549b13b..b6f7ef8 100644
+index 549b13b..a754d69 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -5044,7 +5109,7 @@ index 549b13b..b6f7ef8 100644
  
  // Import all backends
  import { exaBackend } from "./backends/exa.js";
-@@ -28,16 +30,26 @@ import {
+@@ -28,16 +30,27 @@ import {
    anthropicBackend,
  } from "./backends/anthropic-like.js";
  import { openaiBackend } from "./backends/openai.js";
@@ -5059,6 +5124,7 @@ index 549b13b..b6f7ef8 100644
 +import { tinyfishBackend } from "./backends/tinyfish.js";
 +import { perplexityBackend } from "./backends/perplexity.js";
 +import { normalizeCustomBackends, createCustomMcpBackend, invalidEndpointReason, staticHeaders } from "./custom/mcp.js";
++import { buildMcpFetchers } from "./custom/fetch.js";
 +import { createEgressFetchProvider } from "./web-fetch.js";
 +import { createResearchGuidanceSection } from "./research-guidance.js";
 +import { registerResearchSkill } from "./research-skill.js";
@@ -5071,7 +5137,7 @@ index 549b13b..b6f7ef8 100644
  import { BREAKER_DEFAULTS } from "./breaker.js";
  import os from "node:os";
  import path from "node:path";
-@@ -51,7 +63,9 @@ export const inject = ["web"];
+@@ -51,7 +64,9 @@ export const inject = ["web"];
  const NAMESPACE = "unified-search";
  
  /** Full backend registry. Order = default fan-out priority. */
@@ -5082,7 +5148,7 @@ index 549b13b..b6f7ef8 100644
    exa: exaBackend,
    parallel: parallelBackend,
    ddg: ddgBackend,
-@@ -63,27 +77,56 @@ const BACKENDS = {
+@@ -63,27 +78,56 @@ const BACKENDS = {
    deepseek: deepseekBackend,
    anthropic: anthropicBackend,
    openai: openaiBackend,
@@ -5143,7 +5209,7 @@ index 549b13b..b6f7ef8 100644
    exa: "https://mcp.exa.ai/mcp",
    parallel: "https://search.parallel.ai/mcp",
    ddg: "https://html.duckduckgo.com/html/",
-@@ -91,10 +134,17 @@ const DEFAULT_BASE_URLS = {
+@@ -91,10 +135,17 @@ const DEFAULT_BASE_URLS = {
    brave: "https://api.search.brave.com/res/v1/web/search",
    tavily: "https://api.tavily.com/search",
    serper: "https://google.serper.dev/search",
@@ -5162,7 +5228,7 @@ index 549b13b..b6f7ef8 100644
  };
  
  /** Env var that overrides the default backend sweep order / enabled set. */
-@@ -105,6 +155,7 @@ const DEFAULT_MODELS = {
+@@ -105,6 +156,7 @@ const DEFAULT_MODELS = {
    deepseek: "deepseek-v4-flash",
    anthropic: "claude-sonnet-4-6",
    openai: "gpt-4o",
@@ -5170,7 +5236,7 @@ index 549b13b..b6f7ef8 100644
  };
  
  /**
-@@ -122,6 +173,12 @@ const DEFAULT_LABELS = {
+@@ -122,6 +174,12 @@ const DEFAULT_LABELS = {
    deepseek: "DeepSeek (原生 web_search, 需 Key)",
    anthropic: "Anthropic (Claude 原生 web_search, 需 Key)",
    openai: "OpenAI (Responses API web_search, 需 Key)",
@@ -5183,7 +5249,7 @@ index 549b13b..b6f7ef8 100644
  };
  
  /**
-@@ -132,13 +189,20 @@ const DEFAULT_LABELS = {
+@@ -132,13 +190,20 @@ const DEFAULT_LABELS = {
   */
  export const Config = z.object({
    // Global
@@ -5209,7 +5275,7 @@ index 549b13b..b6f7ef8 100644
    // v2.1 result shaping
    recency: z.union(["any", "day", "week", "month", "year"]).default("any")
      .description("时间范围过滤（映射到各后端原生参数；any=不过滤）"),
-@@ -146,12 +210,18 @@ export const Config = z.object({
+@@ -146,12 +211,18 @@ export const Config = z.object({
      .description("搜索语言（如 en、zh-CN；留空用各后端默认）"),
    safeSearch: z.boolean().default(true)
      .description("安全搜索（SearXNG / Brave 支持开关，其余后端忽略）"),
@@ -5230,7 +5296,7 @@ index 549b13b..b6f7ef8 100644
  
    // v2.7.0 disk cache / circuit breaker / search history
    // W1 (fe-ui review): labels speak user language with a group prefix
-@@ -159,22 +229,33 @@ export const Config = z.object({
+@@ -159,22 +230,33 @@ export const Config = z.object({
    // spelled out (秒 / 毫秒) and grouping follows the field order below.
    cacheEnabled: z.boolean().default(true)
      .description("启用搜索结果缓存【缓存】：相同查询+过滤+条数在有效期内直接命中，不再请求后端"),
@@ -5269,7 +5335,7 @@ index 549b13b..b6f7ef8 100644
  
    // Enable toggles (one per backend)
    enableExa: z.boolean().default(true).description(DEFAULT_LABELS.exa),
-@@ -188,26 +269,45 @@ export const Config = z.object({
+@@ -188,26 +270,45 @@ export const Config = z.object({
    enableDeepseek: z.boolean().default(false).description(DEFAULT_LABELS.deepseek),
    enableAnthropic: z.boolean().default(false).description(DEFAULT_LABELS.anthropic),
    enableOpenai: z.boolean().default(false).description(DEFAULT_LABELS.openai),
@@ -5323,7 +5389,7 @@ index 549b13b..b6f7ef8 100644
    braveBaseURL: z.string().default(DEFAULT_BASE_URLS.brave)
      .description("Brave API 端点（默认官方；自托管/代理实例改此项）"),
    tavilyBaseURL: z.string().default(DEFAULT_BASE_URLS.tavily)
-@@ -218,12 +318,24 @@ export const Config = z.object({
+@@ -218,12 +319,24 @@ export const Config = z.object({
      .description("Mojeek API 端点（默认官方；自托管/代理实例改此项）"),
    searxngBaseURL: z.string().default(DEFAULT_BASE_URLS.searxng)
      .description("SearXNG API 端点（默认官方；自托管/代理实例改此项）"),
@@ -5348,7 +5414,7 @@ index 549b13b..b6f7ef8 100644
  
    // Models
    deepseekModel: z.string().default(DEFAULT_MODELS.deepseek)
-@@ -232,9 +344,32 @@ export const Config = z.object({
+@@ -232,9 +345,32 @@ export const Config = z.object({
      .description("Anthropic 后端使用的模型名"),
    openaiModel: z.string().default(DEFAULT_MODELS.openai)
      .description("OpenAI 后端使用的模型名"),
@@ -5381,7 +5447,7 @@ index 549b13b..b6f7ef8 100644
    // Legacy compatibility: explicit enabled-backend list overrides toggles
    enabledBackends: z.array(z.string())
      .description("显式启用后端列表（优先于上方开关；留空则用开关）"),
-@@ -258,8 +393,9 @@ Config.meta = { ...Config.meta, volatile: true };
+@@ -258,8 +394,9 @@ Config.meta = { ...Config.meta, volatile: true };
   * provides the field regardless.
   */
  const FIELD_LABELS = {
@@ -5392,7 +5458,7 @@ index 549b13b..b6f7ef8 100644
    breakerEnabled: "后端熔断器",
    breakerThreshold: "熔断阈值（连续失败次数）",
    breakerCooldownMs: "熔断冷却时长（毫秒）",
-@@ -278,8 +414,105 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
+@@ -278,8 +415,105 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
   * serves its NEXT search with. Key resolution: credentialRef -> credentials
   * service -> env.
   */
@@ -5499,7 +5565,7 @@ index 549b13b..b6f7ef8 100644
    let enabledBackends = [];
  
    if (config?.enabledBackends && config.enabledBackends.length > 0) {
-@@ -287,20 +520,9 @@ export function resolveOptions(ctx, config) {
+@@ -287,20 +521,9 @@ export function resolveOptions(ctx, config) {
    }
  
    if (enabledBackends.length === 0) {
@@ -5523,7 +5589,7 @@ index 549b13b..b6f7ef8 100644
    }
  
    if (enabledBackends.length === 0) {
-@@ -316,8 +538,22 @@ export function resolveOptions(ctx, config) {
+@@ -316,8 +539,22 @@ export function resolveOptions(ctx, config) {
    if (enabledBackends.length === 0) {
      enabledBackends = [...DEFAULT_ENABLED];
    }
@@ -5546,7 +5612,7 @@ index 549b13b..b6f7ef8 100644
    const backends = {};
    for (const id of ALL_BACKENDS) {
      const keyEnvName = config?.[`${id}ApiKeyEnv`] ?? DEFAULT_KEY_ENV[id];
-@@ -328,9 +564,18 @@ export function resolveOptions(ctx, config) {
+@@ -328,9 +565,18 @@ export function resolveOptions(ctx, config) {
        baseURL: config?.[`${id}BaseURL`] ?? DEFAULT_BASE_URLS[id],
        model: config?.[`${id}Model`] ?? DEFAULT_MODELS[id],
        ...(id === "tavily" ? { searchDepth: config?.tavilySearchDepth ?? "basic" } : {}),
@@ -5566,7 +5632,7 @@ index 549b13b..b6f7ef8 100644
        resolveApiKey: async () => {
          const credentials = ctx.get("credentials");
          if (credentials !== undefined) return (await credentials.resolve(ref))?.value;
-@@ -340,33 +585,123 @@ export function resolveOptions(ctx, config) {
+@@ -340,33 +586,127 @@ export function resolveOptions(ctx, config) {
      };
    }
  
@@ -5593,6 +5659,10 @@ index 549b13b..b6f7ef8 100644
 +    customBackendFields[backend.id] = {
 +      endpoint: def.endpoint, server: def.server, tool: def.tool, authRef: def.authRef,
 +      headers: def.headers,
++      // These change what web_fetch returns, so they must change its cache key
++      // as well; leaving them out would serve a stale body after an edit.
++      fetchTool: def.fetchTool, fetchUrlArg: def.fetchUrlArg, fetchUrlArray: def.fetchUrlArray,
++      fetchTextPath: def.fetchTextPath, fetchArgs: def.fetchArgs, fetchEnabled: def.fetchEnabled,
 +      queryArg: def.queryArg, limitArg: def.limitArg, resultsPath: def.resultsPath, format: def.format,
 +      urlField: def.urlField, titleField: def.titleField,
 +      snippetField: def.snippetField, dateField: def.dateField,
@@ -5707,7 +5777,7 @@ index 549b13b..b6f7ef8 100644
      backends,
      ctx,
    };
-@@ -407,11 +742,28 @@ export function apply(ctx, config) {
+@@ -407,11 +747,28 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -5741,7 +5811,7 @@ index 549b13b..b6f7ef8 100644
    });
  
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -433,10 +785,9 @@ export function apply(ctx, config) {
+@@ -433,10 +790,9 @@ export function apply(ctx, config) {
      ctx,
      resolveOptions: () => resolveOptions(ctx, current()),
      backends: BACKENDS,
@@ -5755,7 +5825,7 @@ index 549b13b..b6f7ef8 100644
      history: {
        record: (entry) => {
          if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -447,6 +798,47 @@ export function apply(ctx, config) {
+@@ -447,6 +803,63 @@ export function apply(ctx, config) {
  
    ctx.web.registerSearchProvider(provider);
  
@@ -5797,13 +5867,29 @@ index 549b13b..b6f7ef8 100644
 +        const live = resolveOptions(ctx, current());
 +        return { enabled: live.readerFallback === true, baseURL: live.readerBaseURL };
 +      },
++      // Extraction sources for documents the raw fetch cannot read: PDFs, and
++      // pages that only exist after JavaScript runs. Only servers whose
++      // declaration names a fetchTool are consulted, so a search-only server
++      // keeps working without ever being asked to fetch.
++      resolveMcpFetchers: () => {
++        const live = resolveOptions(ctx, current());
++        return buildMcpFetchers(live.customBackends ?? [], {
++          resolveApiKey: async (def) => {
++            if (typeof def.authRef !== "string" || def.authRef === "") return undefined;
++            const credentials = ctx.get("credentials");
++            if (credentials !== undefined) return (await credentials.resolve(credentialRef(def.authRef)))?.value;
++            const ambient = launchEnvironmentOf(ctx).get(def.authRef);
++            return ambient !== undefined && ambient.value.length > 0 ? ambient.value : undefined;
++          },
++        });
++      },
 +    }));
 +  }
 +
    // Read-only health route: webServer is an optional, late-mounted host
    // service (same pattern as dsh-chat-import's panel routes). Headless / CI
    // profiles never mount it and the callback simply never runs. The route
-@@ -460,26 +852,71 @@ export function apply(ctx, config) {
+@@ -460,26 +873,71 @@ export function apply(ctx, config) {
          return undefined;
        }
      };
@@ -9657,10 +9743,10 @@ index 0000000..16d232f
 +}
 diff --git a/lib/web-fetch.js b/lib/web-fetch.js
 new file mode 100644
-index 0000000..e95c34e
+index 0000000..e0b3ecb
 --- /dev/null
 +++ b/lib/web-fetch.js
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,479 @@
 +// web-fetch.js — an anonymous HTTP(S) `WebFetchProvider` over the plugin's
 +// egress transport (`util/egress-fetch.js`), registered with
 +// `ctx.web.registerFetchProvider`.
@@ -9670,10 +9756,17 @@ index 0000000..e95c34e
 +// an HTTP(S) proxy or the optional TLS-egress forwarder: it follows the same
 +// URL/redirect/size/content-type policy, but its transport is the one the
 +// plugin already hardens (proxy CONNECT, streaming caps, abort cleanup).
++//
++// Two optional extraction sources extend it, both opt-in and both used only
++// when the raw fetch cannot produce usable text: an operator-declared MCP
++// server's fetch tool (`resolveMcpFetchers`) and the third-party reader
++// (`resolveReader`). Search and fetch stay separate providers: a server takes
++// part in fetch only by declaring a `fetchTool`.
 +
 +import { WebError } from "@deepseek-ai/dsh-web";
 +import { egressFetch } from "./util/egress-fetch.js";
 +import { invalidBaseURL } from "./util/base-url.js";
++import { isPublicFetchTarget } from "./util/public-host.js";
 +
 +/** Stable id this provider registers under. */
 +export const EGRESS_FETCH_PROVIDER_ID = "unified-fetch";
@@ -9812,6 +9905,17 @@ index 0000000..e95c34e
 +  const limits = { ...DEFAULTS, ...overrides };
 +  // Reader settings come from live provider options (`resolveReader`) so a
 +  // settings change applies to the next fetch without recreating the provider.
++  // MCP fetchers come from live provider options too, so adding or editing a
++  // declaration applies to the next fetch without recreating the provider.
++  const mcpFetchers = (request) => {
++    if (typeof limits.resolveMcpFetchers !== "function") return [];
++    try {
++      const live = limits.resolveMcpFetchers(request);
++      return Array.isArray(live) ? live.filter((f) => f !== null && typeof f === "object" && typeof f.fetchText === "function") : [];
++    } catch {
++      return [];
++    }
++  };
 +  const readerOptions = (request) => {
 +    if (typeof limits.resolveReader !== "function") return undefined;
 +    try {
@@ -9890,6 +9994,7 @@ index 0000000..e95c34e
 +          caller: signal,
 +          timeout,
 +          reader: { enabled: readerEnabled, baseURL: readerBase },
++          mcp: mcpFetchers(request),
 +        });
 +      }
 +    },
@@ -9937,6 +10042,45 @@ index 0000000..e95c34e
 +/** A reader answer shorter than this is not worth substituting for the shell. */
 +const READER_MIN_CHARS = 400;
 +
++
++/**
++ * Ask the declared MCP fetch tools for the text of one document.
++ *
++ * Used only when the raw fetch cannot produce usable text. Each fetcher already
++ * refuses private destinations, so an intranet URL simply yields nothing here
++ * and stays with the raw fetcher. A short answer is rejected when `minChars`
++ * says so: keeping a JavaScript shell is better than replacing it with a stub
++ * that happens to be 80 characters long.
++ *
++ * @param {Array<{label: string, fetchText: Function}>} fetchers
++ * @param {URL} url - final document URL.
++ * @param {{caller?: AbortSignal, timeout: AbortSignal}} signals
++ * @param {{minChars: number, why: string}} policy
++ * @returns {Promise<{content: string, source: string}|undefined>}
++ */
++export async function extractThroughMcp(fetchers, url, signals, policy) {
++  if (!Array.isArray(fetchers) || fetchers.length === 0) return undefined;
++  // The provider owns this decision, not the fetcher factory: a private
++  // destination must stay local no matter where the fetchers came from.
++  if (!isPublicFetchTarget(url)) return undefined;
++  const rpcSignal = AbortSignal.any([signals.caller, signals.timeout].filter((sig) => sig !== undefined));
++  for (const fetcher of fetchers) {
++    let text;
++    try {
++      text = await fetcher.fetchText(url.toString(), rpcSignal);
++    } catch {
++      // One server failing must not stop the next, and must not fail the fetch.
++      continue;
++    }
++    if (typeof text !== "string" || text.trim().length < policy.minChars) continue;
++    return {
++      source: String(fetcher.label ?? "an MCP fetch tool"),
++      content: `[extracted by MCP tool "${String(fetcher.label ?? "unknown")}"; ${policy.why}]\n${text}`,
++    };
++  }
++  return undefined;
++}
++
 +/** Read, byte-cap, classify, and decode the response body. */
 +async function readBody(response, finalUrl, limits, signals) {
 +  const readerEnabled = signals.reader?.enabled === true;
@@ -9945,10 +10089,28 @@ index 0000000..e95c34e
 +  if (kind === undefined) {
 +    const rawType = response.headers.get("content-type");
 +    const mediaType = String(rawType ?? "unknown").replace(/;.*$/s, "");
-+    if (readerEnabled === true) {
-+      // The reader gets the URL, not the already-open body; cancel it first so
-+      // the connection is released before a second request starts.
++    if (readerEnabled === true || (signals.mcp ?? []).length > 0) {
++      // Both extraction sources get the URL, not the already-open body; cancel
++      // it first so the connection is released before a second request starts.
 +      await response.body?.cancel?.();
++      const viaMcp = await extractThroughMcp(signals.mcp, finalUrl, signals, {
++        minChars: 1,
++        why: `the response was ${mediaType}, which this fetcher cannot decode; layout, tables and images are omitted`,
++      });
++      if (viaMcp !== undefined) {
++        return {
++          url: finalUrl.toString(),
++          statusCode: response.status,
++          body: { kind: "text", content: viaMcp.content },
++          truncated: viaMcp.content.length >= limits.maxBodyChars,
++        };
++      }
++      if (readerEnabled !== true) {
++        throw new WebError(
++          `unsupported content type "${mediaType}" — ${unsupportedContentHint(rawType)} (no MCP fetch tool returned text either)`,
++          "WEB_UNSUPPORTED_CONTENT_TYPE",
++        );
++      }
 +      const base = String(readerBase ?? "");
 +      if (invalidBaseURL(base) !== undefined) {
 +        throw new WebError(`reader base URL is invalid: ${invalidBaseURL(base)}`, "WEB_PROVIDER_ERROR");
@@ -10025,6 +10187,20 @@ index 0000000..e95c34e
 +  const looksLikeShell = kind === "html"
 +    && visible < SHELL_TEXT_THRESHOLD
 +    && text.length >= visible * SHELL_MARKUP_RATIO;
++  if (looksLikeShell) {
++    const viaMcp = await extractThroughMcp(signals.mcp, finalUrl, signals, {
++      minChars: READER_MIN_CHARS,
++      why: `the raw HTML carried ${visible} characters of text because the page renders with JavaScript`,
++    });
++    if (viaMcp !== undefined) {
++      return {
++        url: finalUrl.toString(),
++        statusCode: response.status,
++        body: { kind: "text", content: viaMcp.content },
++        truncated: viaMcp.content.length >= limits.maxBodyChars,
++      };
++    }
++  }
 +  if (readerEnabled && looksLikeShell) {
 +    const base = String(readerBase ?? "");
 +    if (invalidBaseURL(base) === undefined) {
