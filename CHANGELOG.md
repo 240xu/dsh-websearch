@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.45.2 - 2026-12-06
+
+元数据修正。2.45.1 发布后核对 npm 页面发现包描述仍写 "15 backends"，而注册表已是 16（2.45.0 加了 DeepSeek
+直连 Search API）。描述随 tarball 发布，只能发一个版本修正；运行时行为不变。
+
+- **[Fix] npm 包描述与注册表一致**：`package.json.description` 改为 "16 search backends / 16 后端"，
+  并把 `deepseekApi`（DeepSeek 直连 Search API，opt-in、按次计费）列进枚举。
+- **[Gate] 描述计数进文档门禁**：`tests/docs-consistency.test.js` 现在用 `Object.keys(BACKENDS).length`
+  校验描述中英文两处计数；改回 15 会直接失败（已用破坏实验验证）。
+- 用例 598 → **599**。
+
 ## 2.45.1 - 2026-12-06
 
 2.45.0 的独立代码复审修复版。复审发现 5 个阻断问题：DeepSeek 的两条新通路在真实装配里都不可达，

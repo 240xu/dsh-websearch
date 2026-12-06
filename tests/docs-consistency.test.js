@@ -293,6 +293,17 @@ for (const lang of LANGUAGES) {
 /* cross-language and repository-wide checks                           */
 /* ------------------------------------------------------------------ */
 
+test("the npm description states the registered backend count", () => {
+  // The tarball's description is the npm search result and the package page
+  // subtitle; a count that lags the registry is a user-facing claim. The 2.45.1
+  // verification found it still saying 15 after `deepseekApi` made it 16.
+  const count = Object.keys(BACKENDS).length;
+  assert.match(PKG.description, new RegExp(`\\b${count} search backends\\b`),
+    `package.json description must say "${count} search backends"`);
+  assert.match(PKG.description, new RegExp(`${count} 后端`),
+    `package.json description must say "${count} 后端"`);
+});
+
 test("every translation pins the same version and names the same backends", () => {
   const versions = LANGUAGES.map((lang) => {
     const hit = /dsh plugin --profile web add @240xu\/dsh-websearch@(\d+\.\d+\.\d+)/.exec(readLanguage(lang));
