@@ -87,3 +87,26 @@ bash g5/refresh.sh                    2.8.8 patch 48/48 files byte-identical
 
 真实 `200` 响应仍未端到端验证：本机没有 `DEEPSEEK_API_KEY`，也没有 DeepSeek 账号登录记录。fake 契约覆盖
 请求体、字段映射、401、撤销、限流窗口与凭证降级；真实成功响应需要在有凭证的部署上跑一次。
+
+## 8. 部署（2.45.2 上线实测，未重启服务）
+
+`dsh plugin --profile web add @240xu/dsh-websearch@2.45.2 --registry=https://registry.npmjs.org` 之后，
+宿主在同一进程内热重载了插件（`dsh-web.service` 的 `ActiveEnterTimestamp` 仍是 21:24，`MainPID` 803802 不变，
+`NRestarts=0`）。在线证据：
+
+```
+GET /api/unified-search/health   -> 200
+  deepseekApi: {enabled:false, keyless:false, metered:true}   # 2.45.0 会报 keyless:true
+GET /api/unified-search/settings -> 200  writable:true
+GET /api/websearch/history       -> 200
+served client bundle             -> wsc-deepseekApiEnabled-hint ×2, "incl. metered backends" ×1,
+                                    "2 metered backends" ×0
+web_search (live)                -> parallel/tinyfish/exa/firecrawl ✓，ddg/searxng 出口超时
+```
+
+安装面：profile 的 `@240xu/dsh-websearch` 为 `2.45.2`（semver），`node_modules/lib` 与发布 tarball **逐文件一致**。
+
+**本轮踩到并记录**：npm tarball CDN 在发布后约 14 分钟才返回 200；在 404 窗口里执行
+`remove` + `add @2.45.2` 会让 profile 停在半装状态——依赖写成了 2.45.2，但 `dsh.profile.bundles`
+里的条目被移除，运行时表现为插件整个消失（五个路由全部 404）。等 tarball 200 后重新
+`remove` + `add` 即可恢复（`add` 会重新登记 bundle 条目）；不需要重启服务。
