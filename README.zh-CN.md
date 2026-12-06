@@ -45,7 +45,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 ### 推荐：用 DSH 自带的 `dsh plugin`（不要用 npm）
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.0   # 换成你要的版本 / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.1   # 换成你要的版本 / profile
 # 然后重启 DSH 进程（JS 模块与 client bundle 都不会被热替换）
 ```
 
@@ -62,7 +62,7 @@ npm view @240xu/dsh-websearch version --registry=https://registry.npmjs.org
 仍不行就显式换源（`--registry` 必须放在包名之后，走 pnpm 透传）：
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.0 --registry=https://registry.npmjs.org
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.1 --registry=https://registry.npmjs.org
 ```
 
 `dsh plugin` 是 DSH 的官方安装入口。它内部调用 pnpm，但补上了 npm 和裸 `pnpm add` 都没有的东西：
@@ -273,9 +273,10 @@ bundle patch 把 `searchProvider` 钉成 `unified`，所以官方的 `deepseek-o
     deepseekApiBaseURL: "https://api.deepseek.com/v1/tools"   # profile-only
 ```
 
-凭证按宿主自己的顺序解析（`ctx.deepseekAuth`）：**优先 DeepSeek 账号登录态**，其次 API Key——所以只登录过、
-没在任何地方存 Key 的部署也能用。宿主没有该服务时退回 `DEEPSEEK_API_KEY`（凭证库 → 启动环境）。
-`deepseekApi` 与 Messages 的 `deepseek` 共用同一个凭证引用：两者差在端点与计费，不在身份。
+凭证按宿主的顺序解析（`ctx.deepseekAuth`，会话外的操作）：**先 API Key，再账号登录态**——所以只登录过、
+没在任何地方存 Key 的部署同样可用（没有 Key 时自动落到账号）。宿主没有该服务时退回 `DEEPSEEK_API_KEY`
+（凭证库 → 启动环境）。宿主给出的授权判决（密钥不可用、账号连接无法解析等）会作为该后端的失败上报，
+而不是被悄悄换成 Key。`deepseekApi` 与 Messages 的 `deepseek` 共用同一个凭证引用：两者差在端点与计费，不在身份。
 
 两条如实说明：每次调用**按次计费**（所以默认关）；Search API 每账号 5 请求/秒，超出的调用**排队**而不是让搜索失败。
 

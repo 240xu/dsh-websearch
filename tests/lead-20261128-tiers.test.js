@@ -744,6 +744,8 @@ test("resolveOptions classifies every option as result-affecting or explicitly n
     "timeSensitiveCacheTtlS",
     // Fetch-provider reader fallback: affects web_fetch, which is not cached.
     "readerFallback", "readerBaseURL",
+    // Fetch-provider extraction source: affects web_fetch, which is not cached.
+    "deepseekApiEnabled", "deepseekApiBaseURL", "deepseekApiKeyEnv",
     // Model-facing prompt text: not part of the search result.
     "researchGuidance",
   ]);
@@ -761,7 +763,9 @@ test("resolveOptions classifies every option as result-affecting or explicitly n
     }
     // Callbacks and labels describe how to reach a backend, not what it returns;
     // `deepseekAuthorize` resolves an account sign-in or API key at call time.
-    const beNonResult = new Set(["label", "requiresKey", "optionalKey", "metered", "resolveApiKey", "deepseekAuthorize"]);
+    const beNonResult = new Set([
+      "label", "requiresKey", "optionalKey", "metered", "resolveApiKey", "deepseekAuthorize", "credentialAvailable",
+    ]);
     for (const key of Object.keys(opts.backends[id])) {
       assert.ok(Object.hasOwn(fields, key) || beNonResult.has(key), `${id}.${key} is unclassified`);
     }

@@ -87,9 +87,12 @@ test("a path-appended Config default is the prefix the module concatenates", () 
     const base = runtimeDefault(id);
     assert.equal(base.endsWith("/"), false, `${id}BaseURL default must not end with a slash (module strips one)`);
     const source = readFileSync(new URL(`../lib/backends/${file}.js`, import.meta.url), "utf8");
+    // The declared suffix must be the literal the module appends. The earlier
+    // version of this check only looked for *a* template literal, so a table
+    // entry the module never builds (e.g. "/regressed-route") passed.
     assert.ok(
-      source.includes(`\`\${baseURL`) || source.includes("/responses`") || source.includes("/messages`"),
-      `${id}: module does not build a request path from baseURL with ${suffix}`,
+      source.includes(`"${suffix}"`) || source.includes(`${suffix}\``),
+      `${id}: ${file}.js never builds the declared route ${suffix}`,
     );
   }
 });

@@ -293,3 +293,88 @@ test("the substitution is refused for a private document even with a good fetche
   assert.equal(outcome, undefined);
   assert.equal(called, 0, "the URL must not reach the fetcher at all");
 });
+
+test("a caller cancellation stops the substitution instead of returning a body", async () => {
+  const caller = new AbortController();
+  const publicUrl = new URL("https://example.com/article");
+  const signals = { caller: caller.signal, timeout: AbortSignal.timeout(5000) };
+  let secondCalled = 0;
+  const attempt = extractThroughMcp([
+    {
+      label: "Slow",
+      fetchText: async () => {
+        caller.abort();
+        throw new Error("aborted by the caller");
+      },
+    },
+    { label: "Second", fetchText: async () => { secondCalled += 1; return "y".repeat(600); } },
+  ], publicUrl, signals, { minChars: 400, why: "test" });
+  await assert.rejects(attempt, (error) => {
+    assert.equal(error.code, "WEB_ABORTED", "cancellation must surface as the seam's abort code");
+    return true;
+  });
+  assert.equal(secondCalled, 0, "a cancelled fetch must not keep trying sources");
+});
+
+test("an already-cancelled fetch never asks an extractor", async () => {
+  const caller = new AbortController();
+  caller.abort();
+  let called = 0;
+  await assert.rejects(
+    () => extractThroughMcp(
+      [{ label: "F", fetchText: async () => { called += 1; return "z".repeat(600); } }],
+      new URL("https://example.com/article"),
+      { caller: caller.signal, timeout: AbortSignal.timeout(5000) },
+      { minChars: 400, why: "test" },
+    ),
+    (error) => {
+      assert.equal(error.code, "WEB_ABORTED");
+      return true;
+    },
+  );
+  assert.equal(called, 0);
+});
+
+test("an extraction timeout surfaces as the seam's timeout code", async () => {
+  const timeout = new AbortController();
+  const attempt = extractThroughMcp([
+    {
+      label: "Slow",
+      fetchText: async () => {
+        timeout.abort();
+        throw new Error("timed out");
+      },
+    },
+  ], new URL("https://example.com/article"), { timeout: timeout.signal }, {
+    minChars: 400, why: "test",
+  });
+  await assert.rejects(attempt, (error) => {
+    assert.equal(error.code, "WEB_FETCH_TIMEOUT");
+    return true;
+  });
+});
+
+test("extracted text is capped before it reaches the caller", async () => {
+  const outcome = await extractThroughMcp(
+    [{ label: "Big", fetchText: async () => "y".repeat(5000) }],
+    new URL("https://example.com/article"),
+    { timeout: AbortSignal.timeout(5000) },
+    { minChars: 1, why: "test", maxChars: 1000 },
+  );
+  assert.equal(outcome.truncated, true);
+  assert.equal(outcome.content.length, 1000, "the provider body limit must bound extracted text too");
+});
+
+test("an extractor can name its own provenance instead of being called an MCP tool", async () => {
+  const outcome = await extractThroughMcp(
+    [{
+      label: "DeepSeek Fetch API",
+      provenance: "the DeepSeek Fetch API",
+      fetchText: async () => "body ".repeat(100),
+    }],
+    new URL("https://example.com/article"),
+    { timeout: AbortSignal.timeout(5000) },
+    { minChars: 400, why: "test" },
+  );
+  assert.match(outcome.content, /^\[extracted by the DeepSeek Fetch API; test\]/);
+});

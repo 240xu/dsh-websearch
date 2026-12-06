@@ -50,7 +50,7 @@ actually observed from this host is measured in [Choosing backends](#choosing-ba
 ### Recommended: DSH's own `dsh plugin` (not npm)
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.0   # pick your version / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.1   # pick your version / profile
 # then restart the DSH process (neither the JS modules nor the client bundle is hot-replaced)
 ```
 
@@ -69,7 +69,7 @@ the previous version" while the official registry already has the new one, the m
 3. switch source explicitly — `--registry` must come **after** the package name, where pnpm forwards it:
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.0 --registry=https://registry.npmjs.org
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.1 --registry=https://registry.npmjs.org
 ```
 
 `dsh plugin` is DSH's official install entry point. It calls pnpm internally, but adds what neither npm nor a bare
@@ -312,10 +312,12 @@ instead of choosing one side:
     deepseekApiBaseURL: "https://api.deepseek.com/v1/tools"   # profile-only
 ```
 
-Credentials resolve in the host's own order through `ctx.deepseekAuth`: the **signed-in DeepSeek account** first,
-then the API key — so a deployment that only signed in works without storing a key anywhere. Without that service the
-plugin falls back to `DEEPSEEK_API_KEY` (credentials service, then the launching environment). `deepseekApi` and the
-Messages `deepseek` backend share one credential reference: they differ in endpoint and cost, not in identity.
+Credentials resolve through `ctx.deepseekAuth` in the host's own order for a request outside a conversation: the
+**API key** first, then the signed-in DeepSeek account — so a deployment that only signed in still works without
+storing a key anywhere. Without that service the plugin falls back to `DEEPSEEK_API_KEY` (credentials service, then
+the launching environment). A host rejection (an unusable key, an unresolved account connection) is reported as the
+backend's failure rather than silently replaced by the key. `deepseekApi` and the Messages `deepseek` backend share
+one credential reference: they differ in endpoint and cost, not in identity.
 
 Two honest limits: every call is **billed** (hence the default off), and the Search API serves five requests per second
 per account, so calls queue under that window rather than fail a search.

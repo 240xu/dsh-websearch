@@ -1178,6 +1178,19 @@ test("thorough forces deepCoverage and locks the control, mirroring rerank", asy
   assert.equal(typeof nodes.find((n) => n.props.id === "wsc-deepCoverage-hint").props.children, "string");
 });
 
+test("the DeepSeek switch renders the hint its control points at", async () => {
+  const { props, component } = bootCard();
+  await new Promise((r) => setTimeout(r, 10));
+  const nodes = flatten(component, props);
+  const control = nodes.find((n) => n.type === "select" && n.props.id === "wsc-deepseekApiEnabled");
+  assert.notEqual(control, undefined);
+  assert.equal(control.props["aria-describedby"], "wsc-deepseekApiEnabled-hint");
+  const hint = nodes.find((n) => n.type === "p" && n.props.id === "wsc-deepseekApiEnabled-hint");
+  assert.notEqual(hint, undefined, "aria-describedby must name an element that actually renders");
+  assert.match(String(hint.props.children), /deepseekApiHint/,
+    "the billed-per-call / needs-credential explanation must be visible");
+});
+
 test("official leaves the breaker and history switches operable", async () => {
   // The provider honours both under every tier (resolveOptions only gates
   // multiQuery and deepCoverage), so locking them would strand live settings.

@@ -314,6 +314,318 @@ index 8a0213a..8950c96 100644
      const snippet = snipM ? stripTags(snipM[1]).trim() : undefined;
  
      const source = { url };
+diff --git a/lib/backends/deepseek-api.js b/lib/backends/deepseek-api.js
+new file mode 100644
+index 0000000..3274847
+--- /dev/null
++++ b/lib/backends/deepseek-api.js
+@@ -0,0 +1,306 @@
++/**
++ * DeepSeek Search API backend.
++ *
++ * `POST {base}/search` with `{ query, count }` — one direct request, no
++ * auxiliary model turn, so it is cheap in latency and costs per call. This is
++ * the endpoint behind the host's `deepseek-search-api` provider; the plugin
++ * exposes it as an aggregatable backend so DeepSeek's own index can sit in the
++ * same fan-out as everything else instead of being replaced by it.
++ *
++ * Response: `{ results: [{ url, title, snippet, summary?, date }] }` where
++ * `date` may be null. `snippet` is the short display excerpt and `summary` the
++ * longer model-facing one, so both are carried through: the web seam has a field
++ * for each and inventing one from the other would make the seam lie.
++ *
++ * The service is documented at five requests per second per account, so calls
++ * queue under a shared window rather than fail: a fan-out must not turn a rate
++ * limit into a backend error.
++ *
++ * @module lib/backends/deepseek-api
++ */
++
++import { WebError } from "@deepseek-ai/dsh-web";
++import { webErrorFromResponse } from "../util/web-error.js";
++import { throwIfSearchAborted, searchAborted, isAbortError } from "../util/abort.js";
++import { egressFetch } from "../util/egress-fetch.js";
++import { describeError } from "../util/describe-error.js";
++import { authorizeDeepSeek, deepseekCredentialMissing } from "../util/deepseek-auth.js";
++import { isPublicFetchTarget } from "../util/public-host.js";
++import { invalidBaseURL } from "../util/base-url.js";
++
++/** Route appended to the configured Search API base. */
++export const DEEPSEEK_API_SEARCH_PATH = "/search";
++/** Route appended to the same base for page retrieval. */
++export const DEEPSEEK_API_FETCH_PATH = "/fetch";
++
++/** Service default and hard ceiling for `count`. */
++const DEFAULT_COUNT = 10;
++const MAX_COUNT = 50;
++
++/** Account-wide request budget the service documents. */
++const REQUESTS_PER_SECOND = 5;
++
++/** Start times of recent requests, oldest first. */
++const starts = [];
++
++/**
++ * Delay before a request fits the window.
++ * @param {number[]} starts - request start times, oldest first.
++ * @param {number} nowMs
++ * @param {number} [limit] - requests allowed per window.
++ * @param {number} [windowMs]
++ * @returns {number} 0 when a slot is free, else milliseconds to wait.
++ */
++export function requestWindowDelayMs(starts, nowMs, limit = REQUESTS_PER_SECOND, windowMs = 1000) {
++  const inWindow = starts.filter((started) => nowMs - started < windowMs);
++  if (inWindow.length < limit) return 0;
++  return Math.max(1, windowMs - (nowMs - inWindow[0]));
++}
++
++/**
++ * Wait until one more request fits the per-second window.
++ * @param {AbortSignal|undefined} signal
++ * @returns {Promise<void>}
++ */
++async function takeRequestSlot(signal) {
++  for (;;) {
++    throwIfSearchAborted(signal);
++    const now = Date.now();
++    while (starts.length > 0 && now - starts[0] >= 1000) starts.shift();
++    const waitMs = requestWindowDelayMs(starts, now);
++    if (waitMs === 0) { starts.push(now); return; }
++    await new Promise((resolve, reject) => {
++      const timer = setTimeout(() => {
++        signal?.removeEventListener?.("abort", onAbort);
++        resolve();
++      }, waitMs);
++      const onAbort = () => {
++        clearTimeout(timer);
++        reject(searchAborted(signal));
++      };
++      signal?.addEventListener?.("abort", onAbort, { once: true });
++    });
++  }
++}
++
++/**
++ * The failure of a request whose credential the host withdrew mid-flight —
++ * an account sign-out. It ends the request and is reported as the provider's
++ * own credential failure, never as the caller's cancellation.
++ * @param {string} subject - capability name used in the message.
++ * @returns {WebError}
++ */
++function credentialWithdrawn(subject) {
++  return new WebError(
++    `${subject}: the DeepSeek credential was withdrawn while the request was in flight (the account signed out); sign in again, or store an API key`,
++    "WEB_PROVIDER_CREDENTIAL_MISSING",
++  );
++}
++
++/** @type {import("../provider.js").Backend} */
++export const deepseekApiBackend = {
++  id: "deepseekApi",
++  requiresCredential: true,
++
++  available(options) {
++    // Whether a credential exists is answered per search: the account sign-in
++    // lives in another service, so a local check would only see the key.
++    return options !== undefined && options !== null;
++  },
++
++  async search(request, signal, options, hooks) {
++    throwIfSearchAborted(signal);
++    const backendOpts = options ?? {};
++    const baseURL = typeof backendOpts.baseURL === "string" && backendOpts.baseURL !== ""
++      ? backendOpts.baseURL
++      : "https://api.deepseek.com/v1/tools";
++    if (typeof backendOpts.deepseekAuthorize !== "function") {
++      // Only reachable outside the provider; resolveOptions always supplies it.
++      throw new WebError(
++        "DeepSeek Search API needs the provider's DeepSeek authorization callback",
++        "WEB_PROVIDER_CREDENTIAL_MISSING",
++      );
++    }
++    const auth = await backendOpts.deepseekAuthorize({
++      url: `${baseURL.replace(/\/+$/, "")}${DEEPSEEK_API_SEARCH_PATH}`,
++      apiKeyEnv: backendOpts.apiKeyEnv,
++      signal,
++    });
++    if (auth === undefined || auth.missing === true) {
++      throw deepseekCredentialMissing("DeepSeek Search API", auth?.message ?? "no DeepSeek credential is available");
++    }
++    const revoked = auth.revoked;
++    if (revoked?.aborted === true) throw credentialWithdrawn("DeepSeek Search API");
++    // One signal for every step of this request: a sign-out must end the queue
++    // wait, the HTTP call and the body read, not just the next attempt.
++    const requestSignal = revoked === undefined
++      ? signal
++      : AbortSignal.any([signal, revoked].filter((candidate) => candidate !== undefined));
++
++    const count = Math.min(Math.max(Number(request.maxResults) || DEFAULT_COUNT, 1), MAX_COUNT);
++    const body = { query: request.query, count };
++    hooks?.recordRequest?.({
++      endpoint: auth.endpoint,
++      toolName: "deepseek_search_api",
++      body,
++      authKind: auth.kind,
++    });
++
++    try {
++      await takeRequestSlot(requestSignal);
++    } catch (error) {
++      if (revoked?.aborted === true) throw credentialWithdrawn("DeepSeek Search API");
++      throw error;
++    }
++
++    let response;
++    try {
++      response = await egressFetch(auth.endpoint, {
++        method: "POST",
++        headers: {
++          ...auth.headers,
++          "content-type": "application/json",
++          accept: "application/json",
++        },
++        body: JSON.stringify(body),
++        redirect: "error",
++        signal: requestSignal,
++      });
++    } catch (error) {
++      if (revoked?.aborted === true) throw credentialWithdrawn("DeepSeek Search API");
++      if (signal?.aborted === true || isAbortError(error)) throw searchAborted(signal, error);
++      throw new WebError("DeepSeek Search API request failed: " + describeError(error), "WEB_PROVIDER_ERROR", { cause: error });
++    }
++
++    if (!response.ok) {
++      const text = await response.text().catch(() => "").then((tx) => tx.slice(0, 300));
++      hooks?.recordOutcome?.({ status: "error", message: `HTTP ${response.status}: ${text}` });
++      if (response.status === 401) {
++        // Invalidate the exact credential so no later request resends it; the
++        // report stays about the endpoint's rejection, not about the storage.
++        try { await auth.reject?.(); } catch { /* reports the rejection below */ }
++        throw new WebError(
++          "DeepSeek Search API rejected the credential (HTTP 401). Sign in again, or store a valid DEEPSEEK_API_KEY.",
++          "WEB_PROVIDER_CREDENTIAL_MISSING",
++        );
++      }
++      throw webErrorFromResponse(response, text, "DeepSeek Search API");
++    }
++
++    let data;
++    try {
++      data = await response.json();
++    } catch (error) {
++      throw new WebError("DeepSeek Search API: invalid JSON response", "WEB_PROVIDER_ERROR", { cause: error });
++    }
++
++    const sources = parseDeepseekApiResult(data, count);
++    hooks?.recordOutcome?.({ status: "success", count: sources.length });
++    return { sources };
++  },
++};
++
++/**
++ * Map the Search API response onto the web seam's sources.
++ * @param {object} data - parsed response body.
++ * @param {number} maxResults
++ * @returns {Array<{url:string,title?:string,snippet?:string,summary?:string,publishedAt?:string}>}
++ */
++export function parseDeepseekApiResult(data, maxResults) {
++  const results = Array.isArray(data?.results) ? data.results : [];
++  const sources = [];
++  for (const item of results) {
++    if (sources.length >= maxResults) break;
++    if (typeof item?.url !== "string" || !/^https?:\/\//i.test(item.url)) continue;
++    const source = { url: item.url };
++    if (typeof item.title === "string" && item.title !== "") source.title = item.title.slice(0, 300);
++    if (typeof item.snippet === "string" && item.snippet !== "") source.snippet = item.snippet.slice(0, 800);
++    if (typeof item.summary === "string" && item.summary !== "") source.summary = item.summary.slice(0, 4000);
++    if (typeof item.date === "string" && item.date !== "") source.publishedAt = item.date;
++    sources.push(source);
++  }
++  return sources;
++}
++
++
++/**
++ * Build a web_fetch extraction source backed by the DeepSeek Fetch API.
++ *
++ * The Fetch API returns page Markdown for one URL (`{ content }`). It is the
++ * same family and the same credential as the Search API, so one switch covers
++ * both, and it plugs into the extraction hook the fetch provider already has for
++ * documents a raw HTTP fetch cannot read.
++ *
++ * Private destinations are refused here for the same reason the MCP fetchers
++ * refuse them: the URL would leave this machine. The provider re-checks it too.
++ *
++ * @param {object} ctx - plugin context.
++ * @param {{ baseURL?: string, apiKeyEnv?: string }} options
++ * @returns {{ id: string, label: string, fetchText: (url: string, signal?: AbortSignal) => Promise<string> }}
++ */
++export function createDeepseekFetchExtractor(ctx, options = {}) {
++  const baseURL = typeof options.baseURL === "string" && options.baseURL !== ""
++    ? options.baseURL
++    : "https://api.deepseek.com/v1/tools";
++  const invalidBase = invalidBaseURL(baseURL);
++  return {
++    id: "deepseek-fetch-api",
++    label: "DeepSeek Fetch API",
++    // The extraction header says where the text came from; this API is not an
++    // MCP server, and the model must not be told that it is.
++    provenance: "the DeepSeek Fetch API",
++    async fetchText(url, signal) {
++      let parsed;
++      try {
++        parsed = new URL(url);
++      } catch {
++        return "";
++      }
++      if (!isPublicFetchTarget(parsed)) return "";
++      // The request carries a credential, so an operator-supplied base must
++      // pass the same trust gate as every backend endpoint.
++      if (invalidBase !== undefined) {
++        throw new WebError(`DeepSeek Fetch API base URL is invalid: ${invalidBase}`, "WEB_PROVIDER_ERROR");
++      }
++      if (signal?.aborted === true) throw signal.reason;
++      const auth = await authorizeDeepSeek(ctx, {
++        url: `${baseURL.replace(/\/+$/, "")}${DEEPSEEK_API_FETCH_PATH}`,
++        apiKeyEnv: options.apiKeyEnv,
++        signal,
++      });
++      if (auth === undefined || auth.missing === true) return "";
++      const revoked = auth.revoked;
++      if (revoked?.aborted === true) return "";
++      const requestSignal = revoked === undefined
++        ? signal
++        : AbortSignal.any([signal, revoked].filter((candidate) => candidate !== undefined));
++      let response;
++      try {
++        response = await egressFetch(auth.endpoint, {
++          method: "POST",
++          headers: { ...auth.headers, "content-type": "application/json", accept: "application/json" },
++          body: JSON.stringify({ url }),
++          redirect: "error",
++          signal: requestSignal,
++        });
++      } catch (error) {
++        if (revoked?.aborted === true) return "";
++        // A caller cancellation or timeout must reach the fetch provider as
++        // such; a source that merely failed is not worth failing the fetch over.
++        if (signal?.aborted === true) throw error;
++        return "";
++      }
++      if (!response.ok) {
++        if (response.status === 401) { try { await auth.reject?.(); } catch { /* reported by the next call */ } }
++        return "";
++      }
++      let data;
++      try {
++        data = await response.json();
++      } catch {
++        return "";
++      }
++      return typeof data?.content === "string" ? data.content : "";
++    },
++  };
++}
 diff --git a/lib/backends/exa.js b/lib/backends/exa.js
 index 3c94ace..9b85e5f 100644
 --- a/lib/backends/exa.js
@@ -1977,7 +2289,7 @@ index 88dc8c3..f8f71ad 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..0a25aa5 100644
+index 783cbe6..8363f4a 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -8,11 +8,12 @@ window.__ModuleLoader__.load({
@@ -2087,7 +2399,7 @@ index 783cbe6..0a25aa5 100644
  			unsavedHint: "有未保存的修改", savedOk: "已保存 ✓",
  			title: "统一搜索 (Unified Search)",
 -			description: "聚合网络搜索：11 个后端并发 fan-out、URL 去重合并。开关后端、填 API Key、调参数，保存即生效。",
-+			description: "聚合网络搜索：多后端并发 fan-out、URL 去重合并（含 2 个默认关的计量型后端）。开关后端、填 API Key、调参数，保存即生效。",
++			description: "聚合网络搜索：多后端并发 fan-out、URL 去重合并（含默认关的计量型后端）。开关后端、填 API Key、调参数，保存即生效。",
  			save: "保存",
  			discard: "放弃修改",
  			dirty: "有未保存修改",
@@ -2226,7 +2538,7 @@ index 783cbe6..0a25aa5 100644
  			unsavedHint: "You have unsaved changes", savedOk: "Saved ✓",
  			title: "Unified Search",
 -			description: "Aggregated web search: 11 backends fan out concurrently, URL-deduped. Toggle backends, set API keys, tune globals — saves apply immediately.",
-+			description: "Aggregated web search: multiple backends fan out concurrently, URL-deduped (incl. 2 metered backends that are off by default). Toggle backends, set API keys, tune globals — saves apply immediately.",
++			description: "Aggregated web search: multiple backends fan out concurrently, URL-deduped (incl. metered backends that are off by default). Toggle backends, set API keys, tune globals — saves apply immediately.",
  			save: "Save",
  			discard: "Discard",
  			dirty: "Unsaved changes",
@@ -3163,7 +3475,7 @@ index 783cbe6..0a25aa5 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,171 +1206,671 @@ window.__ModuleLoader__.load({
+@@ -472,171 +1206,672 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -3598,6 +3910,7 @@ index 783cbe6..0a25aa5 100644
 +					react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-deepCoverage-hint", children: t("deepCoverageHint") }),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-readerFallback", label: t("readerFallbackLabel"), value: selVal("readerFallback", "false"), options: boolOptions, describedBy: "wsc-readerFallback-hint", onChange: (v) => card.edit("readerFallback", v) }),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-deepseekApiEnabled", label: t("deepseekApiLabel"), value: selVal("deepseekApiEnabled", "false"), options: boolOptions, describedBy: "wsc-deepseekApiEnabled-hint", onChange: (v) => card.edit("deepseekApiEnabled", v) }),
++					react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-deepseekApiEnabled-hint", children: t("deepseekApiHint") }),
 +					react_jsx_runtime.jsxs("div", { children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("readerBaseURLLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-readerBaseURL", "aria-label": t("readerBaseURLLabel"), "aria-describedby": "wsc-readerBaseURL-hint", disabled: selVal("readerFallback", "false") !== "true", value: state.stagedText("readerBaseURL") ?? String(state.value.readerBaseURL ?? ""), onChange: (e) => card.edit("readerBaseURL", e.target.value) }),
@@ -3959,7 +4272,7 @@ index 783cbe6..0a25aa5 100644
  			] });
  		}
  
-@@ -646,7 +1880,12 @@ window.__ModuleLoader__.load({
+@@ -646,7 +1881,12 @@ window.__ModuleLoader__.load({
  		 * the 0.2.x line; the card binds whichever data source the build offers
  		 * (see selectBridge) and registers the section unconditionally.
  		 */
@@ -3973,7 +4286,7 @@ index 783cbe6..0a25aa5 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -672,12 +1911,15 @@ window.__ModuleLoader__.load({
+@@ -672,12 +1912,15 @@ window.__ModuleLoader__.load({
  				ctx.get("connection"),
  				ctx.get("remote"),
  			);
@@ -3990,7 +4303,7 @@ index 783cbe6..0a25aa5 100644
  				} catch (_noEventFace) { /* this build does not forward that event */ }
  			}
  			// Re-read when another client saves this namespace (settings document
-@@ -693,6 +1935,15 @@ window.__ModuleLoader__.load({
+@@ -693,6 +1936,15 @@ window.__ModuleLoader__.load({
  				locale: NS,
  				inject: () => controller.inject(),
  			}, UnifiedSearchSection));
@@ -4006,7 +4319,7 @@ index 783cbe6..0a25aa5 100644
  			controller.refreshAllCredentials();
  
  			// Interop: devkit (and any third-party plugin) dispatches the window
-@@ -705,22 +1956,25 @@ window.__ModuleLoader__.load({
+@@ -705,22 +1957,25 @@ window.__ModuleLoader__.load({
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });
@@ -4044,10 +4357,10 @@ index 783cbe6..0a25aa5 100644
  
 diff --git a/lib/custom/fetch.js b/lib/custom/fetch.js
 new file mode 100644
-index 0000000..c78e4da
+index 0000000..02df3d5
 --- /dev/null
 +++ b/lib/custom/fetch.js
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,142 @@
 +// custom/fetch.js — an MCP server's fetch tool as a web_fetch extraction source.
 +//
 +// The search side and the fetch side of this plugin are independent providers,
@@ -4147,9 +4460,13 @@ index 0000000..c78e4da
 +    const tool = typeof def?.fetchTool === "string" ? def.fetchTool : "";
 +    if (tool === "") continue;
 +    if (def.fetchEnabled === false) continue;
++    const label = def.label ?? def.id;
 +    fetchers.push({
 +      id: `custom:${def.id}`,
-+      label: def.label ?? def.id,
++      label,
++      // Named in the extraction header so the model knows the text came from
++      // this declaration's MCP tool rather than from this machine's raw fetch.
++      provenance: `MCP tool "${label}"`,
 +      async fetchText(url, signal) {
 +        let parsed;
 +        try {
@@ -4171,7 +4488,10 @@ index 0000000..c78e4da
 +            skipInitialize: def.stateless === true,
 +            deadlineMs: def.timeoutMs,
 +          });
-+        } catch {
++        } catch (error) {
++          // A cancelled or timed-out fetch is the caller's decision to stop,
++          // not a server that failed: it must end the whole extraction.
++          if (signal?.aborted === true) throw error;
 +          // A failed extraction is not a failed fetch: the raw body is still a
 +          // valid result, so the caller decides whether to keep it.
 +          return "";
@@ -5297,7 +5617,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 549b13b..e57c8aa 100644
+index 549b13b..65ebcf3 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -5334,7 +5654,7 @@ index 549b13b..e57c8aa 100644
 +import { firecrawlBackend } from "./backends/firecrawl.js";
 +import { tinyfishBackend } from "./backends/tinyfish.js";
 +import { perplexityBackend } from "./backends/perplexity.js";
-+import { deepseekApiBackend, createDeepseekFetchExtractor } from "./backends/deepseek-api.js";
++import { deepseekApiBackend, createDeepseekFetchExtractor, DEEPSEEK_API_SEARCH_PATH } from "./backends/deepseek-api.js";
 +import { authorizeDeepSeek } from "./util/deepseek-auth.js";
 +import { normalizeCustomBackends, createCustomMcpBackend, invalidEndpointReason, staticHeaders } from "./custom/mcp.js";
 +import { buildMcpFetchers } from "./custom/fetch.js";
@@ -5361,7 +5681,7 @@ index 549b13b..e57c8aa 100644
    exa: exaBackend,
    parallel: parallelBackend,
    ddg: ddgBackend,
-@@ -63,27 +80,59 @@ const BACKENDS = {
+@@ -63,27 +80,68 @@ const BACKENDS = {
    deepseek: deepseekBackend,
    anthropic: anthropicBackend,
    openai: openaiBackend,
@@ -5415,6 +5735,15 @@ index 549b13b..e57c8aa 100644
 +const OPTIONAL_KEY_IDS = new Set(["searxng", "exa", "firecrawl", "tinyfish"]);
 +/** Metered, opt-in backends surfaced separately in the card. */
 +const METERED_IDS = new Set(["firecrawl", "tinyfish", "deepseekApi"]);
++/**
++ * Toggles whose Config field is not `enable<Capitalized id>`.
++ *
++ * `deepseekApiEnabled` governs two capabilities — the billed Search API backend
++ * and the Fetch API extraction source — so naming it after the backend would
++ * describe only half of what it does. The fan-out still has to read it, or the
++ * switch silently enables nothing.
++ */
++const ENABLE_FIELD_OVERRIDES = { deepseekApi: "deepseekApiEnabled" };
 +
 +/**
 + * Default base URLs. Exported for `tests/endpoint-defaults.test.js`: the
@@ -5425,7 +5754,7 @@ index 549b13b..e57c8aa 100644
    exa: "https://mcp.exa.ai/mcp",
    parallel: "https://search.parallel.ai/mcp",
    ddg: "https://html.duckduckgo.com/html/",
-@@ -91,10 +140,18 @@ const DEFAULT_BASE_URLS = {
+@@ -91,10 +149,18 @@ const DEFAULT_BASE_URLS = {
    brave: "https://api.search.brave.com/res/v1/web/search",
    tavily: "https://api.tavily.com/search",
    serper: "https://google.serper.dev/search",
@@ -5445,7 +5774,7 @@ index 549b13b..e57c8aa 100644
  };
  
  /** Env var that overrides the default backend sweep order / enabled set. */
-@@ -105,6 +162,7 @@ const DEFAULT_MODELS = {
+@@ -105,6 +171,7 @@ const DEFAULT_MODELS = {
    deepseek: "deepseek-v4-flash",
    anthropic: "claude-sonnet-4-6",
    openai: "gpt-4o",
@@ -5453,7 +5782,7 @@ index 549b13b..e57c8aa 100644
  };
  
  /**
-@@ -122,6 +180,13 @@ const DEFAULT_LABELS = {
+@@ -122,6 +189,13 @@ const DEFAULT_LABELS = {
    deepseek: "DeepSeek (原生 web_search, 需 Key)",
    anthropic: "Anthropic (Claude 原生 web_search, 需 Key)",
    openai: "OpenAI (Responses API web_search, 需 Key)",
@@ -5467,7 +5796,7 @@ index 549b13b..e57c8aa 100644
  };
  
  /**
-@@ -132,13 +197,20 @@ const DEFAULT_LABELS = {
+@@ -132,13 +206,20 @@ const DEFAULT_LABELS = {
   */
  export const Config = z.object({
    // Global
@@ -5493,7 +5822,7 @@ index 549b13b..e57c8aa 100644
    // v2.1 result shaping
    recency: z.union(["any", "day", "week", "month", "year"]).default("any")
      .description("时间范围过滤（映射到各后端原生参数；any=不过滤）"),
-@@ -146,12 +218,18 @@ export const Config = z.object({
+@@ -146,12 +227,18 @@ export const Config = z.object({
      .description("搜索语言（如 en、zh-CN；留空用各后端默认）"),
    safeSearch: z.boolean().default(true)
      .description("安全搜索（SearXNG / Brave 支持开关，其余后端忽略）"),
@@ -5514,7 +5843,7 @@ index 549b13b..e57c8aa 100644
  
    // v2.7.0 disk cache / circuit breaker / search history
    // W1 (fe-ui review): labels speak user language with a group prefix
-@@ -159,22 +237,33 @@ export const Config = z.object({
+@@ -159,22 +246,33 @@ export const Config = z.object({
    // spelled out (秒 / 毫秒) and grouping follows the field order below.
    cacheEnabled: z.boolean().default(true)
      .description("启用搜索结果缓存【缓存】：相同查询+过滤+条数在有效期内直接命中，不再请求后端"),
@@ -5553,7 +5882,7 @@ index 549b13b..e57c8aa 100644
  
    // Enable toggles (one per backend)
    enableExa: z.boolean().default(true).description(DEFAULT_LABELS.exa),
-@@ -188,26 +277,48 @@ export const Config = z.object({
+@@ -188,26 +286,48 @@ export const Config = z.object({
    enableDeepseek: z.boolean().default(false).description(DEFAULT_LABELS.deepseek),
    enableAnthropic: z.boolean().default(false).description(DEFAULT_LABELS.anthropic),
    enableOpenai: z.boolean().default(false).description(DEFAULT_LABELS.openai),
@@ -5610,7 +5939,7 @@ index 549b13b..e57c8aa 100644
    braveBaseURL: z.string().default(DEFAULT_BASE_URLS.brave)
      .description("Brave API 端点（默认官方；自托管/代理实例改此项）"),
    tavilyBaseURL: z.string().default(DEFAULT_BASE_URLS.tavily)
-@@ -218,12 +329,26 @@ export const Config = z.object({
+@@ -218,12 +338,26 @@ export const Config = z.object({
      .description("Mojeek API 端点（默认官方；自托管/代理实例改此项）"),
    searxngBaseURL: z.string().default(DEFAULT_BASE_URLS.searxng)
      .description("SearXNG API 端点（默认官方；自托管/代理实例改此项）"),
@@ -5637,7 +5966,7 @@ index 549b13b..e57c8aa 100644
  
    // Models
    deepseekModel: z.string().default(DEFAULT_MODELS.deepseek)
-@@ -232,9 +357,32 @@ export const Config = z.object({
+@@ -232,9 +366,32 @@ export const Config = z.object({
      .description("Anthropic 后端使用的模型名"),
    openaiModel: z.string().default(DEFAULT_MODELS.openai)
      .description("OpenAI 后端使用的模型名"),
@@ -5670,7 +5999,7 @@ index 549b13b..e57c8aa 100644
    // Legacy compatibility: explicit enabled-backend list overrides toggles
    enabledBackends: z.array(z.string())
      .description("显式启用后端列表（优先于上方开关；留空则用开关）"),
-@@ -258,8 +406,9 @@ Config.meta = { ...Config.meta, volatile: true };
+@@ -258,8 +415,9 @@ Config.meta = { ...Config.meta, volatile: true };
   * provides the field regardless.
   */
  const FIELD_LABELS = {
@@ -5681,7 +6010,7 @@ index 549b13b..e57c8aa 100644
    breakerEnabled: "后端熔断器",
    breakerThreshold: "熔断阈值（连续失败次数）",
    breakerCooldownMs: "熔断冷却时长（毫秒）",
-@@ -278,8 +427,105 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
+@@ -278,8 +436,105 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
   * serves its NEXT search with. Key resolution: credentialRef -> credentials
   * service -> env.
   */
@@ -5788,7 +6117,7 @@ index 549b13b..e57c8aa 100644
    let enabledBackends = [];
  
    if (config?.enabledBackends && config.enabledBackends.length > 0) {
-@@ -287,20 +533,9 @@ export function resolveOptions(ctx, config) {
+@@ -287,20 +542,13 @@ export function resolveOptions(ctx, config) {
    }
  
    if (enabledBackends.length === 0) {
@@ -5806,13 +6135,17 @@ index 549b13b..e57c8aa 100644
 -      openai: config?.enableOpenai,
 -    };
 -    enabledBackends = ALL_BACKENDS.filter((id) => toggleMap[id] === true);
-+    // The Config schema names each backend's toggle `enable<Capitalized id>`;
-+    // deriving the key keeps this in sync with BACKENDS automatically.
-+    enabledBackends = ALL_BACKENDS.filter((id) => config?.[`enable${id.charAt(0).toUpperCase()}${id.slice(1)}`] === true);
++    // The Config schema names each backend's toggle `enable<Capitalized id>`,
++    // except for the few listed in ENABLE_FIELD_OVERRIDES; deriving the key
++    // keeps this in sync with BACKENDS automatically.
++    enabledBackends = ALL_BACKENDS.filter((id) => {
++      const field = ENABLE_FIELD_OVERRIDES[id] ?? `enable${id.charAt(0).toUpperCase()}${id.slice(1)}`;
++      return config?.[field] === true;
++    });
    }
  
    if (enabledBackends.length === 0) {
-@@ -316,11 +551,30 @@ export function resolveOptions(ctx, config) {
+@@ -316,57 +564,208 @@ export function resolveOptions(ctx, config) {
    if (enabledBackends.length === 0) {
      enabledBackends = [...DEFAULT_ENABLED];
    }
@@ -5842,10 +6175,12 @@ index 549b13b..e57c8aa 100644
 +    const keyEnvField = id === "deepseekApi" ? "deepseekApiKeyEnv" : `${id}ApiKeyEnv`;
 +    const keyEnvName = config?.[keyEnvField] ?? DEFAULT_KEY_ENV[id] ?? DEFAULT_KEY_ENV.deepseek;
      const ref = credentialRef(keyEnvName);
++    const baseURL = config?.[`${id}BaseURL`] ?? DEFAULT_BASE_URLS[id];
  
      backends[id] = {
-@@ -328,9 +582,23 @@ export function resolveOptions(ctx, config) {
-       baseURL: config?.[`${id}BaseURL`] ?? DEFAULT_BASE_URLS[id],
+       apiKeyEnv: keyEnvName,
+-      baseURL: config?.[`${id}BaseURL`] ?? DEFAULT_BASE_URLS[id],
++      baseURL,
        model: config?.[`${id}Model`] ?? DEFAULT_MODELS[id],
        ...(id === "tavily" ? { searchDepth: config?.tavilySearchDepth ?? "basic" } : {}),
 +      ...(id === "searxng" ? {
@@ -5858,7 +6193,10 @@ index 549b13b..e57c8aa 100644
 +      excludeDomains,
        label: DEFAULT_LABELS[id] ?? id,
 -      requiresKey: DEFAULT_KEY_ENV[id] !== undefined,
-+      requiresKey: DEFAULT_KEY_ENV[id] !== undefined && !OPTIONAL_KEY_IDS.has(id),
++      // `deepseekApi` accepts the signed-in account as well as a key, so it owns
++      // no `DEEPSEEK_API_KEY`-shaped table entry; it still never works without
++      // some DeepSeek credential.
++      requiresKey: id === "deepseekApi" ? true : (DEFAULT_KEY_ENV[id] !== undefined && !OPTIONAL_KEY_IDS.has(id)),
 +      optionalKey: OPTIONAL_KEY_IDS.has(id),
 +      metered: METERED_IDS.has(id),
 +      // DeepSeek's APIs accept an account sign-in as well as a key, and only the
@@ -5869,7 +6207,22 @@ index 549b13b..e57c8aa 100644
        resolveApiKey: async () => {
          const credentials = ctx.get("credentials");
          if (credentials !== undefined) return (await credentials.resolve(ref))?.value;
-@@ -340,33 +608,127 @@ export function resolveOptions(ctx, config) {
+         const ambient = launchEnvironmentOf(ctx).get(ref);
+         return ambient !== undefined && ambient.value.length > 0 ? ambient.value : undefined;
+       },
++      // Readiness asks the authorization layer, not the credential store:
++      // `deepseekApi` is usable with either the account sign-in or a key, and
++      // only the host knows which of the two is configured. No network happens
++      // here, so this stays the cheap check `ready()` promises.
++      ...(id === "deepseekApi" ? {
++        credentialAvailable: async () => {
++          const auth = await authorizeDeepSeek(ctx, {
++            url: `${String(baseURL).replace(/\/+$/, "")}${DEEPSEEK_API_SEARCH_PATH}`,
++            apiKeyEnv: keyEnvName,
++          });
++          return auth !== undefined && auth.missing !== true;
++        },
++      } : {}),
      };
    }
  
@@ -5982,6 +6335,13 @@ index 549b13b..e57c8aa 100644
 +    enabledBackends,
 +    customBackends: customSpec.defs,
 +    customBackendErrors: customSpec.errors,
++    // DeepSeek's billed web APIs are one switch across two capabilities: the
++    // Search API is a backend in `backends`, while the Fetch API is an
++    // extraction source owned by the fetch provider. That provider resolves
++    // these three fields, so they cannot live only in the backend options.
++    deepseekApiEnabled: config?.deepseekApiEnabled === true,
++    deepseekApiBaseURL: config?.deepseekApiBaseURL ?? DEFAULT_BASE_URLS.deepseekApi,
++    deepseekApiKeyEnv: config?.deepseekApiKeyEnv ?? DEFAULT_KEY_ENV.deepseek,
      // v2.7.0 cache / breaker / history
 -    cacheEnabled: config?.cacheEnabled === true,
 -    cacheTtlS: Math.max(30, Math.floor(Number(config?.cacheTtl) || CACHE_DEFAULTS.ttlMs / 1000)),
@@ -6014,7 +6374,7 @@ index 549b13b..e57c8aa 100644
      backends,
      ctx,
    };
-@@ -407,11 +769,28 @@ export function apply(ctx, config) {
+@@ -407,11 +806,28 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -6048,7 +6408,7 @@ index 549b13b..e57c8aa 100644
    });
  
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -433,10 +812,9 @@ export function apply(ctx, config) {
+@@ -433,10 +849,9 @@ export function apply(ctx, config) {
      ctx,
      resolveOptions: () => resolveOptions(ctx, current()),
      backends: BACKENDS,
@@ -6062,7 +6422,7 @@ index 549b13b..e57c8aa 100644
      history: {
        record: (entry) => {
          if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -447,6 +825,73 @@ export function apply(ctx, config) {
+@@ -447,6 +862,73 @@ export function apply(ctx, config) {
  
    ctx.web.registerSearchProvider(provider);
  
@@ -6136,7 +6496,7 @@ index 549b13b..e57c8aa 100644
    // Read-only health route: webServer is an optional, late-mounted host
    // service (same pattern as dsh-chat-import's panel routes). Headless / CI
    // profiles never mount it and the callback simply never runs. The route
-@@ -460,26 +905,71 @@ export function apply(ctx, config) {
+@@ -460,26 +942,71 @@ export function apply(ctx, config) {
          return undefined;
        }
      };
@@ -6575,7 +6935,7 @@ index 105fff8..6b5e1f2 100644
  
  /**
 diff --git a/lib/provider.js b/lib/provider.js
-index 744917e..0fd188c 100644
+index 744917e..37d348c 100644
 --- a/lib/provider.js
 +++ b/lib/provider.js
 @@ -12,32 +12,42 @@
@@ -6829,7 +7189,7 @@ index 744917e..0fd188c 100644
  
      available() {
        const opts = resolveOptions();
-@@ -171,7 +297,31 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -171,7 +297,37 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          const be = backends[id];
          if (!be) continue;
          const beOpts = opts.backends?.[id] ?? {};
@@ -6856,13 +7216,19 @@ index 744917e..0fd188c 100644
 +        const beOpts = opts.backends?.[id] ?? {};
 +        if (be.available(beOpts) !== true) continue;
 +        if (beOpts.requiresKey !== true) return true;
++        // A backend whose credential the host authorizes for it (DeepSeek's
++        // account-or-key pair) answers through its own probe; the others read
++        // the credential store by reference.
++        const probe = typeof beOpts.credentialAvailable === "function"
++          ? beOpts.credentialAvailable
++          : beOpts.resolveApiKey;
 +        try {
-+          if (await beOpts.resolveApiKey?.()) return true;
++          if (await probe?.()) return true;
 +        } catch { /* an unreadable credential is not ready */ }
        }
        return false;
      },
-@@ -187,69 +337,139 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -187,69 +343,139 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
      async search(request, signal) {
        throwIfSearchAborted(signal);
        const opts = resolveOptions();
@@ -7037,7 +7403,7 @@ index 744917e..0fd188c 100644
            return {
              sources: safeSources,
              ...(hitContent !== undefined ? { content: hitContent } : {}),
-@@ -279,22 +499,66 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -279,22 +505,66 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          candidates.push({ id, backend: be, beOpts });
        }
        const cooled = new Map();
@@ -7109,7 +7475,7 @@ index 744917e..0fd188c 100644
            "WEB_PROVIDER_UNAVAILABLE",
          );
        }
-@@ -302,8 +566,12 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -302,8 +572,12 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        // Run ONE query variant through the full fan-out: breaker-aware backend
        // execution under the per-variant limiter, then PHASE 1 collect. The
        // internal abort/timeout semantics are unchanged from v2.7.
@@ -7123,7 +7489,7 @@ index 744917e..0fd188c 100644
          const limit = createLimiter(concurrency);
          const runBackend = ({ id, backend, beOpts, hooks }) => {
            const startedAtMs = Date.now();
-@@ -311,50 +579,136 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -311,50 +585,136 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            // Enforce http(s); plain http only for private hosts (self-hosted SearXNG).
            // Reject embedded credentials. Failure is a per-backend soft error.
            if (beOpts.baseURL !== undefined) {
@@ -7285,7 +7651,7 @@ index 744917e..0fd188c 100644
              const hooks = {
                recordRequest: (req) => recordBackendRequest(ctx, id, req),
                recordOutcome: (out) => recordBackendOutcome(ctx, id, out),
-@@ -363,8 +717,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -363,8 +723,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            }),
          );
          throwIfSearchAborted(signal);
@@ -7296,7 +7662,7 @@ index 744917e..0fd188c 100644
        };
  
        // Fan out per variant (sequential — the limiter already parallelizes
-@@ -372,22 +726,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -372,22 +732,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        const perVariant = [];
        const allTelemetry = [];
        const allFailures = [];
@@ -7396,7 +7762,7 @@ index 744917e..0fd188c 100644
          // PHASE 2 dedupe / PHASE 3 rerank (per variant list, pre-fusion).
          const strategy = opts.dedupStrategy === "url+title" ? "url+title" : "url";
          const deduped = dedupeSources(fold.collected, strategy);
-@@ -395,58 +822,135 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -395,58 +828,135 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          perVariant.push({ query: variantQuery, ordered, mergedContent: fold.mergedContent });
        }
  
@@ -7558,7 +7924,7 @@ index 744917e..0fd188c 100644
          };
        }
  
-@@ -454,20 +958,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -454,20 +964,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        // 过滤后为空）时，原实现无条件落入下面的 throw，模型端拿到
        // `all enabled backends failed (0) - `（detail 空、计数自相矛盾），且丢弃已
        // 拿到的 mergedContent（如 Tavily 直答）。成功即空 → 正常返回空结果。
@@ -7593,7 +7959,7 @@ index 744917e..0fd188c 100644
          return {
            sources: [],
            ...(emptyContent !== undefined ? { content: emptyContent } : {}),
-@@ -475,21 +984,51 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -475,21 +990,51 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          };
        }
  
@@ -8337,6 +8703,173 @@ index 0000000..c2d77ae
 + */
 +export function isAllowedBaseURL(raw) {
 +  return invalidBaseURL(raw) === undefined;
++}
+diff --git a/lib/util/deepseek-auth.js b/lib/util/deepseek-auth.js
+new file mode 100644
+index 0000000..3433465
+--- /dev/null
++++ b/lib/util/deepseek-auth.js
+@@ -0,0 +1,161 @@
++/**
++ * DeepSeek request authorization for the DeepSeek web APIs.
++ *
++ * The host publishes `ctx.deepseekAuth`, which orders the two credential kinds a
++ * DeepSeek API accepts — the signed-in account and an API key — and releases the
++ * headers of the first kind that has one. Using it is what lets an operator who
++ * only signed in (no key stored anywhere) reach these endpoints at all; without
++ * it the plugin can only read `DEEPSEEK_API_KEY`, which is why the official
++ * account path was unreachable before.
++ *
++ * Two failure shapes must stay distinct:
++ *
++ * - the service is absent or refuses to answer for this plugin fiber (service
++ *   isolation). That is a fault about the *caller*, not a verdict about the
++ *   request, so it falls back to the API key rather than failing the search;
++ * - the service answers and no kind has a credential. That is a real
++ *   "not configured" and must surface as such.
++ *
++ * @module lib/util/deepseek-auth
++ */
++
++import { WebError } from "@deepseek-ai/dsh-web";
++import { credentialRef } from "@deepseek-ai/dsh-credentials";
++import { launchEnvironmentOf } from "@deepseek-ai/dsh-launch-environment";
++
++/** Official DeepSeek web API base, including its `/v1/tools` prefix. */
++export const DEEPSEEK_WEB_API_BASE = "https://api.deepseek.com/v1/tools";
++
++/** Consumer name the host's diagnostics attribute an unusable key to. */
++const CONSUMER = "dsh-websearch";
++
++/** Read the DeepSeek auth service, tolerating a host that does not publish it. */
++function authService(ctx) {
++  try {
++    const service = typeof ctx?.get === "function" ? ctx.get("deepseekAuth") : undefined;
++    return service !== undefined && service !== null && typeof service.authorize === "function" ? service : undefined;
++  } catch {
++    // Service isolation reports "cannot get property … without inject" for a
++    // fiber that did not declare it. That is our wiring, not the request.
++    return undefined;
++  }
++}
++
++/**
++ * True when the failure is a Cordis service isolation, not a verdict about the
++ * request: the calling fiber lacks an `inject` and Cordis refused the lookup.
++ * That is our wiring and stays a fallback to the key; anything else the host
++ * answered (an invalid key, an unresolved connection, a store failure, an
++ * abort) is the host's judgment and must reach the caller.
++ * @param {unknown} error
++ * @returns {boolean}
++ */
++function isServiceIsolation(error) {
++  return error instanceof Error && /without inject|inactive context/i.test(error.message);
++}
++
++/**
++ * Resolve the API key the way every other backend in this plugin does: the
++ * credentials service first, then the launching environment.
++ * @param {object} ctx
++ * @param {string} ref - environment-style credential reference.
++ * @returns {Promise<string|undefined>}
++ */
++async function resolveKeyFromStores(ctx, ref) {
++  try {
++    const credentials = ctx?.get?.("credentials");
++    if (credentials !== undefined) {
++      const resolved = await credentials.resolve(credentialRef(ref));
++      if (typeof resolved?.value === "string" && resolved.value !== "") return resolved.value;
++    }
++  } catch {
++    // Fall through to the environment; a store failure must not disable search.
++  }
++  try {
++    const ambient = launchEnvironmentOf(ctx).get(ref);
++    return ambient !== undefined && ambient.value.length > 0 ? ambient.value : undefined;
++  } catch {
++    return undefined;
++  }
++}
++
++/**
++ * Authorize one DeepSeek web request.
++ *
++ * @param {object} ctx - plugin context.
++ * @param {{
++ *   url: string,
++ *   apiKeyEnv?: string,
++ *   signal?: AbortSignal,
++ *   route?: string,
++ * }} request
++ *   `url` is the exact destination; `apiKeyEnv` names the fallback credential
++ *   reference.
++ * @returns {Promise<
++ *   { endpoint: string, headers: Record<string,string>, kind: "account"|"api-key", reject?: Function, revoked?: AbortSignal } |
++ *   { missing: true, message: string } |
++ *   undefined
++ * >}
++ *   `undefined` means "no DeepSeek authorization is available at all" — the
++ *   caller decides whether that is an error for its own capability.
++ */
++export async function authorizeDeepSeek(ctx, request) {
++  const endpoint = typeof request?.url === "string" && request.url.trim() !== ""
++    ? request.url.trim()
++    : `${DEEPSEEK_WEB_API_BASE}/search`;
++  const service = authService(ctx);
++
++  if (service !== undefined) {
++    let authorization;
++    try {
++      authorization = await service.authorize({
++        consumer: CONSUMER,
++        accepts: ["account", "api-key"],
++        billing: "auto",
++        ...(typeof request?.route === "string" ? { route: request.route } : {}),
++        destination: { url: endpoint },
++      }, request?.signal);
++    } catch (error) {
++      if (!isServiceIsolation(error)) throw error;
++      // A service we cannot reach from this fiber is a fault about the caller,
++      // not a rejection of the request: fall back to the key.
++      authorization = undefined;
++    }
++    if (authorization !== undefined && authorization !== null
++      && typeof authorization.endpoint === "string"
++      && authorization.headers !== null && typeof authorization.headers === "object") {
++      return {
++        endpoint: authorization.endpoint,
++        headers: { ...authorization.headers },
++        kind: authorization.kind === "account" ? "account" : "api-key",
++        ...(typeof authorization.reject === "function" ? { reject: authorization.reject } : {}),
++        // The host withdraws an account credential on sign-out. Each request
++        // authenticated with this authorization must end when that fires, so
++        // the consumer needs the signal, not just the headers.
++        ...(typeof authorization.revoked?.aborted === "boolean" ? { revoked: authorization.revoked } : {}),
++      };
++    }
++  }
++
++  const ref = typeof request?.apiKeyEnv === "string" && request.apiKeyEnv.trim() !== ""
++    ? request.apiKeyEnv.trim()
++    : "DEEPSEEK_API_KEY";
++  const apiKey = await resolveKeyFromStores(ctx, ref);
++  if (typeof apiKey === "string" && apiKey !== "") {
++    return { endpoint, headers: { authorization: `Bearer ${apiKey}` }, kind: "api-key" };
++  }
++  return {
++    missing: true,
++    message: `DeepSeek web access has no credential: sign in to a DeepSeek account, store ${ref} through the credentials service, or export it in the launching environment`,
++  };
++}
++
++/**
++ * Build the error a missing DeepSeek credential produces.
++ * @param {string} subject - capability name used in the message.
++ * @param {string} message - the `missing` message from {@link authorizeDeepSeek}.
++ * @returns {WebError}
++ */
++export function deepseekCredentialMissing(subject, message) {
++  return new WebError(`${subject}: ${message}`, "WEB_PROVIDER_CREDENTIAL_MISSING");
 +}
 diff --git a/lib/util/describe-error.js b/lib/util/describe-error.js
 new file mode 100644
@@ -10031,10 +10564,10 @@ index 0000000..16d232f
 +}
 diff --git a/lib/web-fetch.js b/lib/web-fetch.js
 new file mode 100644
-index 0000000..c8bbb51
+index 0000000..31f658f
 --- /dev/null
 +++ b/lib/web-fetch.js
-@@ -0,0 +1,484 @@
+@@ -0,0 +1,521 @@
 +// web-fetch.js — an anonymous HTTP(S) `WebFetchProvider` over the plugin's
 +// egress transport (`util/egress-fetch.js`), registered with
 +// `ctx.web.registerFetchProvider`.
@@ -10348,29 +10881,60 @@ index 0000000..c8bbb51
 + * @param {Array<{label: string, fetchText: Function}>} fetchers
 + * @param {URL} url - final document URL.
 + * @param {{caller?: AbortSignal, timeout: AbortSignal}} signals
-+ * @param {{minChars: number, why: string}} policy
-+ * @returns {Promise<{content: string, source: string}|undefined>}
++ * @param {{minChars: number, why: string, maxChars?: number}} policy
++ * @returns {Promise<{content: string, source: string, truncated: boolean}|undefined>}
 + */
 +export async function extractThroughMcp(fetchers, url, signals, policy) {
 +  if (!Array.isArray(fetchers) || fetchers.length === 0) return undefined;
 +  // The provider owns this decision, not the fetcher factory: a private
 +  // destination must stay local no matter where the fetchers came from.
 +  if (!isPublicFetchTarget(url)) return undefined;
++  const aborted = extractionAbortError(signals);
++  if (aborted !== undefined) throw aborted;
 +  const rpcSignal = AbortSignal.any([signals.caller, signals.timeout].filter((sig) => sig !== undefined));
 +  for (const fetcher of fetchers) {
 +    let text;
 +    try {
 +      text = await fetcher.fetchText(url.toString(), rpcSignal);
-+    } catch {
++    } catch (error) {
++      const stop = extractionAbortError(signals, error);
++      if (stop !== undefined) throw stop;
 +      // One server failing must not stop the next, and must not fail the fetch.
 +      continue;
 +    }
++    // A fetcher may resolve its text after the caller or the timeout gave up;
++    // returning it would report a cancelled fetch as a success.
++    const stop = extractionAbortError(signals);
++    if (stop !== undefined) throw stop;
 +    if (typeof text !== "string" || text.trim().length < policy.minChars) continue;
++    const who = typeof fetcher.provenance === "string" && fetcher.provenance !== ""
++      ? fetcher.provenance
++      : `MCP tool "${String(fetcher.label ?? "unknown")}"`;
++    let content = `[extracted by ${who}; ${policy.why}]\n${text}`;
++    // Extraction must obey the same body cap as a raw read: an answer from a
++    // remote extractor can be arbitrarily long.
++    const maxChars = Number.isFinite(policy.maxChars) ? policy.maxChars : Number.POSITIVE_INFINITY;
++    const truncated = content.length > maxChars;
++    if (truncated) content = content.slice(0, Math.max(0, maxChars));
 +    return {
 +      source: String(fetcher.label ?? "an MCP fetch tool"),
-+      content: `[extracted by MCP tool "${String(fetcher.label ?? "unknown")}"; ${policy.why}]\n${text}`,
++      content,
++      truncated,
 +    };
 +  }
++  return undefined;
++}
++
++/**
++ * The seam failure for a cancellation or timeout that interrupted extraction.
++ * @param {{caller?: AbortSignal, timeout?: AbortSignal}} signals
++ * @param {unknown} [cause]
++ * @returns {WebError|undefined}
++ */
++function extractionAbortError(signals, cause) {
++  const options = cause === undefined ? undefined : { cause };
++  if (signals?.caller?.aborted === true) return new WebError("web fetch aborted", "WEB_ABORTED", options);
++  if (signals?.timeout?.aborted === true) return new WebError("web fetch timed out", "WEB_FETCH_TIMEOUT", options);
 +  return undefined;
 +}
 +
@@ -10388,6 +10952,7 @@ index 0000000..c8bbb51
 +      await response.body?.cancel?.();
 +      const viaMcp = await extractThroughMcp(signals.mcp, finalUrl, signals, {
 +        minChars: 1,
++        maxChars: limits.maxBodyChars,
 +        why: `the response was ${mediaType}, which this fetcher cannot decode; layout, tables and images are omitted`,
 +      });
 +      if (viaMcp !== undefined) {
@@ -10395,7 +10960,7 @@ index 0000000..c8bbb51
 +          url: finalUrl.toString(),
 +          statusCode: response.status,
 +          body: { kind: "text", content: viaMcp.content },
-+          truncated: viaMcp.content.length >= limits.maxBodyChars,
++          truncated: viaMcp.truncated,
 +        };
 +      }
 +      if (readerEnabled !== true) {
@@ -10423,6 +10988,8 @@ index 0000000..c8bbb51
 +          truncated: text.length >= limits.maxBodyChars,
 +        };
 +      } catch (error) {
++        const stop = extractionAbortError(signals, error);
++        if (stop !== undefined) throw stop;
 +        throw new WebError(
 +          `unsupported content type "${mediaType}" — ${unsupportedContentHint(rawType)} (reader fallback also failed: ${String(error?.message ?? error).slice(0, 160)})`,
 +          "WEB_UNSUPPORTED_CONTENT_TYPE",
@@ -10483,6 +11050,7 @@ index 0000000..c8bbb51
 +  if (looksLikeShell) {
 +    const viaMcp = await extractThroughMcp(signals.mcp, finalUrl, signals, {
 +      minChars: READER_MIN_CHARS,
++      maxChars: limits.maxBodyChars,
 +      why: `the raw HTML carried ${visible} characters of text because the page renders with JavaScript`,
 +    });
 +    if (viaMcp !== undefined) {
@@ -10490,7 +11058,7 @@ index 0000000..c8bbb51
 +        url: finalUrl.toString(),
 +        statusCode: response.status,
 +        body: { kind: "text", content: viaMcp.content },
-+        truncated: viaMcp.content.length >= limits.maxBodyChars,
++        truncated: viaMcp.truncated,
 +      };
 +    }
 +  }
@@ -10511,7 +11079,9 @@ index 0000000..c8bbb51
 +            truncated: extracted.length >= limits.maxBodyChars,
 +          };
 +        }
-+      } catch {
++      } catch (error) {
++        const stop = extractionAbortError(signals, error);
++        if (stop !== undefined) throw stop;
 +        // The shell is still a valid result; a failed fallback must not turn a
 +        // successful fetch into an error.
 +      }

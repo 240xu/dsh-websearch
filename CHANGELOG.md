@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.45.1 - 2026-12-06
+
+2.45.0 的独立代码复审修复版。复审发现 5 个阻断问题：DeepSeek 的两条新通路在真实装配里都不可达，
+抓取抽取层还丢掉了取消与撤销语义。没有新增功能。
+
+- **[Fix][P1] 卡片开关不启用搜索后端**：启用集合由 `enable<Id>` 派生，而开关叫 `deepseekApiEnabled`，
+  打开后 `deepseekApi` 永远不进扇出。新增 `ENABLE_FIELD_OVERRIDES` 显式映射（开关同时管搜索与抓取，仍不叫
+  `enableDeepseekApi`）。
+- **[Fix][P1] Fetch 抽取器在真实装配中不可达**：`resolveOptions()` 的返回对象漏了 `deepseekApiEnabled` /
+  `deepseekApiBaseURL` / `deepseekApiKeyEnv`，而 fetch provider 装配时读的正是这三个属性。现在随 resolved
+  options 一起返回（`web_fetch` 无缓存，不进 `cacheKeyFields`）。
+- **[Fix][P1] 账号撤销信号被丢弃**：宿主 `authorize()` 的 `revoked`（登出时 abort）没有被复制。搜索与抓取现在
+  用 `AbortSignal.any([调用方, revoked])`，撤销后请求立即结束；搜索侧报 `WEB_PROVIDER_CREDENTIAL_MISSING`
+  （"credential was withdrawn … sign in again"），不报成调用方取消。
+- **[Fix][P1] 抽取结果绕过正文上限**：`extractThroughMcp()` 原先原样返回文本。现在与裸读共用 `maxBodyChars`，
+  截断后如实返回 `truncated`。
+- **[Fix][P1] 取消/超时被抽取层吞掉**：helper 原先对所有错误 `catch/continue`，抽取器把 abort 当空结果。现在
+  调用方取消/超时抛 `WEB_ABORTED` / `WEB_FETCH_TIMEOUT`，不继续试下一个源、不返回迟到文本；reader 兜底同样处理。
+- **[Fix][P2] readiness/health 把 `deepseekApi` 当免 Key**：`requiresKey` 显式为 true；`ready()` 新增
+  `credentialAvailable()` 走宿主授权层，账号-only 部署仍算可用；`/health` 不再误报 keyless。
+- **[Fix][P2] Fetch 抽取器缺 baseURL 校验**：与后端同一套 `invalidBaseURL()`；非法 base 在读取凭证之前拒绝。
+- **[Fix][P2] 宿主授权异常被一律降级**：只有 Cordis 服务隔离（`without inject`）才退回 Key；`INVALID_CREDENTIAL`、
+  `UNRESOLVED_CONNECTION`、存储故障与取消原样上报。
+- **[Fix][P2] 凭证顺序与文档相反**：README 两份翻译、CHANGELOG 与 2.45.0 说明改为宿主真实顺序（会话外：
+  先 API Key，再账号登录态）；账号-only 部署仍然可用。
+- **[Fix][P2] 开关说明不渲染**：补上 `wsc-deepseekApiEnabled-hint` 元素。
+- **[Fix][P2] DeepSeek 抓取被标成 "MCP tool"**：抽取头改由来源声明 `provenance`；DeepSeek 写
+  `the DeepSeek Fetch API`，MCP 写 `MCP tool "<label>"`。
+- **[Fix][P2] 测试依赖环境与时钟**：凭证降级测试改用环境里绝不会出现的变量名；限流窗口抽成纯函数
+  `requestWindowDelayMs()` 并单测，去掉墙钟断言。
+- **[Fix][P3] 小门禁与文案**：endpoint 门禁改为要求模块真的声明该 route 字面量（假后缀会失败）；卡片描述不再
+  写死"2 个计量型后端"（服务端分类为 3）；装配级回归测试 `tests/deepseek-wiring.test.js` 直接驱动 `apply()`
+  注册出的 fetch provider 跑一次 PDF 抓取，不再只构造对象。
+- 用例 575 → **598**（连续 10 次全绿）；覆盖率 **92.54 / 79.22 / 84.15**（下限 90/77/82）；两个兼容补丁各
+  **48/48** 文件字节一致。
+
 ## 2.45.0 - 2026-12-05
 
 两件产品细节：设置导航里换成自绘的放大镜图标；把 DeepSeek 官方的搜索/抓取 API 接回聚合。
@@ -13,9 +49,12 @@
 - **[Feature] DeepSeek Fetch API 作为抓取抽取源**：同一个开关下，`POST {base}/fetch` `{url}` → `{content}`
   接入 `web_fetch` 的抽取链（只在 PDF/二进制与 JS 空壳两条路径触发，内网地址不外发），排在已声明的 MCP 抓取工具**之后**，
   免费源先试。
-- **[Feature] 凭证走宿主的 `ctx.deepseekAuth`**：**优先 DeepSeek 账号登录态**，其次 API Key——只登录过、没存 Key 的部署
-  也能用。宿主没有该服务、或调用抛错时**退回 `DEEPSEEK_API_KEY`**（照 audit 190 的教训：宿主的异常不是判决）。
-  `deepseekApi` 与 Messages 的 `deepseek` 共用 `deepseekApiKeyEnv`，不新增第二个同值字段。
+- **[Feature] 凭证走宿主的 `ctx.deepseekAuth`**：按宿主自己的顺序解析（会话外操作：**先 API Key，再账号登录态**），
+  所以只登录过、没存 Key 的部署也能用。宿主没有该服务时**退回 `DEEPSEEK_API_KEY`**（照 audit 190 的教训：宿主的
+  异常不是判决）；宿主给出的授权判决则作为后端失败上报。`deepseekApi` 与 Messages 的 `deepseek` 共用
+  `deepseekApiKeyEnv`，不新增第二个同值字段。
+  *（2.45.1 修正：本条原文写"优先账号登录态"，与宿主 `billing:"auto"` 在会话外"先 Key、后账号"的顺序不符；
+  当时的降级还把宿主的授权异常一并吞掉了。）*
 - **默认关**：`deepseekApiEnabled` 默认 false，因为每次调用计费；卡片里有开关与说明。
 - 字段 74 → **76**（面板 27 → 28，profile-only 19 → 20）；后端 15 → **16**；用例 560 → **575**。
 

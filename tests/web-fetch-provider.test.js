@@ -211,6 +211,25 @@ test("reader fallback is off by default and off when the setting is false", asyn
   await assert.rejects(disabled.fetch({ url: `http://127.0.0.1:${port}/doc` }, AbortSignal.timeout(5000)), /unsupported content type/);
 });
 
+test("a cancelled fetch surfaces as cancellation while the reader is stalled", async () => {
+  const port = await start((req, res) => {
+    if (req.url.startsWith("/reader/")) return; // never answer
+    res.writeHead(200, { "content-type": "application/pdf" });
+    res.end("%PDF-1.4 binary");
+  });
+  const caller = new AbortController();
+  const provider = createEgressFetchProvider({
+    timeoutMs: 5000,
+    resolveReader: () => ({ enabled: true, baseURL: `http://127.0.0.1:${port}/reader` }),
+  });
+  const pending = provider.fetch({ url: `http://127.0.0.1:${port}/doc` }, caller.signal);
+  setTimeout(() => caller.abort(), 40);
+  await assert.rejects(pending, (error) => {
+    assert.equal(error.code, "WEB_ABORTED", "a cancelled fetch must not be reported as unsupported content");
+    return true;
+  });
+});
+
 test("a failing reader keeps the original error and names the fallback", async () => {
   const port = await start((req, res) => {
     if (req.url.startsWith("/reader/")) {

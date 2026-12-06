@@ -14,6 +14,7 @@ import {
   parseDeepseekApiResult,
   createDeepseekFetchExtractor,
   DEEPSEEK_API_SEARCH_PATH,
+  requestWindowDelayMs,
 } from "../lib/backends/deepseek-api.js";
 
 /* ---------------------------------------------------------------- */
@@ -57,13 +58,30 @@ test("a throwing or absent auth service degrades to the API key, never to a fail
   for (const behaviour of ["throws", "absent", { getOnly: true }]) {
     const auth = await authorizeDeepSeek(authCtx(behaviour), {
       url: "https://api.deepseek.com/v1/tools/search",
-      apiKeyEnv: "DEEPSEEK_API_KEY",
+      // A name nothing in the environment defines: the test must not depend on
+      // whether the machine running it happens to export DEEPSEEK_API_KEY.
+      apiKeyEnv: "DSH_WEBSEARCH_TEST_UNSET_KEY",
     });
-    // No key is configured in the test environment either, so the outcome must
-    // still be a clean "missing" rather than a thrown service error.
     assert.equal(auth.missing, true, `behaviour ${JSON.stringify(behaviour)} produced ${JSON.stringify(auth)}`);
-    assert.match(String(auth.message), /DEEPSEEK_API_KEY/);
+    assert.match(String(auth.message), /DSH_WEBSEARCH_TEST_UNSET_KEY/);
   }
+});
+
+test("a host authorization error is reported instead of swapped for the API key", async () => {
+  const failure = Object.assign(
+    new Error("deepseek-auth: the account connection does not resolve: deployment missing"),
+    { code: "UNRESOLVED_CONNECTION" },
+  );
+  await assert.rejects(
+    () => authorizeDeepSeek(authCtx({ authorize: async () => { throw failure; } }), {
+      url: "https://api.deepseek.com/v1/tools/search",
+      apiKeyEnv: "DSH_WEBSEARCH_TEST_UNSET_KEY",
+    }),
+    (error) => {
+      assert.equal(error, failure, "the host's actionable diagnostic must reach the caller");
+      return true;
+    },
+  );
 });
 
 test("the API key is read from the launching environment when no service answers", async () => {
@@ -192,6 +210,64 @@ test("a missing credential is reported before any request is made", async () => 
   );
 });
 
+test("an already-withdrawn credential fails before a request is made", async () => {
+  const revoked = new AbortController();
+  revoked.abort();
+  await withStubbedFetch(
+    () => jsonResponse(200, { results: [] }),
+    async (calls) => {
+      await assert.rejects(
+        () => deepseekApiBackend.search({ query: "q", maxResults: 3 }, undefined, options({
+          deepseekAuthorize: async (request) => ({
+            endpoint: request.url,
+            headers: { authorization: "Bearer acct" },
+            kind: "account",
+            revoked: revoked.signal,
+          }),
+        }), {}),
+        (error) => {
+          assert.equal(error.code, "WEB_PROVIDER_CREDENTIAL_MISSING");
+          assert.match(String(error.message), /withdrawn/i);
+          return true;
+        },
+      );
+      assert.equal(calls.length, 0, "a withdrawn credential must not authorize a request");
+    },
+  );
+});
+
+test("a credential withdrawn mid-flight ends the request as a provider failure", async () => {
+  const revoked = new AbortController();
+  await withStubbedFetch(
+    (url, init) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve(jsonResponse(200, { results: [] })), 50);
+      init.signal?.addEventListener("abort", () => {
+        clearTimeout(timer);
+        reject(new DOMException("The operation was aborted.", "AbortError"));
+      }, { once: true });
+      setTimeout(() => revoked.abort(), 5);
+    }),
+    async () => {
+      await assert.rejects(
+        () => deepseekApiBackend.search({ query: "q", maxResults: 3 }, undefined, options({
+          deepseekAuthorize: async (request) => ({
+            endpoint: request.url,
+            headers: { authorization: "Bearer acct" },
+            kind: "account",
+            revoked: revoked.signal,
+          }),
+        }), {}),
+        (error) => {
+          assert.equal(error.code, "WEB_PROVIDER_CREDENTIAL_MISSING");
+          assert.equal(error.code === "WEB_ABORTED", false, "a withdrawn credential is not a caller cancellation");
+          assert.match(String(error.message), /withdrawn|sign in again/i);
+          return true;
+        },
+      );
+    },
+  );
+});
+
 test("without the provider callback the backend refuses rather than guessing", async () => {
   await assert.rejects(
     () => deepseekApiBackend.search({ query: "q", maxResults: 3 }, undefined, { apiKeyEnv: "X" }, {}),
@@ -202,8 +278,18 @@ test("without the provider callback the backend refuses rather than guessing", a
   );
 });
 
-test("calls queue under the documented five-per-second budget", async () => {
-  const started = Date.now();
+test("the documented five-per-second window is a sliding one second", () => {
+  const now = 10_000;
+  assert.equal(requestWindowDelayMs([], now), 0, "an idle window admits immediately");
+  assert.equal(requestWindowDelayMs([now - 100, now - 200, now - 300, now - 400], now), 0,
+    "four recent requests still leave a slot");
+  assert.equal(requestWindowDelayMs([now - 100, now - 200, now - 300, now - 400, now - 500], now), 900,
+    "the sixth request waits for the oldest of five to age out");
+  assert.equal(requestWindowDelayMs([now - 1500, now - 600, now - 500, now - 400, now - 300, now - 200], now), 400,
+    "a request older than the window is already gone");
+});
+
+test("six sequential calls all complete under the queue", async () => {
   await withStubbedFetch(
     () => jsonResponse(200, { results: [] }),
     async () => {
@@ -212,9 +298,6 @@ test("calls queue under the documented five-per-second budget", async () => {
       }
     },
   );
-  // Six calls need a second window: the sixth cannot start before 1 s of the
-  // first has passed. Generous bound so a loaded machine does not flake.
-  assert.ok(Date.now() - started >= 700, "the sixth call must wait for the window");
 });
 
 /* ---------------------------------------------------------------- */
@@ -263,4 +346,61 @@ test("the fetch extractor refuses private destinations and never fails the fetch
       }
     },
   );
+});
+
+test("the fetch extractor refuses an invalid base URL before sending the credential", async () => {
+  process.env.DSH_WEBSEARCH_TEST_KEY_4 = "sk-fetch";
+  try {
+    const extractor = createDeepseekFetchExtractor({ get: () => undefined }, {
+      // Plain HTTP to a public host is not an allowed base for a credential.
+      baseURL: "http://public.example/v1/tools",
+      apiKeyEnv: "DSH_WEBSEARCH_TEST_KEY_4",
+    });
+    await withStubbedFetch(
+      () => jsonResponse(200, { content: "should not happen" }),
+      async (calls) => {
+        await assert.rejects(
+          () => extractor.fetchText("https://example.com/x"),
+          (error) => {
+            assert.match(String(error.message), /base URL is invalid/i);
+            return true;
+          },
+        );
+        assert.equal(calls.length, 0, "the credential must not be sent to an invalid base");
+      },
+    );
+  } finally {
+    delete process.env.DSH_WEBSEARCH_TEST_KEY_4;
+  }
+});
+
+test("a cancelled fetch stops the extraction request instead of reporting late text", async () => {
+  process.env.DSH_WEBSEARCH_TEST_KEY_5 = "sk-fetch";
+  const cancelled = new AbortController();
+  try {
+    const extractor = createDeepseekFetchExtractor({ get: () => undefined }, {
+      apiKeyEnv: "DSH_WEBSEARCH_TEST_KEY_5",
+    });
+    await withStubbedFetch(
+      (url, init) => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve(jsonResponse(200, { content: "late body" })), 50);
+        init.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new DOMException("The operation was aborted.", "AbortError"));
+        }, { once: true });
+        setTimeout(() => cancelled.abort(), 5);
+      }),
+      async () => {
+        await assert.rejects(
+          () => extractor.fetchText("https://example.com/x", cancelled.signal),
+          (error) => {
+            assert.equal(error?.name, "AbortError");
+            return true;
+          },
+        );
+      },
+    );
+  } finally {
+    delete process.env.DSH_WEBSEARCH_TEST_KEY_5;
+  }
 });
