@@ -306,10 +306,10 @@ index 3d122f8..8950c96 100644
      const source = { url };
 diff --git a/lib/backends/deepseek-api.js b/lib/backends/deepseek-api.js
 new file mode 100644
-index 0000000..3274847
+index 0000000..54fb39e
 --- /dev/null
 +++ b/lib/backends/deepseek-api.js
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,331 @@
 +/**
 + * DeepSeek Search API backend.
 + *
@@ -403,10 +403,14 @@ index 0000000..3274847
 + * @returns {WebError}
 + */
 +function credentialWithdrawn(subject) {
-+  return new WebError(
++  const error = new WebError(
 +    `${subject}: the DeepSeek credential was withdrawn while the request was in flight (the account signed out); sign in again, or store an API key`,
 +    "WEB_PROVIDER_CREDENTIAL_MISSING",
 +  );
++  // The fetch-extraction helper normally skips a failing source; this one must
++  // end the fetch instead, so it is marked for the helper to re-throw.
++  error.credentialWithdrawn = true;
++  return error;
 +}
 +
 +/** @type {import("../provider.js").Backend} */
@@ -486,6 +490,10 @@ index 0000000..3274847
 +
 +    if (!response.ok) {
 +      const text = await response.text().catch(() => "").then((tx) => tx.slice(0, 300));
++      // Reading the error body can itself be interrupted, and `.catch(() => "")`
++      // would hide that: surface the interruption before reporting the status.
++      if (revoked?.aborted === true) throw credentialWithdrawn("DeepSeek Search API");
++      if (signal?.aborted === true) throw searchAborted(signal);
 +      hooks?.recordOutcome?.({ status: "error", message: `HTTP ${response.status}: ${text}` });
 +      if (response.status === 401) {
 +        // Invalidate the exact credential so no later request resends it; the
@@ -503,8 +511,15 @@ index 0000000..3274847
 +    try {
 +      data = await response.json();
 +    } catch (error) {
++      // The body read is the one step that runs after the headers arrived, so
++      // a sign-out here looks like a transport abort. Classify it before the
++      // generic "invalid JSON" branch.
++      if (revoked?.aborted === true) throw credentialWithdrawn("DeepSeek Search API");
++      if (signal?.aborted === true || isAbortError(error)) throw searchAborted(signal, error);
 +      throw new WebError("DeepSeek Search API: invalid JSON response", "WEB_PROVIDER_ERROR", { cause: error });
 +    }
++    if (revoked?.aborted === true) throw credentialWithdrawn("DeepSeek Search API");
++    throwIfSearchAborted(signal);
 +
 +    const sources = parseDeepseekApiResult(data, count);
 +    hooks?.recordOutcome?.({ status: "success", count: sources.length });
@@ -519,7 +534,13 @@ index 0000000..3274847
 + * @returns {Array<{url:string,title?:string,snippet?:string,summary?:string,publishedAt?:string}>}
 + */
 +export function parseDeepseekApiResult(data, maxResults) {
-+  const results = Array.isArray(data?.results) ? data.results : [];
++  // The service always answers with an object whose `results` is an array.
++  // Accepting anything else as an empty result would report a broken or
++  // rewritten API as "no matches", and the caller cannot tell the difference.
++  if (data === null || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.results)) {
++    throw new WebError("DeepSeek Search API: invalid response body", "WEB_PROVIDER_ERROR");
++  }
++  const results = data.results;
 +  const sources = [];
 +  for (const item of results) {
 +    if (sources.length >= maxResults) break;
@@ -582,7 +603,7 @@ index 0000000..3274847
 +      });
 +      if (auth === undefined || auth.missing === true) return "";
 +      const revoked = auth.revoked;
-+      if (revoked?.aborted === true) return "";
++      if (revoked?.aborted === true) throw credentialWithdrawn("DeepSeek Fetch API");
 +      const requestSignal = revoked === undefined
 +        ? signal
 +        : AbortSignal.any([signal, revoked].filter((candidate) => candidate !== undefined));
@@ -596,7 +617,7 @@ index 0000000..3274847
 +          signal: requestSignal,
 +        });
 +      } catch (error) {
-+        if (revoked?.aborted === true) return "";
++        if (revoked?.aborted === true) throw credentialWithdrawn("DeepSeek Fetch API");
 +        // A caller cancellation or timeout must reach the fetch provider as
 +        // such; a source that merely failed is not worth failing the fetch over.
 +        if (signal?.aborted === true) throw error;
@@ -607,11 +628,15 @@ index 0000000..3274847
 +        return "";
 +      }
 +      let data;
++      if (revoked?.aborted === true) throw credentialWithdrawn("DeepSeek Fetch API");
 +      try {
 +        data = await response.json();
-+      } catch {
++      } catch (error) {
++        if (revoked?.aborted === true) throw credentialWithdrawn("DeepSeek Fetch API");
++        if (signal?.aborted === true) throw error;
 +        return "";
 +      }
++      if (revoked?.aborted === true) throw credentialWithdrawn("DeepSeek Fetch API");
 +      return typeof data?.content === "string" ? data.content : "";
 +    },
 +  };
@@ -10225,10 +10250,10 @@ index 0000000..16d232f
 +}
 diff --git a/lib/web-fetch.js b/lib/web-fetch.js
 new file mode 100644
-index 0000000..31f658f
+index 0000000..428ec56
 --- /dev/null
 +++ b/lib/web-fetch.js
-@@ -0,0 +1,521 @@
+@@ -0,0 +1,524 @@
 +// web-fetch.js — an anonymous HTTP(S) `WebFetchProvider` over the plugin's
 +// egress transport (`util/egress-fetch.js`), registered with
 +// `ctx.web.registerFetchProvider`.
@@ -10560,6 +10585,9 @@ index 0000000..31f658f
 +    } catch (error) {
 +      const stop = extractionAbortError(signals, error);
 +      if (stop !== undefined) throw stop;
++      // A sign-out is not a failing server: the request carrying that
++      // credential must end and report the provider's own failure.
++      if (error?.credentialWithdrawn === true) throw error;
 +      // One server failing must not stop the next, and must not fail the fetch.
 +      continue;
 +    }

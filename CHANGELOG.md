@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.45.3 - 2026-12-12
+
+DeepSeek 通路的三处错误分类。2.45.1 修了装配、取消与撤销，但没有覆盖“读响应体”和“畸形 200”这两个边界；
+这轮补上并加了回归测试。没有新增功能。
+
+- **[Fix][P2] 畸形 200 不再伪装成“0 结果”**：Search API 顶层不是对象、或 `results` 不是数组时抛
+  `WEB_PROVIDER_ERROR`（invalid response body）。此前 `{"foo":"bar"}` / `{"results":"not-an-array"}` 会被
+  记录成 `ok:true, 0 sources`，健康检查与熔断器都看不到后端故障。空的 `{"results":[]}` 仍是正常成功。
+- **[Fix][P2] 读响应体期间账号登出按凭证失败上报**：`response.json()` 与错误体读取期间 `revoked` 触发时，
+  分类为 `WEB_PROVIDER_CREDENTIAL_MISSING`（“withdrawn … sign in again”），不再报成 `invalid JSON response`；
+  调用方自己的取消仍报 `WEB_ABORTED`。此前只有“等响应头时登出”被正确识别。
+- **[Fix][P3] Fetch 抽取源不再吞掉登出**：DeepSeek Fetch 抽取源在登出时抛凭证失败并带 `credentialWithdrawn`
+  标记，抽取 helper 对该标记原样传播——`web_fetch` 不再静默退回裸 HTTP 正文或“不支持的内容类型”。
+- 用例 599 → **607**（新增 8 条回归：畸形响应、三种时机的登出、抽取传播）。
+
 ## 2.45.2 - 2026-12-06
 
 元数据修正。2.45.1 发布后核对 npm 页面发现包描述仍写 "15 backends"，而注册表已是 16（2.45.0 加了 DeepSeek

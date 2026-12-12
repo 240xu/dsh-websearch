@@ -294,6 +294,23 @@ test("the substitution is refused for a private document even with a good fetche
   assert.equal(called, 0, "the URL must not reach the fetcher at all");
 });
 
+test("a credential withdrawal from an extractor ends the substitution", async () => {
+  const withdrawn = Object.assign(new Error("the DeepSeek credential was withdrawn"), {
+    code: "WEB_PROVIDER_CREDENTIAL_MISSING",
+    credentialWithdrawn: true,
+  });
+  await assert.rejects(
+    () => extractThroughMcp(
+      [{ label: "DeepSeek Fetch API", fetchText: async () => { throw withdrawn; } }],
+      new URL("https://example.com/paper.pdf"),
+      { timeout: AbortSignal.timeout(5000) },
+      { minChars: 1, why: "the response was application/pdf" },
+    ),
+    (error) => error === withdrawn,
+    "one failed server is normally skipped, but a withdrawn credential must end the fetch",
+  );
+});
+
 test("a caller cancellation stops the substitution instead of returning a body", async () => {
   const caller = new AbortController();
   const publicUrl = new URL("https://example.com/article");

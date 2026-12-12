@@ -124,6 +124,25 @@ const jsonResponse = (status, body) => new Response(JSON.stringify(body), {
   headers: { "content-type": "application/json" },
 });
 
+/**
+ * A 200 response whose JSON body stalls after the first bytes until the
+ * request signal aborts. Real fetch errors a body read this way, so the test
+ * exercises the same path a sign-out or cancellation hits mid-body.
+ * @param {{ signal?: AbortSignal }} init - fetch init supplied by the backend.
+ * @returns {Response} a response that never finishes its JSON body on its own.
+ */
+function stallingJsonResponse(init) {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"results": ['));
+      init.signal?.addEventListener("abort", () => {
+        controller.error(new DOMException("The operation was aborted.", "AbortError"));
+      }, { once: true });
+    },
+  });
+  return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
+}
+
 function options(overrides = {}) {
   return {
     deepseekAuthorize: async (request) => ({
@@ -164,6 +183,112 @@ test("results map url, title, snippet, summary and a null date", () => {
   assert.equal(sources[0].publishedAt, "2026-01-02");
   assert.equal("publishedAt" in sources[1], false, "a null date is not a date");
   assert.equal("summary" in sources[1], false, "an absent summary stays absent");
+});
+
+test("a malformed search response is a provider failure, not an empty success", async () => {
+  for (const body of [{}, { foo: "bar" }, { results: "not-an-array" }]) {
+    await withStubbedFetch(
+      () => jsonResponse(200, body),
+      async () => {
+        await assert.rejects(
+          () => deepseekApiBackend.search({ query: "q", maxResults: 3 }, undefined, options(), {}),
+          (error) => {
+            assert.equal(error.code, "WEB_PROVIDER_ERROR");
+            assert.match(String(error.message), /invalid response/i);
+            return true;
+          },
+          `a 200 with ${JSON.stringify(body)} must not be read as "no results"`,
+        );
+      },
+    );
+  }
+  assert.throws(() => parseDeepseekApiResult({}, 10), /invalid response/);
+});
+
+test("an account withdrawn while the body is read is a credential failure, not invalid JSON", async () => {
+  const revoked = new AbortController();
+  await withStubbedFetch(
+    (url, init) => {
+      const response = stallingJsonResponse(init);
+      setTimeout(() => revoked.abort(), 5);
+      return response;
+    },
+    async () => {
+      await assert.rejects(
+        () => deepseekApiBackend.search({ query: "q", maxResults: 3 }, undefined, options({
+          deepseekAuthorize: async (request) => ({
+            endpoint: request.url,
+            headers: { authorization: "Bearer acct" },
+            kind: "account",
+            revoked: revoked.signal,
+          }),
+        }), {}),
+        (error) => {
+          assert.equal(error.code, "WEB_PROVIDER_CREDENTIAL_MISSING");
+          assert.match(String(error.message), /withdrawn/i);
+          assert.equal(/invalid JSON/.test(String(error.message)), false,
+            "a sign-out mid-body must not be reported as a malformed response");
+          return true;
+        },
+      );
+    },
+  );
+});
+
+test("a caller cancellation while the body is read stays a cancellation", async () => {
+  const caller = new AbortController();
+  await withStubbedFetch(
+    (url, init) => {
+      const response = stallingJsonResponse(init);
+      setTimeout(() => caller.abort(), 5);
+      return response;
+    },
+    async () => {
+      await assert.rejects(
+        () => deepseekApiBackend.search({ query: "q", maxResults: 3 }, caller.signal, options(), {}),
+        (error) => {
+          assert.equal(error.code, "WEB_ABORTED");
+          return true;
+        },
+      );
+    },
+  );
+});
+
+test("an account withdrawn while the error body is read is a credential failure", async () => {
+  const revoked = new AbortController();
+  await withStubbedFetch(
+    (url, init) => {
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("{"));
+          init.signal?.addEventListener("abort", () => {
+            controller.error(new DOMException("The operation was aborted.", "AbortError"));
+          }, { once: true });
+        },
+      });
+      setTimeout(() => revoked.abort(), 5);
+      return new Response(body, { status: 500, headers: { "content-type": "application/json" } });
+    },
+    async () => {
+      await assert.rejects(
+        () => deepseekApiBackend.search({ query: "q", maxResults: 3 }, undefined, options({
+          deepseekAuthorize: async (request) => ({
+            endpoint: request.url,
+            headers: { authorization: "Bearer acct" },
+            kind: "account",
+            revoked: revoked.signal,
+          }),
+        }), {}),
+        (error) => {
+          assert.equal(error.code, "WEB_PROVIDER_CREDENTIAL_MISSING");
+          assert.match(String(error.message), /withdrawn/i);
+          return true;
+        },
+        "the status branch must not hide a sign-out that interrupted the error body",
+      );
+    },
+  );
 });
 
 test("a 401 invalidates the credential and reports it as a credential problem", async () => {
@@ -372,6 +497,93 @@ test("the fetch extractor refuses an invalid base URL before sending the credent
   } finally {
     delete process.env.DSH_WEBSEARCH_TEST_KEY_4;
   }
+});
+
+test("the fetch extractor reports a withdrawn account instead of returning empty", async () => {
+  const revoked = new AbortController();
+  revoked.abort();
+  const extractor = createDeepseekFetchExtractor({
+    get: (name) => (name === "deepseekAuth" ? {
+      authorize: async () => ({
+        endpoint: "https://api.deepseek.com/v1/tools/fetch",
+        headers: { authorization: "Bearer acct" },
+        kind: "account",
+        revoked: revoked.signal,
+      }),
+    } : undefined),
+  }, {});
+  await assert.rejects(
+    () => extractor.fetchText("https://example.com/x"),
+    (error) => {
+      assert.equal(error.code, "WEB_PROVIDER_CREDENTIAL_MISSING");
+      assert.match(String(error.message), /withdrawn/i);
+      return true;
+    },
+    "a withdrawn credential must surface, not degrade the fetch to the raw body",
+  );
+});
+
+test("the fetch extractor reports an account withdrawn mid-flight", async () => {
+  const revoked = new AbortController();
+  const extractor = createDeepseekFetchExtractor({
+    get: (name) => (name === "deepseekAuth" ? {
+      authorize: async () => ({
+        endpoint: "https://api.deepseek.com/v1/tools/fetch",
+        headers: { authorization: "Bearer acct" },
+        kind: "account",
+        revoked: revoked.signal,
+      }),
+    } : undefined),
+  }, {});
+  await withStubbedFetch(
+    (url, init) => new Promise((resolve, reject) => {
+      init.signal?.addEventListener("abort", () => {
+        reject(new DOMException("The operation was aborted.", "AbortError"));
+      }, { once: true });
+      setTimeout(() => revoked.abort(), 5);
+    }),
+    async () => {
+      await assert.rejects(
+        () => extractor.fetchText("https://example.com/x", new AbortController().signal),
+        (error) => {
+          assert.equal(error.code, "WEB_PROVIDER_CREDENTIAL_MISSING");
+          assert.match(String(error.message), /withdrawn/i);
+          return true;
+        },
+      );
+    },
+  );
+});
+
+test("the fetch extractor reports an account withdrawn while the body is read", async () => {
+  const revoked = new AbortController();
+  const extractor = createDeepseekFetchExtractor({
+    get: (name) => (name === "deepseekAuth" ? {
+      authorize: async () => ({
+        endpoint: "https://api.deepseek.com/v1/tools/fetch",
+        headers: { authorization: "Bearer acct" },
+        kind: "account",
+        revoked: revoked.signal,
+      }),
+    } : undefined),
+  }, {});
+  await withStubbedFetch(
+    (url, init) => {
+      const response = stallingJsonResponse(init);
+      setTimeout(() => revoked.abort(), 5);
+      return response;
+    },
+    async () => {
+      await assert.rejects(
+        () => extractor.fetchText("https://example.com/x", new AbortController().signal),
+        (error) => {
+          assert.equal(error.code, "WEB_PROVIDER_CREDENTIAL_MISSING");
+          assert.match(String(error.message), /withdrawn/i);
+          return true;
+        },
+      );
+    },
+  );
 });
 
 test("a cancelled fetch stops the extraction request instead of reporting late text", async () => {
