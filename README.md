@@ -50,7 +50,7 @@ actually observed from this host is measured in [Choosing backends](#choosing-ba
 ### Recommended: DSH's own `dsh plugin` (not npm)
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.3   # pick your version / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.4   # pick your version / profile
 # then restart the DSH process (neither the JS modules nor the client bundle is hot-replaced)
 ```
 
@@ -69,7 +69,7 @@ the previous version" while the official registry already has the new one, the m
 3. switch source explicitly — `--registry` must come **after** the package name, where pnpm forwards it:
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.3 --registry=https://registry.npmjs.org
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.4 --registry=https://registry.npmjs.org
 ```
 
 `dsh plugin` is DSH's official install entry point. It calls pnpm internally, but adds what neither npm nor a bare
@@ -567,7 +567,8 @@ one unusable backend occasionally slows a search instead of slowing every search
 
 What to do: turn an unreachable backend's switch off (`enableDdg` / `enableSearxng`), point `searxngBaseURL` at an
 instance you run, and route a "blocked but reachable" host through `DSH_EGRESS_HOST_PROXY` (see the fetch transport
-section) rather than putting the whole process behind a global proxy.
+section) rather than putting the whole process behind a global proxy. Otherwise every search pays that backend's
+timeout before the fan-out settles.
 
 ## Design
 

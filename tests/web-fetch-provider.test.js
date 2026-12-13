@@ -260,6 +260,69 @@ test("an invalid reader base URL is rejected instead of silently skipped", async
   );
 });
 
+test("a reader-extracted PDF is capped to maxBodyChars including the label", async () => {
+  const limit = 300;
+  const port = await start((req, res) => {
+    if (req.url.startsWith("/reader/")) {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("x".repeat(limit));
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/pdf" });
+    res.end("%PDF-1.4 binary");
+  });
+  const out = await createEgressFetchProvider({
+    maxBodyChars: limit,
+    resolveReader: () => ({ enabled: true, baseURL: `http://127.0.0.1:${port}/reader` }),
+  }).fetch({ url: `http://127.0.0.1:${port}/doc` }, AbortSignal.timeout(5000));
+  assert.equal(out.body.kind, "text");
+  assert.match(out.body.content, /^\[extracted by reader from application\/pdf/);
+  assert.ok(out.body.content.length <= limit,
+    `content is ${out.body.content.length} characters, above the ${limit}-character cap`);
+  assert.equal(out.truncated, true);
+});
+
+test("a reader-extracted shell is capped to maxBodyChars including the label", async () => {
+  const limit = 500;
+  const port = await start((req, res) => {
+    if (req.url.startsWith("/reader/")) {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("s".repeat(limit));
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(shellHtml);
+  });
+  const out = await createEgressFetchProvider({
+    maxBodyChars: limit,
+    resolveReader: () => ({ enabled: true, baseURL: `http://127.0.0.1:${port}/reader` }),
+  }).fetch({ url: `http://127.0.0.1:${port}/app` }, AbortSignal.timeout(5000));
+  assert.equal(out.body.kind, "text");
+  assert.ok(out.body.content.length <= limit,
+    `content is ${out.body.content.length} characters, above the ${limit}-character cap`);
+  assert.equal(out.truncated, true);
+});
+
+test("a reader answer under the cap keeps its full text and reports no truncation", async () => {
+  const limit = 1000;
+  const text = "k".repeat(450);
+  const port = await start((req, res) => {
+    if (req.url.startsWith("/reader/")) {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end(text);
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/pdf" });
+    res.end("%PDF-1.4 binary");
+  });
+  const out = await createEgressFetchProvider({
+    maxBodyChars: limit,
+    resolveReader: () => ({ enabled: true, baseURL: `http://127.0.0.1:${port}/reader` }),
+  }).fetch({ url: `http://127.0.0.1:${port}/doc` }, AbortSignal.timeout(5000));
+  assert.equal(out.truncated, false);
+  assert.ok(out.body.content.endsWith(text), "a body under the cap must not lose its tail");
+});
+
 // --- JavaScript-rendered pages -------------------------------------------------
 //
 // A page rendered by JavaScript decodes as HTML and carries almost no text

@@ -10589,10 +10589,10 @@ index 0000000..16d232f
 +}
 diff --git a/lib/web-fetch.js b/lib/web-fetch.js
 new file mode 100644
-index 0000000..428ec56
+index 0000000..cb05dfd
 --- /dev/null
 +++ b/lib/web-fetch.js
-@@ -0,0 +1,524 @@
+@@ -0,0 +1,541 @@
 +// web-fetch.js — an anonymous HTTP(S) `WebFetchProvider` over the plugin's
 +// egress transport (`util/egress-fetch.js`), registered with
 +// `ctx.web.registerFetchProvider`.
@@ -10938,19 +10938,34 @@ index 0000000..428ec56
 +    const who = typeof fetcher.provenance === "string" && fetcher.provenance !== ""
 +      ? fetcher.provenance
 +      : `MCP tool "${String(fetcher.label ?? "unknown")}"`;
-+    let content = `[extracted by ${who}; ${policy.why}]\n${text}`;
-+    // Extraction must obey the same body cap as a raw read: an answer from a
-+    // remote extractor can be arbitrarily long.
-+    const maxChars = Number.isFinite(policy.maxChars) ? policy.maxChars : Number.POSITIVE_INFINITY;
-+    const truncated = content.length > maxChars;
-+    if (truncated) content = content.slice(0, Math.max(0, maxChars));
++    const extracted = cappedExtraction(`[extracted by ${who}; ${policy.why}]`, text, policy.maxChars);
 +    return {
 +      source: String(fetcher.label ?? "an MCP fetch tool"),
-+      content,
-+      truncated,
++      content: extracted.content,
++      truncated: extracted.truncated,
 +    };
 +  }
 +  return undefined;
++}
++
++/**
++ * Join an extraction label and its text under the provider's body cap.
++ *
++ * The label is part of the returned body, so it counts against `maxBodyChars`
++ * like any other text. Capping the text alone would let every fallback
++ * overshoot the cap by the label's length.
++ *
++ * @param {string} label - provenance header placed before the text.
++ * @param {string} text - extracted body.
++ * @param {number} [maxChars] - cap; a non-finite value means uncapped.
++ * @returns {{content: string, truncated: boolean}}
++ */
++function cappedExtraction(label, text, maxChars) {
++  const limit = Number.isFinite(maxChars) ? Math.max(0, maxChars) : Number.POSITIVE_INFINITY;
++  const content = `${label}\n${text}`;
++  return content.length > limit
++    ? { content: content.slice(0, limit), truncated: true }
++    : { content, truncated: false };
 +}
 +
 +/**
@@ -11004,16 +11019,16 @@ index 0000000..428ec56
 +      try {
 +        const readerSignal = AbortSignal.any([signals.caller, signals.timeout].filter((sig) => sig !== undefined));
 +        const text = await readThroughProxy(finalUrl.toString(), base, readerSignal, limits);
++        const extracted = cappedExtraction(
++          `[extracted by reader from ${mediaType}; layout, tables and images are omitted]`,
++          text,
++          limits.maxBodyChars,
++        );
 +        return {
 +          url: finalUrl.toString(),
 +          statusCode: response.status,
-+          body: {
-+            kind: "text",
-+            // Say where the text came from: extraction drops layout, tables and
-+            // images, and the model should not treat it as the page itself.
-+            content: `[extracted by reader from ${mediaType}; layout, tables and images are omitted]\n${text}`,
-+          },
-+          truncated: text.length >= limits.maxBodyChars,
++          body: { kind: "text", content: extracted.content },
++          truncated: extracted.truncated,
 +        };
 +      } catch (error) {
 +        const stop = extractionAbortError(signals, error);
@@ -11097,14 +11112,16 @@ index 0000000..428ec56
 +        const readerSignal = AbortSignal.any([signals.caller, signals.timeout].filter((sig) => sig !== undefined));
 +        const extracted = await readThroughProxy(finalUrl.toString(), base, readerSignal, limits);
 +        if (extracted.length >= READER_MIN_CHARS) {
++          const capped = cappedExtraction(
++            `[extracted by reader; the raw HTML carried ${visible} characters of text because the page renders with JavaScript]`,
++            extracted,
++            limits.maxBodyChars,
++          );
 +          return {
 +            url: finalUrl.toString(),
 +            statusCode: response.status,
-+            body: {
-+              kind: "text",
-+              content: `[extracted by reader; the raw HTML carried ${visible} characters of text because the page renders with JavaScript]\n${extracted}`,
-+            },
-+            truncated: extracted.length >= limits.maxBodyChars,
++            body: { kind: "text", content: capped.content },
++            truncated: capped.truncated,
 +          };
 +        }
 +      } catch (error) {

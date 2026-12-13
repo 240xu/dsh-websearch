@@ -25,7 +25,7 @@ import { MOJEEK_ENDPOINT } from "../lib/backends/mojeek.js";
 import { FIRECRAWL_ENDPOINT } from "../lib/backends/firecrawl.js";
 import { TINYFISH_ENDPOINT } from "../lib/backends/tinyfish.js";
 import { PERPLEXITY_ENDPOINT } from "../lib/backends/perplexity.js";
-import { DEEPSEEK_API_SEARCH_PATH } from "../lib/backends/deepseek-api.js";
+import { DEEPSEEK_API_SEARCH_PATH, DEEPSEEK_API_FETCH_PATH } from "../lib/backends/deepseek-api.js";
 import { mojeekBackend } from "../lib/backends/mojeek.js";
 
 const SHAPE = Config.dict ?? Config._def.shape;
@@ -57,7 +57,7 @@ const PATH_APPENDED = {
   anthropic: { suffix: "/messages", file: "anthropic-like" },
   openai: { suffix: "/responses", file: "openai" },
   ark: { suffix: "/responses", file: "openai" },
-  deepseekApi: { suffix: DEEPSEEK_API_SEARCH_PATH, file: "deepseek-api" },
+  deepseekApi: { suffix: "/search", file: "deepseek-api" },
 };
 
 test("every backend resolves to a usable endpoint URL", () => {
@@ -95,6 +95,14 @@ test("a path-appended Config default is the prefix the module concatenates", () 
       `${id}: ${file}.js never builds the declared route ${suffix}`,
     );
   }
+});
+
+test("the DeepSeek route constants equal the documented API paths", () => {
+  assert.equal(DEEPSEEK_API_SEARCH_PATH, "/search", "the Search route is part of the API contract");
+  assert.equal(DEEPSEEK_API_FETCH_PATH, "/fetch", "the Fetch route is part of the API contract");
+  const source = readFileSync(new URL("../lib/backends/deepseek-api.js", import.meta.url), "utf8");
+  assert.ok(source.includes("${DEEPSEEK_API_SEARCH_PATH}"), "the Search request must build its route from the constant");
+  assert.ok(source.includes("${DEEPSEEK_API_FETCH_PATH}"), "the Fetch request must build its route from the constant");
 });
 
 test("the key-env table and the Config field defaults agree", () => {

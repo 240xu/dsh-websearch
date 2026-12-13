@@ -45,7 +45,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 ### 推荐：用 DSH 自带的 `dsh plugin`（不要用 npm）
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.3   # 换成你要的版本 / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.4   # 换成你要的版本 / profile
 # 然后重启 DSH 进程（JS 模块与 client bundle 都不会被热替换）
 ```
 
@@ -62,7 +62,7 @@ npm view @240xu/dsh-websearch version --registry=https://registry.npmjs.org
 仍不行就显式换源（`--registry` 必须放在包名之后，走 pnpm 透传）：
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.3 --registry=https://registry.npmjs.org
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.4 --registry=https://registry.npmjs.org
 ```
 
 `dsh plugin` 是 DSH 的官方安装入口。它内部调用 pnpm，但补上了 npm 和裸 `pnpm add` 都没有的东西：
@@ -519,6 +519,7 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 
 处置建议：不可达的后端直接关掉开关（`enableDdg` / `enableSearxng`）；`searxngBaseURL` 指向自建实例；
 确实"被墙但可达"的主机用 `DSH_EGRESS_HOST_PROXY` 单独路由（见上文出网通道），不要为了它把整个进程挂上全局代理。
+否则每次搜索都要先等它超时，扇出才会结算。
 
 ## 设计
 

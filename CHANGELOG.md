@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.45.4 - 2026-12-13
+
+两处质量修复，无新增功能。
+
+- **[Fix] reader 兜底正文越过上限**：`readThroughProxy` 已把文本截到 `maxBodyChars`，调用处再拼来源前缀，
+  最终正文超上限（实测上限 300 时输出 382 字符、上限 500 时输出 606 字符）。现在 MCP、PDF reader、
+  JS 空壳 reader 三处抽取统一走 `cappedExtraction()`，前缀计入上限。
+- **[Gate] DeepSeek 路由不再自引用**：`endpoint-defaults` 门禁此前直接 `import` 被测模块的常量，改常量即可绕过；
+  `/fetch` 路径完全没有门禁。现在 `/search` 与 `/fetch` 钉成字面量，并断言源码确实用常量拼 URL。
+  破坏实验：把任一常量改成 `/regressed-*`，门禁立即失败。
+- 用例 607 → **611**。
+
 ## 2.45.3 - 2026-12-12
 
 DeepSeek 通路的三处错误分类。2.45.1 修了装配、取消与撤销，但没有覆盖“读响应体”和“畸形 200”这两个边界；
