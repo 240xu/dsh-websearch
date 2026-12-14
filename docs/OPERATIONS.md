@@ -1,0 +1,140 @@
+# Operations: publish, deploy, verify, roll back
+
+Scope: `@240xu/dsh-websearch` installed in the DSH profile `web` on this host.
+Principles: install plugins only through `dsh plugin` (never `npm install` in the
+profile), verify the published tarball byte-for-byte before touching the
+profile, and treat a service restart as exceptional.
+
+## 1. Preflight
+
+```bash
+cd /home/ova/dsh/.artifacts/websearch-research/publish-work/wt-round-8
+git status --porcelain                 # must be empty
+git describe --tags --exact-match HEAD # v<version>
+node -p "require('./package.json').version"
+```
+
+The version must match the README install pins, CHANGELOG heading,
+`docs/releases/<version>.md`, and the newer release's AGENTS line.
+
+## 2. Local gates
+
+```bash
+node --test tests/*.test.js                    # all green, ten consecutive runs before a release
+npm run test:coverage                          # thresholds 90/77/82, exit 0
+bash g5/refresh.sh                             # both patches 48/48 files byte-identical
+node --test tests/docs-consistency.test.js     # version/count/table gates
+```
+
+Run the ten repetitions only for a release, not for every commit.
+
+## 3. Package and integrity
+
+```bash
+npm pack --pack-destination /tmp               # writes /tmp/240xu-dsh-websearch-<ver>.tgz
+stat -c '%s bytes' /tmp/240xu-dsh-websearch-<ver>.tgz
+openssl dgst -sha512 -binary /tmp/240xu-dsh-websearch-<ver>.tgz | openssl base64 -A
+```
+
+Record size and integrity in `docs/releases/<ver>.md` before publishing. The
+tarball must contain `lib/`, `examples/`, `CHANGELOG.md`, `docs/releases/`,
+both READMEs, `LICENSE`, `cordis.patch.yml`, and `package.json` — never tests,
+scripts, g5, eval, or webcheck.
+
+## 4. Publish and CDN wait
+
+```bash
+npm publish --registry=https://registry.npmjs.org
+```
+
+The registry metadata updates before the tarball is served. Never touch the
+profile in that window (a half-install removes the bundle row). Wait until both
+are true, then download and compare:
+
+```bash
+npm view @240xu/dsh-websearch version --registry=https://registry.npmjs.org
+curl -s -x http://172.30.66.1:1091 -o /dev/null -w '%{http_code}\n' \
+  https://registry.npmjs.org/@240xu/dsh-websearch/-/dsh-websearch-<ver>.tgz
+curl -s -x http://172.30.66.1:1091 -o /tmp/reg-<ver>.tgz \
+  https://registry.npmjs.org/@240xu/dsh-websearch/-/dsh-websearch-<ver>.tgz
+cmp /tmp/reg-<ver>.tgz /tmp/240xu-dsh-websearch-<ver>.tgz   # must be identical
+```
+
+## 5. Git and GitHub
+
+```bash
+git push origin HEAD:main HEAD:merge/upstream-288-plus-fixes
+git tag -a v<ver> -m "<ver>" <release-record-commit>
+git push origin v<ver>
+gh release create v<ver> -R 240xu/dsh-websearch --latest \
+  --title "@240xu/dsh-websearch <ver>" --notes-file docs/releases/<ver>.md
+gh release upload v<ver> /tmp/t<ver>.tgz -R 240xu/dsh-websearch
+```
+
+## 6. Hot deploy
+
+```bash
+dsh plugin --profile web remove @240xu/dsh-websearch
+dsh plugin --profile web add @240xu/dsh-websearch@<ver> --registry=https://registry.npmjs.org
+```
+
+Verify the dependency, `node_modules` version, and the `dsh.profile.bundles`
+row. Server-side code and routes hot-reload in place; the client bundle is only
+picked up after a browser refresh. Server-side changes require a restart only
+when a runtime module must be re-created and hot reload cannot be proven.
+
+## 7. Verify the live deployment
+
+```bash
+scripts/verify-live.sh <ver>
+```
+
+It checks the service, process, installed version, profile pin, bundle row,
+composed config, route auth (`401` without a browser cookie), untrusted-Host
+`403`, a single Cordis copy, and that npm `latest` matches. A `[warn]` for
+"plugin files are newer than the process" means the process predates the
+install; refresh the browser and confirm the card before deciding on a restart.
+
+Manual checks after the script:
+
+- settings card: 16 backend rows and the DeepSeek switch;
+- one real `web_search` returns sources and its telemetry has no disabled
+  backend;
+- `/api/websearch/history` shows the search.
+
+## 8. Rollback
+
+```bash
+dsh plugin --profile web remove @240xu/dsh-websearch
+dsh plugin --profile web add @240xu/dsh-websearch@<previous> --registry=https://registry.npmjs.org
+scripts/verify-live.sh <previous>
+```
+
+Rollback is also hot; no restart. Do not hand-apply the legacy G5 patches.
+
+## 9. Known hazards
+
+| Hazard | Handling |
+|---|---|
+| CDN lag after publish | wait for tarball `200` and byte-compare before `remove` |
+| npmmirror / pnpm metadata cache | pass `--registry=https://registry.npmjs.org` to `dsh plugin add` |
+| Half-install (bundle row removed) | re-run `remove` + `add` after the tarball is live |
+| Browser auth token is single-use | a `401` at loopback is expected; never treat it as a plugin failure |
+| Client bundle change | browser refresh; no restart |
+| Restart from the agent session | agent runs in `dsh-web`'s cgroup; use a detached `systemd-run` unit, never a direct restart |
+| `restore-plugin.sh` on a modern release | refuses by design; modern recovery is a reinstall, the legacy 2.8.x patch cannot apply |
+| Auth URLs in rotated logs | tokens rotate; do not export logs without redaction |
+
+## 10. Release checklist
+
+- [ ] version bumped in package.json, both READMEs, CHANGELOG, release note
+- [ ] 631+ tests green, ten consecutive runs
+- [ ] coverage gate exit 0
+- [ ] both compatibility patches 48/48
+- [ ] docs gate green (including the backend-count heading)
+- [ ] tarball size/integrity recorded and bytes compared after publish
+- [ ] GitHub `main`, tag, `Latest` release, asset
+- [ ] profile version + bundle row + config
+- [ ] `scripts/verify-live.sh` exit 0 (warnings understood)
+- [ ] real `web_search` returns sources
+- [ ] AGENTS version line updated

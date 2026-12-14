@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.45.6 - 2026-12-14
+
+专家审计后的加固补丁；无新增功能。
+
+- **[Fix] 自定义 MCP 后端从未被执行**：provider 只查静态 `BACKENDS`，配置声明的
+  `custom:<id>` 在扇出时被跳过（`available()` 也随之报 false）。现在统一从内置 registry
+  与 options 里的实现解析，`available/ready/扇出/registered` 四处一致。
+- **[Fix] 抓取安全**：metadata 拦截补上 IPv4-mapped IPv6 与末尾点 FQDN；reader 不再把内网目标
+  交给公网 reader，也不再自动跟随 reader 重定向；proxied CONNECT 的 body 现在能被超时/取消中止，
+  非法 header 不再以 uncaught exception 终止进程；非法 `DSH_EGRESS_FORWARDER` 回退代理。
+- **[Fix] 模型可见输出**：来源 title/snippet 压平换行、断开 `](`、限长并编码 URL 括号，阻止伪造
+  source 行；SearXNG 错类型字段不再抛 TypeError；畸形 redirect Location 归为 `WEB_PROVIDER_ERROR`。
+- **[Fix] 卡片**：熔断阈值/冷却改为数值提交，冷却允许 0；这两个控件此前无法保存。
+- **[Fix] MCP**：session 缓存对全部转发 header 做摘要，非标准认证 header 轮换不再复用旧会话；
+  `error:null` 与 primitive error 不再抛 TypeError；inspect 不再推断读不回的数组路径。
+- **[Fix] 密钥**：部分配置缺 `searxngApiKeyEnv` 时不再把 `DEEPSEEK_API_KEY` 发给自建 SearXNG；
+  `cache.set()` 恢复 never-throw 契约。
+- **[Ops] `restore-plugin.sh`** 对 2.41.0+ 直接拒绝且不写文件；发布 `CHANGELOG.md`/`docs/releases`；
+  README 矩阵标题修正为 16 并加门禁；两个 wall-clock flaky 测试改为确定性。
+- 用例 614 → **631**。
+
 ## 2.45.5 - 2026-12-14
 
 设置卡片与诊断文案修正，无新增功能。

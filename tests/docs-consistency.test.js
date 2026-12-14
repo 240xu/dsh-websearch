@@ -304,6 +304,14 @@ test("the npm description states the registered backend count", () => {
     `package.json description must say "${count} 后端"`);
 });
 
+test("the README backend matrix heading states the registered count", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const hit = /Per-backend matrix \((\d+) backends\)/.exec(readme);
+  assert.notEqual(hit, null, "the README must keep a per-backend matrix heading");
+  assert.equal(Number(hit[1]), Object.keys(BACKENDS).length,
+    `the matrix heading says ${hit[1]} but ${Object.keys(BACKENDS).length} backends are registered`);
+});
+
 test("every translation pins the same version and names the same backends", () => {
   const versions = LANGUAGES.map((lang) => {
     const hit = /dsh plugin --profile web add @240xu\/dsh-websearch@(\d+\.\d+\.\d+)/.exec(readLanguage(lang));

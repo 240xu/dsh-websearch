@@ -21,6 +21,19 @@ PNPM=${PNPM:-/opt/node22/lib/node_modules/pnpm/bin/pnpm.cjs}
 # patch that matches the pin instead of silently reverting to an older one.
 PF_PIN=$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('$PF/package.json').read_text())['dependencies']['@240xu/dsh-websearch'])")
 VER="${1:-$PF_PIN}"
+# Since 2.41.0 the published tarball already contains the fixes that the
+# legacy pnpm patch used to carry. Applying the 2.8.4/2.8.8 patch to a modern
+# tree fails every hunk, and writing a patchedDependencies key for it strands
+# the profile with ERR_PNPM_UNUSED_PATCH. Modern recovery is a reinstall.
+if [[ "$VER" != "2.8.8" && "$(printf '%s\n%s\n' '2.41.0' "$VER" | sort -V | head -1)" == "2.41.0" ]]; then
+  echo "== modern install detected ($VER): no pnpm patch belongs here"
+  echo "recover with:"
+  echo "  dsh plugin --profile $(basename "$PF") remove @240xu/dsh-websearch"
+  echo "  dsh plugin --profile $(basename "$PF") add @240xu/dsh-websearch@$VER --registry=https://registry.npmjs.org"
+  echo "  node -p \"require('$PF/node_modules/@240xu/dsh-websearch/package.json').version\""
+  echo "(no files were modified; re-run with legacy 2.8.8 only when recovering that release)"
+  exit 2
+fi
 G5DIR="$D/g5"
 [[ -d "$G5DIR" ]] || G5DIR="$ROOT/g5"
 G5="$G5DIR/G5-authoritative.patch"

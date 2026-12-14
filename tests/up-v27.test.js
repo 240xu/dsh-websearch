@@ -89,3 +89,14 @@ test("v2.7.0 breaker: 3 consecutive failures open cooldown; cooled backend skipp
   const b = (await import("../lib/provider.js")).getBackendBreaker("flaky");
   assert.ok(b.cooledUntil > Date.now());
 });
+
+test("cache.set stays best-effort when the ttl reader throws", () => {
+  const dir = join(mkdtempSync(join(tmpdir(), "dsh-cache-throw-")), "results");
+  const cache = createSearchCache({
+    dir,
+    ttlMs: () => { throw new Error("settings transient"); },
+    maxEntries: 10,
+  });
+  assert.doesNotThrow(() => cache.set("k", { sources: [] }));
+  assert.equal(cache.get("k"), null);
+});

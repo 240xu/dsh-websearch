@@ -14,13 +14,14 @@ const ROW = [{
   base: {}, user: {}, revision: 7, applies: "live",
 }];
 
-function harness({ mutate = async () => ({}), configDict = DICT } = {}) {
+function harness({ mutate = async () => ({}), configDict = DICT, writable } = {}) {
   let handler;
   const calls = [];
   registerSettingsRoutes({ register: (r) => { handler = r.handler; } }, {
     // trust.js:91-96 — an admit() returning no rejection lets the request through.
     getConnection: () => ({ admit: () => ({}) }),
     getSettings: () => ({
+      writable,
       describe: () => ROW,
       mutate: async (...args) => { calls.push(args); return mutate(...args); },
     }),
@@ -57,6 +58,20 @@ function harness({ mutate = async () => ({}), configDict = DICT } = {}) {
   });
   return { handler, calls, req, res };
 }
+
+test("a read-only settings provider is reported read-only and refuses writes", async () => {
+  const h = harness({ writable: false });
+  const { handler, calls, res } = h;
+  const getRes = res();
+  handler({ method: "GET", url: "/api/unified-search/settings", headers: { host: "127.0.0.1:3080" } }, getRes);
+  for (let i = 0; i < 50 && !getRes.writableEnded; i++) await new Promise(setImmediate);
+  assert.equal(getRes.code, 200);
+  assert.equal(getRes.payload.writable, false, "the card must render read-only");
+
+  const postRes = await call(h, { expectedRevision: 7, ops: [{ op: "set", path: ["numResults"], value: 9 }] });
+  assert.equal(postRes.code, 403);
+  assert.equal(calls.length, 0, "a read-only provider must not receive a mutate call");
+});
 
 async function call(h, body, opts) {
   const rq = h.req(body, opts);

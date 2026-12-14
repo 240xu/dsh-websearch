@@ -173,6 +173,17 @@ test("inference falls back to conventional keys instead of inventing paths", () 
   assert.equal(mapping.dateField, "date");
 });
 
+test("inference refuses arrays it cannot read back", () => {
+  // A path through another array cannot be traversed by readField; reporting
+  // it made inspect promise a count the saved backend never produced.
+  const nested = { groups: [{ hits: [{ url: "https://a.example/1" }, { url: "https://b.example/2" }] }] };
+  assert.equal(findResultArray(nested), undefined);
+  assert.equal(inferMapping(nested), undefined);
+  // Object-nested arrays remain readable and keep working.
+  const readable = inferMapping({ data: { items: [{ url: "https://a.example/1" }] } });
+  assert.equal(readable.mapping.resultsPath, "data.items");
+});
+
 test("payloadOf prefers structuredContent, then JSON, then the raw text", () => {
   assert.deepEqual(payloadOf({ structuredContent: { results: [{ url: "https://a/1" }] } }), { results: [{ url: "https://a/1" }] });
   assert.deepEqual(payloadOf({ content: [{ type: "text", text: "{\"results\":[]}" }] }), { results: [] });

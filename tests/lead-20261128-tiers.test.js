@@ -27,6 +27,13 @@ test("shapeQuery keeps quotes, operators and content words; strips only explicit
   assert.equal(shapeQuery("搜索"), "");
 });
 
+test("a partial config still resolves the SearXNG key reference", () => {
+  // Without the table entry a partial snapshot fell through to the DeepSeek
+  // key and sent it as a Bearer token to a self-hosted SearXNG instance.
+  const opts = resolveOptions(CTX, { searxngBaseURL: "https://searx.example" });
+  assert.equal(opts.backends.searxng.apiKeyEnv, "SEARXNG_API_KEY");
+});
+
 test("tokenize keeps version digits so dedupe/rerank distinguish versions", () => {
   assert.ok(tokenize("GPT-4 pricing").has("4"));
   assert.ok(tokenize("nodejs24").has("nodejs24"));
@@ -662,7 +669,10 @@ test("a hung backend that starts late still reaches the breaker", async () => {
   const slow = {
     id: "slow-peer", available: () => true,
     async search() {
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      // One tick is enough to make the peer resolve first; a real 20 ms
+      // delay made the hang's remaining budget depend on machine load, so
+      // the timeout was sometimes classified as budget clipping.
+      await new Promise((resolve) => setTimeout(resolve, 0));
       return { sources: [{ url: "https://slow.example/1" }] };
     },
   };
@@ -672,7 +682,7 @@ test("a hung backend that starts late still reaches the breaker", async () => {
     backends: { [slow.id]: slow, [id]: hang },
     resolveOptions: () => ({
       ...resolveOptions(CTX, {}), enabledBackends: [slow.id, id], backends: { [slow.id]: {}, [id]: {} },
-      filters: {}, safeSearch: true, dedupStrategy: "url", concurrency: 1, backendTimeoutMs: 200,
+      filters: {}, safeSearch: true, dedupStrategy: "url", concurrency: 1, backendTimeoutMs: 400,
       language: "", recency: "any", cacheEnabled: false, breakerEnabled: true,
       breakerThreshold: 3, breakerCooldownMs: 60_000, historyEnabled: false,
     }),

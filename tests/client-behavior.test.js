@@ -131,6 +131,24 @@ test("save sends one batched set op and clears the staged text", async () => {
   assert.ok(snap.savedAt > 0, "a successful save records when it happened");
 });
 
+test("breaker number fields are posted as numbers and accept zero cooldown", async () => {
+  const { props, store, lastWrite } = bootCard({
+    settings: {
+      ok: true, writable: true,
+      value: { breakerThreshold: 3, breakerCooldownMs: 60000 },
+      base: {}, user: {}, revision: 1,
+    },
+  });
+  props.edit("breakerThreshold", "5");
+  props.edit("breakerCooldownMs", "0");
+  await props.save();
+  assert.deepEqual(lastWrite().ops, [
+    { op: "set", path: ["breakerThreshold"], value: 5 },
+    { op: "set", path: ["breakerCooldownMs"], value: 0 },
+  ]);
+  assert.deepEqual(store.getSnapshot().failedFields, [], "a valid numeric draft must not be rejected client-side");
+});
+
 test("a failed write keeps the staged text and reports the failure", async () => {
   const { props, store } = bootCard({ onWrite: () => ({ ok: false, code: "SETTINGS_CONFLICT" }) });
   props.edit("numResults", "3");

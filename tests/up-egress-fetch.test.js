@@ -5,7 +5,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import https from "node:https";
+import net from "node:net";
+import { readFileSync } from "node:fs";
 import { egressFetch } from "../lib/util/egress-fetch.js";
+
+const TLS_KEY = readFileSync(new URL("./fixtures/tls/key.pem", import.meta.url));
+const TLS_CERT = readFileSync(new URL("./fixtures/tls/cert.pem", import.meta.url));
 
 const SAVED = [
   "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy",
@@ -176,6 +182,99 @@ test("https target tunnels via CONNECT; proxy rejection surfaces as TypeError", 
     );
   } finally {
     proxy.close();
+    restoreEnv();
+  }
+});
+
+test("an invalid DSH_EGRESS_FORWARDER falls back to the proxy", async () => {
+  const proxy = http.createServer((req, res) => res.end("proxied"));
+  const proxyPort = await listen(proxy);
+  setEnv({
+    DSH_EGRESS_FORWARDER: "not a url",
+    HTTP_PROXY: `http://127.0.0.1:${proxyPort}`,
+    NO_PROXY: "",
+  });
+  try {
+    const res = await egressFetch("http://example.test/x");
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), "proxied");
+  } finally {
+    proxy.close();
+    restoreEnv();
+  }
+});
+
+test("an invalid request header rejects instead of crashing the process", { timeout: 5000 }, async () => {
+  const proxy = http.createServer();
+  const sockets = new Set();
+  proxy.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  proxy.on("connect", (req, socket) => {
+    socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+  });
+  const proxyPort = await listen(proxy);
+  setEnv({ HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`, NO_PROXY: "" });
+  const uncaught = [];
+  const onUncaught = (error) => uncaught.push(error);
+  process.on("uncaughtException", onUncaught);
+  try {
+    const pending = egressFetch("https://example.test/x", { headers: { "x-bad": "a\r\nb" } });
+    const deadline = new Promise((_, reject) => setTimeout(() => reject(new Error("did not reject")), 1000));
+    await assert.rejects(Promise.race([pending, deadline]), (error) => error instanceof TypeError);
+    assert.deepEqual(uncaught, [], "an invalid header must not escape as an uncaught exception");
+  } finally {
+    process.removeListener("uncaughtException", onUncaught);
+    for (const socket of sockets) socket.destroy();
+    proxy.close();
+    restoreEnv();
+  }
+});
+
+test("a stalled CONNECT body is aborted after the headers arrive", { timeout: 5000 }, async () => {
+  const tls = https.createServer({ key: TLS_KEY, cert: TLS_CERT }, (req, res) => {
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.write("chunk");
+    // Deliberately never end(): the origin holds the body open.
+  });
+  const tlsPort = await listen(tls);
+  const proxy = http.createServer();
+  const sockets = new Set();
+  proxy.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  proxy.on("connect", (req, socket) => {
+    const upstream = net.connect(tlsPort, "127.0.0.1", () => {
+      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      socket.pipe(upstream);
+      upstream.pipe(socket);
+    });
+    sockets.add(upstream);
+    upstream.on("close", () => sockets.delete(upstream));
+    upstream.on("error", () => socket.destroy());
+  });
+  const proxyPort = await listen(proxy);
+  setEnv({ HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`, NO_PROXY: "" });
+  const previousTls = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+  try {
+    const controller = new AbortController();
+    const res = await egressFetch("https://example.test/x", { signal: controller.signal });
+    assert.equal(res.status, 200);
+    controller.abort();
+    const startedAt = Date.now();
+    await assert.rejects(res.text(), (error) => error?.name === "AbortError" || /aborted/i.test(String(error?.message)));
+    assert.ok(Date.now() - startedAt < 1000, "the body must reject promptly after abort");
+  } finally {
+    if (previousTls === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    else process.env.NODE_TLS_REJECT_UNAUTHORIZED = previousTls;
+    for (const socket of sockets) socket.destroy();
+    tls.closeAllConnections?.();
+    proxy.closeAllConnections?.();
+    proxy.close();
+    tls.close();
     restoreEnv();
   }
 });

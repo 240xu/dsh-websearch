@@ -126,6 +126,7 @@ test("intranet, loopback and bare addresses are never sent to a third party", ()
     "http://localhost/x", "http://127.0.0.1/x", "http://10.1.2.3/x", "http://192.168.1.5/x",
     "http://172.20.0.1/x", "http://169.254.169.254/latest", "http://[::1]/x", "http://[fd00::1]/x",
     "http://nas/x", "http://printer.local/x", "http://box.internal/x", "http://8.8.8.8/x",
+    "http://app.localhost/x", "http://localhost./x", "http://api.localhost./x",
   ]) {
     assert.equal(isPublicFetchTarget(new URL(url)), false, `${url} must stay local`);
   }

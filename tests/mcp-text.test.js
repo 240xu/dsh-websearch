@@ -41,8 +41,7 @@ async function withServer(handler, fn) {
   }
 }
 
-test("mcpCall returns on the matching SSE frame without waiting for EOF", async () => {
-  const started = Date.now();
+test("mcpCall returns on the matching SSE frame without waiting for EOF", { timeout: 5000 }, async () => {
   await withServer((req, res) => {
     let body = "";
     req.on("data", (c) => body += c);
@@ -53,10 +52,18 @@ test("mcpCall returns on the matching SSE frame without waiting for EOF", async 
       // Intentionally keep the stream open; EOF must not be required.
     });
   }, async (url) => {
-    const result = await mcpCall(url, "search", { q: "x" }, {}, new AbortController().signal, { skipInitialize: true });
+    // The stream never ends, so returning at all proves EOF was not awaited.
+    // A wall-clock bound only measured scheduler load; aborting bounds a hang.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2000);
+    let result;
+    try {
+      result = await mcpCall(url, "search", { q: "x" }, {}, controller.signal, { skipInitialize: true });
+    } finally {
+      clearTimeout(timer);
+    }
     assert.equal(result.content[0].text, "early");
   });
-  assert.ok(Date.now() - started < 1000, "did not wait for the open SSE stream");
 });
 
 test("mcpCall rejects an initialize JSON-RPC error instead of caching a session", async () => {
@@ -96,6 +103,32 @@ test("mcpCall rejects a JSON null envelope as a WebError", async () => {
   });
 });
 
+test("a null or primitive JSON-RPC error is reported without a TypeError", async () => {
+  await withServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => body += c);
+    req.on("end", () => {
+      const parsed = (() => { try { return JSON.parse(body); } catch { return {}; } })();
+      if (parsed.method === "initialize") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: 1, error: null, result: {} }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: parsed.id, error: "server said no" }));
+    });
+  }, async (url) => {
+    await assert.rejects(
+      mcpCall(url, "search", {}, {}, new AbortController().signal),
+      /did not negotiate a protocol version/,
+    );
+    await assert.rejects(
+      mcpCall(url, "search", {}, {}, new AbortController().signal, { skipInitialize: true }),
+      /server said no/,
+    );
+  });
+});
+
 test("mcpCall streams through an HTTP proxy without waiting for EOF", async () => {
   const saved = { HTTP_PROXY: process.env.HTTP_PROXY, http_proxy: process.env.http_proxy, NO_PROXY: process.env.NO_PROXY, no_proxy: process.env.no_proxy, DSH_EGRESS_FORWARDER: process.env.DSH_EGRESS_FORWARDER };
   const proxy = http.createServer((req, res) => {
@@ -122,6 +155,44 @@ test("mcpCall streams through an HTTP proxy without waiting for EOF", async () =
     await new Promise((resolve) => proxy.close(resolve));
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
+});
+
+test("a rotated non-standard credential header starts a fresh MCP session", async () => {
+  let sessions = 0;
+  const seen = [];
+  await withServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => body += c);
+    req.on("end", () => {
+      const parsed = (() => { try { return JSON.parse(body); } catch { return {}; } })();
+      if (parsed.method === "initialize") {
+        sessions += 1;
+        res.writeHead(200, { "content-type": "application/json", "mcp-session-id": `s${sessions}` });
+        res.end(JSON.stringify({
+          jsonrpc: "2.0", id: 1,
+          result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "test", version: "1" } },
+        }));
+        return;
+      }
+      if (parsed.method === "notifications/initialized") {
+        res.writeHead(202);
+        res.end();
+        return;
+      }
+      seen.push({ key: req.headers["x-goog-api-key"], session: req.headers["mcp-session-id"] });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: parsed.id, result: { content: [{ type: "text", text: "ok" }] } }));
+    });
+  }, async (url) => {
+    const signal = new AbortController().signal;
+    await mcpCall(url, "search", {}, { "X-Goog-Api-Key": "KEY_A" }, signal);
+    await mcpCall(url, "search", {}, { "X-Goog-Api-Key": "KEY_A" }, signal);
+    await mcpCall(url, "search", {}, { "X-Goog-Api-Key": "KEY_B" }, signal);
+    assert.equal(sessions, 2, "a new credential header must initialize a new session");
+    const bCall = seen.at(-1);
+    assert.equal(bCall.key, "KEY_B");
+    assert.notEqual(bCall.session, "s1", "KEY_B must not reuse KEY_A's session");
+  });
 });
 
 test("mcpCall applies its own per-RPC deadline", async () => {

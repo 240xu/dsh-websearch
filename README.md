@@ -50,7 +50,7 @@ actually observed from this host is measured in [Choosing backends](#choosing-ba
 ### Recommended: DSH's own `dsh plugin` (not npm)
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.5   # pick your version / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.6   # pick your version / profile
 # then restart the DSH process (neither the JS modules nor the client bundle is hot-replaced)
 ```
 
@@ -69,7 +69,7 @@ the previous version" while the official registry already has the new one, the m
 3. switch source explicitly — `--registry` must come **after** the package name, where pnpm forwards it:
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.5 --registry=https://registry.npmjs.org
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.6 --registry=https://registry.npmjs.org
 ```
 
 `dsh plugin` is DSH's official install entry point. It calls pnpm internally, but adds what neither npm nor a bare
@@ -365,7 +365,7 @@ per account, so calls queue under that window rather than fail a search.
 holds the whole fan-out's tail. SearXNG fetches page 2 only in `thorough`/`deepCoverage` and only when internal
 multi-query is off (a 429/5xx on page 2 falls back to page 1 and cools 60 s; multi-instance failover always uses page 1).
 
-### Per-backend matrix (15 backends)
+### Per-backend matrix (16 backends)
 
 | backend | switch (on by default) | credential ref | endpoint override (profile-only) | model (profile-only) |
 |---|---|---|---|---|

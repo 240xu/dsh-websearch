@@ -1432,7 +1432,7 @@ index 0000000..c21270a
 +  return sources;
 +}
 diff --git a/lib/backends/searxng.js b/lib/backends/searxng.js
-index 97faf2e..be33378 100644
+index 97faf2e..16ebd7f 100644
 --- a/lib/backends/searxng.js
 +++ b/lib/backends/searxng.js
 @@ -4,15 +4,47 @@
@@ -1772,6 +1772,27 @@ index 97faf2e..be33378 100644
  
  /**
   * Parse SearXNG API response.
+@@ -108,12 +295,15 @@ export function parseSearxngResult(data, maxResults) {
+   
+   for (const item of results) {
+     if (sources.length >= maxResults) break;
+-    if (!item?.url) continue;
++    // A public instance can return 200 JSON with wrong field types; a throw
++    // here would classify the whole backend as a transport failure.
++    const url = typeof item?.url === "string" && /^https?:\/\//i.test(item.url) ? item.url : undefined;
++    if (url === undefined) continue;
+     sources.push({
+-      url: item.url,
+-      ...(item.title ? { title: item.title } : {}),
+-      ...(item.content ? { snippet: item.content.slice(0, 500) } : {}),
+-      ...(item.engine ? { sourceEngine: item.engine } : {}),
++      url,
++      ...(typeof item.title === "string" && item.title !== "" ? { title: item.title.slice(0, 300) } : {}),
++      ...(typeof item.content === "string" && item.content !== "" ? { snippet: item.content.slice(0, 500) } : {}),
++      ...(typeof item.engine === "string" && item.engine !== "" ? { sourceEngine: item.engine } : {}),
+     });
+   }
+   
 diff --git a/lib/backends/serper.js b/lib/backends/serper.js
 index 5913502..6b14da9 100644
 --- a/lib/backends/serper.js
@@ -2114,7 +2135,7 @@ index 7218312..8c9caa1 100644
  
  /**
 diff --git a/lib/cache.js b/lib/cache.js
-index 88dc8c3..f8f71ad 100644
+index 88dc8c3..f8457f7 100644
 --- a/lib/cache.js
 +++ b/lib/cache.js
 @@ -1,7 +1,7 @@
@@ -2259,7 +2280,7 @@ index 88dc8c3..f8f71ad 100644
        try { unlinkSync(entries[i].file); } catch { /* raced */ }
      }
    }
-@@ -110,25 +171,35 @@ export function createSearchCache({ dir, ttlMs = CACHE_DEFAULTS.ttlMs, maxEntrie
+@@ -110,25 +171,43 @@ export function createSearchCache({ dir, ttlMs = CACHE_DEFAULTS.ttlMs, maxEntrie
       * @returns {{ value: object, age: number } | null} age in seconds; null on miss/expiry
       */
      get(key, nowMs = Date.now()) {
@@ -2283,12 +2304,12 @@ index 88dc8c3..f8f71ad 100644
 +        // Corrupt/unreadable entry: drop it. A transient TTL error below must
 +        // NOT delete a valid entry, so it is outside this catch.
 +        try { unlinkSync(file); } catch { /* raced */ }
-+        return null;
-+      }
-+      if (!record || typeof record !== "object" || !record.value) {
-+        try { unlinkSync(file); } catch { /* raced */ }
          return null;
        }
++      if (!record || typeof record !== "object" || !record.value) {
++        try { unlinkSync(file); } catch { /* raced */ }
++        return null;
++      }
 +      let ttl;
 +      try { ttl = Math.max(0, Number(ttlOf()) || 0); } catch { return null; }
 +      const age = ageSeconds(record, nowMs);
@@ -2300,12 +2321,20 @@ index 88dc8c3..f8f71ad 100644
      set(key, value, nowMs = Date.now()) {
 +      // A zero TTL is "no-store": keep nothing, so a later settings change cannot
 +      // resurrect an entry that was never meant to be kept.
-+      if (ttlOf() <= 0) return false;
++      let ttl;
++      try {
++        ttl = Math.max(0, Number(ttlOf()) || 0);
++      } catch {
++        // A transient settings read must not turn a completed search into an
++        // error: the cache contract is best-effort.
++        return false;
++      }
++      if (ttl <= 0) return false;
 +      if (noStore()) return;
        try {
          ensureDir();
          atomicWrite(fileFor(key), JSON.stringify({ key, time: nowMs, value }));
-@@ -141,6 +212,7 @@ export function createSearchCache({ dir, ttlMs = CACHE_DEFAULTS.ttlMs, maxEntrie
+@@ -141,6 +220,7 @@ export function createSearchCache({ dir, ttlMs = CACHE_DEFAULTS.ttlMs, maxEntrie
      /** Drop every cached entry (best-effort). */
      clear() {
        try {
@@ -2314,7 +2343,7 @@ index 88dc8c3..f8f71ad 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..a0233f3 100644
+index 783cbe6..f2a65cc 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -8,11 +8,12 @@ window.__ModuleLoader__.load({
@@ -2331,7 +2360,7 @@ index 783cbe6..a0233f3 100644
  			{ id: "parallel", keyEnv: null, label: "Parallel (MCP, 免费)" },
  			{ id: "ddg", keyEnv: null, label: "DuckDuckGo (HTML)" },
  			{ id: "searxng", keyEnv: "SEARXNG_API_KEY", optionalKey: true, label: "SearXNG (元搜索)" },
-@@ -23,21 +24,61 @@ window.__ModuleLoader__.load({
+@@ -23,21 +24,64 @@ window.__ModuleLoader__.load({
  			{ id: "deepseek", keyEnv: "DEEPSEEK_API_KEY", label: "DeepSeek" },
  			{ id: "anthropic", keyEnv: "ANTHROPIC_API_KEY", label: "Anthropic" },
  			{ id: "openai", keyEnv: "OPENAI_API_KEY", label: "OpenAI" },
@@ -2356,7 +2385,10 @@ index 783cbe6..a0233f3 100644
 +		const SWITCH_BACKENDS = [{ id: "deepseekApi", field: "deepseekApiEnabled", metered: true }];
 +		/** Built-in backends the card knows how to count and pin. */
 +		const KNOWN_IDS = [...BACKENDS.map((b) => b.id), ...SWITCH_BACKENDS.map((b) => b.id)];
-+		const GLOBAL_FIELDS = ["numResults", "concurrency", "backendTimeoutMs", "cacheTtl", "timeSensitiveCacheTtl"];
++		// Numeric settings staged as text and coerced on save. Breaker fields
++		// belong here too: posting them as strings made the schema reject the
++		// whole batch, so the two advanced controls could never be saved.
++		const GLOBAL_FIELDS = ["numResults", "concurrency", "backendTimeoutMs", "cacheTtl", "timeSensitiveCacheTtl", "breakerThreshold", "breakerCooldownMs"];
  		/** Enum-valued settings (validated client-side, saved as strings). */
  		const SELECT_FIELDS = {
 +			intervention: ["official", "balanced", "thorough"],
@@ -2396,7 +2428,7 @@ index 783cbe6..a0233f3 100644
  			brave: "https://api-dashboard.search.brave.com/app/keys",
  			tavily: "https://app.tavily.com/home",
  			serper: "https://serper.dev/api-key",
-@@ -45,18 +86,41 @@ window.__ModuleLoader__.load({
+@@ -45,18 +89,41 @@ window.__ModuleLoader__.load({
  			deepseek: "https://platform.deepseek.com/api_keys",
  			anthropic: "https://console.anthropic.com/settings/keys",
  			openai: "https://platform.openai.com/api-keys",
@@ -2439,7 +2471,7 @@ index 783cbe6..a0233f3 100644
  			save: "保存",
  			discard: "放弃修改",
  			dirty: "有未保存修改",
-@@ -67,12 +131,30 @@ window.__ModuleLoader__.load({
+@@ -67,12 +134,30 @@ window.__ModuleLoader__.load({
  			overridden: "已自定义",
  			keyLabel: "{id} API Key",
  			getKey: "获取 Key ↗",
@@ -2472,7 +2504,7 @@ index 783cbe6..a0233f3 100644
  			shapingTitle: "结果策略",
  			recencyLabel: "时间范围",
  			langLabel: "搜索语言",
-@@ -90,22 +172,102 @@ window.__ModuleLoader__.load({
+@@ -90,22 +175,102 @@ window.__ModuleLoader__.load({
  			dedupTitle: "链接 + 标题（合并转载）",
  			langPlaceholder: "如 en、zh-CN，留空为默认",
  						envProvided: "环境变量提供",			readOnly: "只读，无需填写",			conflict: "设置已在其他端被修改，请重试",			keyFailed: "该 Key 保存失败",
@@ -2578,7 +2610,7 @@ index 783cbe6..a0233f3 100644
  			save: "Save",
  			discard: "Discard",
  			dirty: "Unsaved changes",
-@@ -116,12 +278,31 @@ window.__ModuleLoader__.load({
+@@ -116,12 +281,31 @@ window.__ModuleLoader__.load({
  			overridden: "customized",
  			keyLabel: "{id} API Key",
  			getKey: "Get key ↗",
@@ -2612,7 +2644,7 @@ index 783cbe6..a0233f3 100644
  			shapingTitle: "Result shaping",
  			recencyLabel: "Recency",
  			langLabel: "Language",
-@@ -142,15 +323,75 @@ window.__ModuleLoader__.load({
+@@ -142,15 +326,75 @@ window.__ModuleLoader__.load({
  			readOnly: "read-only, nothing to fill",
  			conflict: "Changed elsewhere - please retry",
  			keyFailed: "failed to save this key",
@@ -2691,7 +2723,7 @@ index 783cbe6..a0233f3 100644
  		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=\"dsh-websearch/card\"]") === null) {
  			const tag = document.createElement("style");
  			tag.dataset.plugin = "@240xu/dsh-websearch";
-@@ -188,17 +429,71 @@ window.__ModuleLoader__.load({
+@@ -188,17 +432,71 @@ window.__ModuleLoader__.load({
  					user: undefined,
  					revision: undefined,
  					mode: "routes",
@@ -2767,7 +2799,7 @@ index 783cbe6..a0233f3 100644
  					return;
  				}
  				this.store.set({
-@@ -208,21 +503,34 @@ window.__ModuleLoader__.load({
+@@ -208,21 +506,34 @@ window.__ModuleLoader__.load({
  					base: payload.base,
  					user: payload.user,
  					revision: payload.revision,
@@ -2807,7 +2839,7 @@ index 783cbe6..a0233f3 100644
  				const expectedRevision = this.store.getSnapshot().revision;
  				const response = await fetch("/api/unified-search/settings", {
  					method: "POST",
-@@ -236,17 +544,27 @@ window.__ModuleLoader__.load({
+@@ -236,17 +547,27 @@ window.__ModuleLoader__.load({
  				if (!response.ok || payload === undefined || payload.ok !== true) {
  					throw new Error(payload !== undefined && payload.error !== undefined ? String(payload.error) : "settings request failed (" + response.status + ")");
  				}
@@ -2835,7 +2867,7 @@ index 783cbe6..a0233f3 100644
  		class UnifiedSearchCardController {
  			constructor(scope, connection, remote) {
  				this.scope = scope;
-@@ -258,11 +576,32 @@ window.__ModuleLoader__.load({
+@@ -258,11 +579,32 @@ window.__ModuleLoader__.load({
  				this.saving = false;
  				this.failed = false;
  				this.conflict = false;
@@ -2869,7 +2901,7 @@ index 783cbe6..a0233f3 100644
  			}
  
  			sectionValue(field) {
-@@ -276,15 +615,37 @@ window.__ModuleLoader__.load({
+@@ -276,15 +618,37 @@ window.__ModuleLoader__.load({
  				return { text: staged.clear ? "" : staged.text, overridden: !staged.clear };
  			}
  
@@ -2907,7 +2939,7 @@ index 783cbe6..a0233f3 100644
  					savedAt: this.savedAt,
  					stagedText: (field) => {
  						const s = this.staged.get(field);
-@@ -292,59 +653,242 @@ window.__ModuleLoader__.load({
+@@ -292,59 +656,242 @@ window.__ModuleLoader__.load({
  					},
  					conflict: this.conflict,
  					failedKeys: [...this.failedKeys].map(([ref, reason]) => ({ ref, reason })),
@@ -3172,7 +3204,7 @@ index 783cbe6..a0233f3 100644
  					return;
  				}
  				throw new Error("credentials service unavailable");
-@@ -354,73 +898,188 @@ window.__ModuleLoader__.load({
+@@ -354,73 +901,188 @@ window.__ModuleLoader__.load({
  				for (const b of BACKENDS) if (b.keyEnv) this.readCredential(b.keyEnv);
  			}
  
@@ -3254,7 +3286,7 @@ index 783cbe6..a0233f3 100644
 +								cacheTtl: [0, 86400],
 +								timeSensitiveCacheTtl: [0, 86400],
 +								breakerThreshold: [1, 20],
-+								breakerCooldownMs: [1000, 3600000],
++								breakerCooldownMs: [0, 3600000],
  							};
 +							const STEP = { numResults: 1, concurrency: 1, backendTimeoutMs: 1000, cacheTtl: 30, timeSensitiveCacheTtl: 30, breakerThreshold: 1, breakerCooldownMs: 1000 };
  							const [lo, hi] = BOUNDS[field] ?? [-Infinity, Infinity];
@@ -3378,7 +3410,7 @@ index 783cbe6..a0233f3 100644
  			inject() {
  				// Slot contract: hooks.{name} must be an observable store; the renderer
  				// converts it into props.use{Name} (observableHook). Actions go top-level.
-@@ -431,12 +1090,15 @@ window.__ModuleLoader__.load({
+@@ -431,12 +1093,15 @@ window.__ModuleLoader__.load({
  					reset: (f) => this.reset(f),
  					editKey: (r, t) => this.editKey(r, t),
  					save: () => this.save(),
@@ -3396,7 +3428,7 @@ index 783cbe6..a0233f3 100644
  		function ToggleRow(props) {
  			const b = props.backend;
  			// The Host serves schema-resolved values, so defaults arrive materialized;
-@@ -444,16 +1106,94 @@ window.__ModuleLoader__.load({
+@@ -444,16 +1109,94 @@ window.__ModuleLoader__.load({
  			const checked = props.value === true;
  			// Status dot: green keyless-or-keyed, amber enabled-but-key-missing.
  			const needsKey = !!b.keyEnv && !b.optionalKey && !props.keyConfigured;
@@ -3499,7 +3531,7 @@ index 783cbe6..a0233f3 100644
  			] });
  		}
  
-@@ -463,6 +1203,11 @@ window.__ModuleLoader__.load({
+@@ -463,6 +1206,11 @@ window.__ModuleLoader__.load({
  				react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: props.label }) }),
  				react_jsx_runtime.jsx("select", {
  					className: "wsc-input",
@@ -3511,7 +3543,7 @@ index 783cbe6..a0233f3 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,171 +1217,676 @@ window.__ModuleLoader__.load({
+@@ -472,171 +1220,676 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -4312,7 +4344,7 @@ index 783cbe6..a0233f3 100644
  			] });
  		}
  
-@@ -646,7 +1896,12 @@ window.__ModuleLoader__.load({
+@@ -646,7 +1899,12 @@ window.__ModuleLoader__.load({
  		 * the 0.2.x line; the card binds whichever data source the build offers
  		 * (see selectBridge) and registers the section unconditionally.
  		 */
@@ -4326,7 +4358,7 @@ index 783cbe6..a0233f3 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -672,12 +1927,15 @@ window.__ModuleLoader__.load({
+@@ -672,12 +1930,15 @@ window.__ModuleLoader__.load({
  				ctx.get("connection"),
  				ctx.get("remote"),
  			);
@@ -4343,7 +4375,7 @@ index 783cbe6..a0233f3 100644
  				} catch (_noEventFace) { /* this build does not forward that event */ }
  			}
  			// Re-read when another client saves this namespace (settings document
-@@ -693,6 +1951,15 @@ window.__ModuleLoader__.load({
+@@ -693,6 +1954,15 @@ window.__ModuleLoader__.load({
  				locale: NS,
  				inject: () => controller.inject(),
  			}, UnifiedSearchSection));
@@ -4359,7 +4391,7 @@ index 783cbe6..a0233f3 100644
  			controller.refreshAllCredentials();
  
  			// Interop: devkit (and any third-party plugin) dispatches the window
-@@ -705,22 +1972,25 @@ window.__ModuleLoader__.load({
+@@ -705,22 +1975,25 @@ window.__ModuleLoader__.load({
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });
@@ -4545,10 +4577,10 @@ index 0000000..02df3d5
 +}
 diff --git a/lib/custom/inspect.js b/lib/custom/inspect.js
 new file mode 100644
-index 0000000..9dd79a2
+index 0000000..c9782ab
 --- /dev/null
 +++ b/lib/custom/inspect.js
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,274 @@
 +// custom/inspect.js — discover an MCP endpoint's contract before saving it.
 +//
 +// The custom-backend declaration used to ask for eleven fields, five of which
@@ -4561,7 +4593,7 @@ index 0000000..9dd79a2
 +// Everything here is pure with injected transports so it is testable offline.
 +
 +import { mcpCall, mcpListTools, mcpText } from "../util/mcp-client.js";
-+import { invalidEndpointReason, staticHeaders } from "./mcp.js";
++import { invalidEndpointReason, staticHeaders, readField } from "./mcp.js";
 +import { detectTextRecords } from "./text.js";
 +
 +const MAX_TOOLS = 64;
@@ -4653,7 +4685,15 @@ index 0000000..9dd79a2
 +  visit(payload, "", 0);
 +  if (candidates.length === 0) return undefined;
 +  candidates.sort((a, b) => b.score - a.score);
-+  return { path: candidates[0].path, items: candidates[0].items };
++  // A path through a nested array cannot be read back by readField, which
++  // only walks own properties. Reporting it made inspect claim a count the
++  // saved backend would never produce; skip such candidates instead.
++  for (const candidate of candidates) {
++    if (candidate.path === "" || readField(payload, candidate.path) !== undefined) {
++      return { path: candidate.path, items: candidate.items };
++    }
++  }
++  return undefined;
 +}
 +
 +/**
@@ -5657,7 +5697,7 @@ index dd15b37..fb23fee 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 549b13b..65ebcf3 100644
+index 549b13b..e03f7fb 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -5721,7 +5761,7 @@ index 549b13b..65ebcf3 100644
    exa: exaBackend,
    parallel: parallelBackend,
    ddg: ddgBackend,
-@@ -63,27 +80,68 @@ const BACKENDS = {
+@@ -63,27 +80,70 @@ const BACKENDS = {
    deepseek: deepseekBackend,
    anthropic: anthropicBackend,
    openai: openaiBackend,
@@ -5767,6 +5807,8 @@ index 549b13b..65ebcf3 100644
 +  firecrawl: "FIRECRAWL_API_KEY",
 +  tinyfish: "TINYFISH_API_KEY",
 +  perplexity: "PERPLEXITY_API_KEY",
++  // Optional: only sent to self-hosted instances that require a token.
++  searxng: "SEARXNG_API_KEY",
  };
  
 -/** Default base URLs. */
@@ -5794,7 +5836,7 @@ index 549b13b..65ebcf3 100644
    exa: "https://mcp.exa.ai/mcp",
    parallel: "https://search.parallel.ai/mcp",
    ddg: "https://html.duckduckgo.com/html/",
-@@ -91,10 +149,18 @@ const DEFAULT_BASE_URLS = {
+@@ -91,10 +151,18 @@ const DEFAULT_BASE_URLS = {
    brave: "https://api.search.brave.com/res/v1/web/search",
    tavily: "https://api.tavily.com/search",
    serper: "https://google.serper.dev/search",
@@ -5814,7 +5856,7 @@ index 549b13b..65ebcf3 100644
  };
  
  /** Env var that overrides the default backend sweep order / enabled set. */
-@@ -105,6 +171,7 @@ const DEFAULT_MODELS = {
+@@ -105,6 +173,7 @@ const DEFAULT_MODELS = {
    deepseek: "deepseek-v4-flash",
    anthropic: "claude-sonnet-4-6",
    openai: "gpt-4o",
@@ -5822,7 +5864,7 @@ index 549b13b..65ebcf3 100644
  };
  
  /**
-@@ -122,6 +189,13 @@ const DEFAULT_LABELS = {
+@@ -122,6 +191,13 @@ const DEFAULT_LABELS = {
    deepseek: "DeepSeek (原生 web_search, 需 Key)",
    anthropic: "Anthropic (Claude 原生 web_search, 需 Key)",
    openai: "OpenAI (Responses API web_search, 需 Key)",
@@ -5836,7 +5878,7 @@ index 549b13b..65ebcf3 100644
  };
  
  /**
-@@ -132,13 +206,20 @@ const DEFAULT_LABELS = {
+@@ -132,13 +208,20 @@ const DEFAULT_LABELS = {
   */
  export const Config = z.object({
    // Global
@@ -5862,7 +5904,7 @@ index 549b13b..65ebcf3 100644
    // v2.1 result shaping
    recency: z.union(["any", "day", "week", "month", "year"]).default("any")
      .description("时间范围过滤（映射到各后端原生参数；any=不过滤）"),
-@@ -146,12 +227,18 @@ export const Config = z.object({
+@@ -146,12 +229,18 @@ export const Config = z.object({
      .description("搜索语言（如 en、zh-CN；留空用各后端默认）"),
    safeSearch: z.boolean().default(true)
      .description("安全搜索（SearXNG / Brave 支持开关，其余后端忽略）"),
@@ -5883,7 +5925,7 @@ index 549b13b..65ebcf3 100644
  
    // v2.7.0 disk cache / circuit breaker / search history
    // W1 (fe-ui review): labels speak user language with a group prefix
-@@ -159,22 +246,33 @@ export const Config = z.object({
+@@ -159,22 +248,33 @@ export const Config = z.object({
    // spelled out (秒 / 毫秒) and grouping follows the field order below.
    cacheEnabled: z.boolean().default(true)
      .description("启用搜索结果缓存【缓存】：相同查询+过滤+条数在有效期内直接命中，不再请求后端"),
@@ -5922,7 +5964,7 @@ index 549b13b..65ebcf3 100644
  
    // Enable toggles (one per backend)
    enableExa: z.boolean().default(true).description(DEFAULT_LABELS.exa),
-@@ -188,26 +286,48 @@ export const Config = z.object({
+@@ -188,26 +288,48 @@ export const Config = z.object({
    enableDeepseek: z.boolean().default(false).description(DEFAULT_LABELS.deepseek),
    enableAnthropic: z.boolean().default(false).description(DEFAULT_LABELS.anthropic),
    enableOpenai: z.boolean().default(false).description(DEFAULT_LABELS.openai),
@@ -5979,7 +6021,7 @@ index 549b13b..65ebcf3 100644
    braveBaseURL: z.string().default(DEFAULT_BASE_URLS.brave)
      .description("Brave API 端点（默认官方；自托管/代理实例改此项）"),
    tavilyBaseURL: z.string().default(DEFAULT_BASE_URLS.tavily)
-@@ -218,12 +338,26 @@ export const Config = z.object({
+@@ -218,12 +340,26 @@ export const Config = z.object({
      .description("Mojeek API 端点（默认官方；自托管/代理实例改此项）"),
    searxngBaseURL: z.string().default(DEFAULT_BASE_URLS.searxng)
      .description("SearXNG API 端点（默认官方；自托管/代理实例改此项）"),
@@ -6006,7 +6048,7 @@ index 549b13b..65ebcf3 100644
  
    // Models
    deepseekModel: z.string().default(DEFAULT_MODELS.deepseek)
-@@ -232,9 +366,32 @@ export const Config = z.object({
+@@ -232,9 +368,32 @@ export const Config = z.object({
      .description("Anthropic 后端使用的模型名"),
    openaiModel: z.string().default(DEFAULT_MODELS.openai)
      .description("OpenAI 后端使用的模型名"),
@@ -6039,7 +6081,7 @@ index 549b13b..65ebcf3 100644
    // Legacy compatibility: explicit enabled-backend list overrides toggles
    enabledBackends: z.array(z.string())
      .description("显式启用后端列表（优先于上方开关；留空则用开关）"),
-@@ -258,8 +415,9 @@ Config.meta = { ...Config.meta, volatile: true };
+@@ -258,8 +417,9 @@ Config.meta = { ...Config.meta, volatile: true };
   * provides the field regardless.
   */
  const FIELD_LABELS = {
@@ -6050,7 +6092,7 @@ index 549b13b..65ebcf3 100644
    breakerEnabled: "后端熔断器",
    breakerThreshold: "熔断阈值（连续失败次数）",
    breakerCooldownMs: "熔断冷却时长（毫秒）",
-@@ -278,8 +436,105 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
+@@ -278,8 +438,105 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
   * serves its NEXT search with. Key resolution: credentialRef -> credentials
   * service -> env.
   */
@@ -6157,7 +6199,7 @@ index 549b13b..65ebcf3 100644
    let enabledBackends = [];
  
    if (config?.enabledBackends && config.enabledBackends.length > 0) {
-@@ -287,20 +542,13 @@ export function resolveOptions(ctx, config) {
+@@ -287,20 +544,13 @@ export function resolveOptions(ctx, config) {
    }
  
    if (enabledBackends.length === 0) {
@@ -6185,7 +6227,7 @@ index 549b13b..65ebcf3 100644
    }
  
    if (enabledBackends.length === 0) {
-@@ -316,57 +564,208 @@ export function resolveOptions(ctx, config) {
+@@ -316,57 +566,208 @@ export function resolveOptions(ctx, config) {
    if (enabledBackends.length === 0) {
      enabledBackends = [...DEFAULT_ENABLED];
    }
@@ -6414,7 +6456,7 @@ index 549b13b..65ebcf3 100644
      backends,
      ctx,
    };
-@@ -407,11 +806,28 @@ export function apply(ctx, config) {
+@@ -407,11 +808,28 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -6448,7 +6490,7 @@ index 549b13b..65ebcf3 100644
    });
  
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -433,10 +849,9 @@ export function apply(ctx, config) {
+@@ -433,10 +851,9 @@ export function apply(ctx, config) {
      ctx,
      resolveOptions: () => resolveOptions(ctx, current()),
      backends: BACKENDS,
@@ -6462,7 +6504,7 @@ index 549b13b..65ebcf3 100644
      history: {
        record: (entry) => {
          if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -447,6 +862,73 @@ export function apply(ctx, config) {
+@@ -447,6 +864,73 @@ export function apply(ctx, config) {
  
    ctx.web.registerSearchProvider(provider);
  
@@ -6536,7 +6578,7 @@ index 549b13b..65ebcf3 100644
    // Read-only health route: webServer is an optional, late-mounted host
    // service (same pattern as dsh-chat-import's panel routes). Headless / CI
    // profiles never mount it and the callback simply never runs. The route
-@@ -460,26 +942,71 @@ export function apply(ctx, config) {
+@@ -460,26 +944,71 @@ export function apply(ctx, config) {
          return undefined;
        }
      };
@@ -6975,7 +7017,7 @@ index 105fff8..6b5e1f2 100644
  
  /**
 diff --git a/lib/provider.js b/lib/provider.js
-index 744917e..37d348c 100644
+index 744917e..769abd0 100644
 --- a/lib/provider.js
 +++ b/lib/provider.js
 @@ -12,32 +12,42 @@
@@ -7175,7 +7217,7 @@ index 744917e..37d348c 100644
    return { collected, mergedContent, hardAborted, hardError, failures };
  }
  
-@@ -160,9 +242,53 @@ function collectFanoutResults(results, eligible, signal) {
+@@ -160,18 +242,146 @@ function collectFanoutResults(results, eligible, signal) {
   * @param {Function} deps.resolveOptions  () => resolved options snapshot
   * @param {object} deps.backends     keyed backend registry
   */
@@ -7206,17 +7248,71 @@ index 744917e..37d348c 100644
 +}
 +
 +/** Drop non-ISO publisher dates and normalize the rest to UTC ISO-8601. */
++const SOURCE_TITLE_MAX = 300;
++const SOURCE_TEXT_MAX = 800;
++const SOURCE_DATE_MAX = 40;
++
++/**
++ * One line of model-visible source metadata. Backend titles/snippets are
++ * untrusted: newlines would forge extra source lines, and `](` would forge a
++ * markdown link inside the label the host renders verbatim.
++ * @param {unknown} value
++ * @param {number} limit
++ * @returns {string|undefined}
++ */
++function sanitizeSourceText(value, limit) {
++  if (typeof value !== "string") return undefined;
++  const cleaned = value
++    .replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ")
++    .replace(/\s+/g, " ")
++    .trim()
++    .replace(/\]\(/g, "] (");
++  return cleaned === "" ? undefined : cleaned.slice(0, limit);
++}
++
++/**
++ * Re-encode characters that would break the host's `[label](url)` rendering.
++ * @param {unknown} value
++ * @returns {string|undefined}
++ */
++function sanitizeSourceUrl(value) {
++  try {
++    // encodeURIComponent leaves parentheses intact; the host wraps the URL
++    // in a markdown destination, so they must be percent-encoded explicitly.
++    return new URL(String(value)).toString()
++      .replace(/[()\s]/g, (ch) => (ch === "(" ? "%28" : ch === ")" ? "%29" : "%20"));
++  } catch {
++    return undefined;
++  }
++}
++
 +function finalizeSources(sources) {
 +  return sources.map((source) => {
++    const url = sanitizeSourceUrl(source.url);
++    if (url === undefined) return undefined;
++    const out = { ...source, url };
++    for (const [field, limit] of [["title", SOURCE_TITLE_MAX], ["snippet", SOURCE_TEXT_MAX], ["summary", SOURCE_TEXT_MAX]]) {
++      const value = sanitizeSourceText(source[field], limit);
++      if (value === undefined) delete out[field];
++      else out[field] = value;
++    }
 +    const iso = isoPublishedAt(source.publishedAt);
-+    if (iso !== undefined) return { ...source, publishedAt: iso };
-+    if (source.publishedAt === undefined) return source;
-+    const { publishedAt: _ignored, ...rest } = source;
-+    return rest;
-+  });
++    if (iso !== undefined && iso.length <= SOURCE_DATE_MAX) out.publishedAt = iso;
++    else delete out.publishedAt;
++    return out;
++  }).filter((source) => source !== undefined);
 +}
 +
  export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cache, history }) {
++  // Custom MCP backends are implementation objects carried in the resolved
++  // options map, not entries in the static built-in registry. Both shapes
++  // must be searched, counted and health-reported through one lookup.
++  const backendFor = (id, opts) => {
++    const builtin = backends[id];
++    if (builtin !== undefined) return builtin;
++    const custom = opts?.backends?.[id];
++    return custom !== undefined && typeof custom.search === "function" ? custom : undefined;
++  };
    return {
      id: PROVIDER_ID,
 +    // Official provider pickers render these; the title names the plugin so
@@ -7229,11 +7325,12 @@ index 744917e..37d348c 100644
  
      available() {
        const opts = resolveOptions();
-@@ -171,7 +297,37 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
-         const be = backends[id];
-         if (!be) continue;
-         const beOpts = opts.backends?.[id] ?? {};
--        if (be.available(beOpts)) return true;
+       // Provider is usable iff at least one enabled backend is available.
+       for (const id of opts.enabledBackends) {
+-        const be = backends[id];
++        const be = backendFor(id, opts);
++        if (!be) continue;
++        const beOpts = opts.backends?.[id] ?? {};
 +        if (be.available(beOpts) === true) return true;
 +      }
 +      return false;
@@ -7251,9 +7348,10 @@ index 744917e..37d348c 100644
 +    async ready(llmProvider) {
 +      const opts = resolveOptions();
 +      for (const id of opts.enabledBackends) {
-+        const be = backends[id];
-+        if (!be) continue;
-+        const beOpts = opts.backends?.[id] ?? {};
++        const be = backendFor(id, opts);
+         if (!be) continue;
+         const beOpts = opts.backends?.[id] ?? {};
+-        if (be.available(beOpts)) return true;
 +        if (be.available(beOpts) !== true) continue;
 +        if (beOpts.requiresKey !== true) return true;
 +        // A backend whose credential the host authorizes for it (DeepSeek's
@@ -7268,7 +7366,7 @@ index 744917e..37d348c 100644
        }
        return false;
      },
-@@ -187,69 +343,139 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -187,69 +397,139 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
      async search(request, signal) {
        throwIfSearchAborted(signal);
        const opts = resolveOptions();
@@ -7443,7 +7541,16 @@ index 744917e..37d348c 100644
            return {
              sources: safeSources,
              ...(hitContent !== undefined ? { content: hitContent } : {}),
-@@ -279,22 +505,66 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -271,7 +551,7 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+       const nowMs = Date.now();
+       const candidates = [];
+       for (const id of opts.enabledBackends) {
+-        const be = backends[id];
++        const be = backendFor(id, opts);
+         if (!be) continue;
+         const beOpts = opts.backends?.[id] ?? {};
+         const avail = be.available(beOpts);
+@@ -279,22 +559,66 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          candidates.push({ id, backend: be, beOpts });
        }
        const cooled = new Map();
@@ -7506,7 +7613,7 @@ index 744917e..37d348c 100644
  
        if (eligible.length === 0) {
 +        recordHistory(history, request?.query, 0, 0, candidates.length);
-+        const registered = (opts.enabledBackends ?? []).filter((id) => backends[id] !== undefined).length;
++        const registered = (opts.enabledBackends ?? []).filter((id) => backendFor(id, opts) !== undefined).length;
          throw new WebError(
 -          "unified search: no enabled backend is available (configure a backend or set an API key)",
 +          registered === 0
@@ -7515,7 +7622,7 @@ index 744917e..37d348c 100644
            "WEB_PROVIDER_UNAVAILABLE",
          );
        }
-@@ -302,8 +572,12 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -302,8 +626,12 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        // Run ONE query variant through the full fan-out: breaker-aware backend
        // execution under the per-variant limiter, then PHASE 1 collect. The
        // internal abort/timeout semantics are unchanged from v2.7.
@@ -7529,7 +7636,7 @@ index 744917e..37d348c 100644
          const limit = createLimiter(concurrency);
          const runBackend = ({ id, backend, beOpts, hooks }) => {
            const startedAtMs = Date.now();
-@@ -311,50 +585,136 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -311,50 +639,136 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            // Enforce http(s); plain http only for private hosts (self-hosted SearXNG).
            // Reject embedded credentials. Failure is a per-backend soft error.
            if (beOpts.baseURL !== undefined) {
@@ -7691,7 +7798,7 @@ index 744917e..37d348c 100644
              const hooks = {
                recordRequest: (req) => recordBackendRequest(ctx, id, req),
                recordOutcome: (out) => recordBackendOutcome(ctx, id, out),
-@@ -363,8 +723,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -363,8 +777,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            }),
          );
          throwIfSearchAborted(signal);
@@ -7702,7 +7809,7 @@ index 744917e..37d348c 100644
        };
  
        // Fan out per variant (sequential — the limiter already parallelizes
-@@ -372,22 +732,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -372,22 +786,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        const perVariant = [];
        const allTelemetry = [];
        const allFailures = [];
@@ -7802,7 +7909,7 @@ index 744917e..37d348c 100644
          // PHASE 2 dedupe / PHASE 3 rerank (per variant list, pre-fusion).
          const strategy = opts.dedupStrategy === "url+title" ? "url+title" : "url";
          const deduped = dedupeSources(fold.collected, strategy);
-@@ -395,58 +828,135 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -395,58 +882,135 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          perVariant.push({ query: variantQuery, ordered, mergedContent: fold.mergedContent });
        }
  
@@ -7964,7 +8071,7 @@ index 744917e..37d348c 100644
          };
        }
  
-@@ -454,20 +964,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -454,20 +1018,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        // 过滤后为空）时，原实现无条件落入下面的 throw，模型端拿到
        // `all enabled backends failed (0) - `（detail 空、计数自相矛盾），且丢弃已
        // 拿到的 mergedContent（如 Tavily 直答）。成功即空 → 正常返回空结果。
@@ -7999,7 +8106,7 @@ index 744917e..37d348c 100644
          return {
            sources: [],
            ...(emptyContent !== undefined ? { content: emptyContent } : {}),
-@@ -475,21 +990,51 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -475,21 +1044,51 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          };
        }
  
@@ -8315,7 +8422,7 @@ index 6113acd..064093f 100644
          firstSeen.set(key, item);
          order.push(key);
 diff --git a/lib/settings-api.js b/lib/settings-api.js
-index 7765df5..c2d8403 100644
+index 7765df5..9e569f7 100644
 --- a/lib/settings-api.js
 +++ b/lib/settings-api.js
 @@ -32,17 +32,12 @@
@@ -8388,7 +8495,7 @@ index 7765df5..c2d8403 100644
  function describe(deps) {
    const settings = typeof deps.getSettings === "function" ? deps.getSettings() : undefined;
    if (settings === undefined || settings === null || typeof settings.describe !== "function") {
-@@ -109,6 +109,15 @@ function describe(deps) {
+@@ -109,30 +109,38 @@ function describe(deps) {
    }
    const view = findNamespace(descriptors);
    if (view === undefined) return { ok: false, writable: false, reason: "namespace-not-found" };
@@ -8404,7 +8511,12 @@ index 7765df5..c2d8403 100644
    return {
      ok: true,
      namespace: view.ns,
-@@ -118,21 +127,18 @@ function describe(deps) {
+-    writable: true,
++    // A read-only seam must render the card read-only; the old hardcoded true
++    // let controls stay editable and only failed after a write attempt.
++    writable: settings.writable !== false,
+     applies: view.applies,
+     revision: view.revision,
      value: view.value,
      base: view.base,
      user: view.user,
@@ -8432,7 +8544,15 @@ index 7765df5..c2d8403 100644
  }
  
  async function write(req, res, deps) {
-@@ -166,6 +172,24 @@ async function write(req, res, deps) {
+@@ -162,10 +170,32 @@ async function write(req, res, deps) {
+     sendJson(res, 503, { ok: false, error: "settings service unavailable" });
+     return;
+   }
++  if (settings.writable === false) {
++    sendJson(res, 403, { ok: false, error: "settings provider is read-only" });
++    return;
++  }
+   const config = typeof deps.getConfig === "function" ? deps.getConfig() : undefined;
    const fields = config !== undefined && config !== null && config.dict !== undefined && config.dict !== null
      ? config.dict
      : {};
@@ -8457,7 +8577,7 @@ index 7765df5..c2d8403 100644
    const ops = [];
    for (const raw of wanted) {
      const parsed = validateOp(raw, fields);
-@@ -175,12 +199,6 @@ async function write(req, res, deps) {
+@@ -175,12 +205,6 @@ async function write(req, res, deps) {
      }
      ops.push(parsed);
    }
@@ -8470,7 +8590,7 @@ index 7765df5..c2d8403 100644
    try {
      await settings.mutate(view.ns, ops, expected);
    } catch (err) {
-@@ -248,19 +266,29 @@ function readBody(req) {
+@@ -248,19 +272,29 @@ function readBody(req) {
    return new Promise((resolveBody, rejectBody) => {
      const chunks = [];
      let size = 0;
@@ -8976,10 +9096,10 @@ index 0000000..a7f7391
 +  return text.replace(/\s+/g, " ").trim();
 +}
 diff --git a/lib/util/egress-fetch.js b/lib/util/egress-fetch.js
-index 867902a..21a8c09 100644
+index 867902a..e712d5d 100644
 --- a/lib/util/egress-fetch.js
 +++ b/lib/util/egress-fetch.js
-@@ -10,20 +10,180 @@
+@@ -10,20 +10,189 @@
  //
  // When no matching proxy env is set, or the target host sits in NO_PROXY, it
  // defers to the native fetch, so behavior everywhere else is unchanged.
@@ -9133,8 +9253,8 @@ index 867902a..21a8c09 100644
 +  socket.setTimeout(2000, () => settle(false));
 +  socket.once("connect", () => settle(true));
 +  socket.once("error", () => settle(false));
- }
- 
++}
++
 +/** Resolve the TLS-egress forwarder for a request target (NO_PROXY aware). */
 +function forwarderFor(url) {
 +  let target;
@@ -9147,6 +9267,15 @@ index 867902a..21a8c09 100644
 +  const env = process.env;
 +  const endpoint = env.DSH_EGRESS_FORWARDER;
 +  if (endpoint === undefined || endpoint === "") return undefined;
++  // The sidecar is optional; a malformed endpoint must keep the proxy/native
++  // path usable instead of failing every request with "Invalid URL".
++  let endpointURL;
++  try {
++    endpointURL = new URL(endpoint);
++  } catch {
++    return undefined;
++  }
++  if (endpointURL.protocol !== "http:" && endpointURL.protocol !== "https:") return undefined;
 +  if (inNoProxy(target, env.NO_PROXY || env.no_proxy)) return undefined;
 +  if (hostProxyFor(target, env.DSH_EGRESS_HOST_PROXY) !== undefined) return undefined;
 +  // The sidecar is an OPTIONAL accelerator. A configured-yet-dead endpoint
@@ -9158,13 +9287,13 @@ index 867902a..21a8c09 100644
 +  const proxy = env.DSH_EGRESS_FORWARDER_PROXY
 +    || env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy || "";
 +  return { endpoint, proxy: proxy === "" ? undefined : proxy };
-+}
-+
+ }
+ 
 +
  /** Resolve the proxy URL for a request target (NO_PROXY aware). */
  function proxyFor(url) {
    let target;
-@@ -34,18 +194,49 @@ function proxyFor(url) {
+@@ -34,18 +203,49 @@ function proxyFor(url) {
    }
    if (target.protocol !== "https:" && target.protocol !== "http:") return undefined;
    const env = process.env;
@@ -9216,7 +9345,7 @@ index 867902a..21a8c09 100644
    const port = target.port !== "" ? target.port : target.protocol === "https:" ? "443" : "80";
    for (const piece of String(raw).split(",")) {
      const item = piece.trim().toLowerCase();
-@@ -61,6 +252,10 @@ function inNoProxy(target, raw) {
+@@ -61,6 +261,10 @@ function inNoProxy(target, raw) {
  }
  
  function splitHostPort(item) {
@@ -9227,7 +9356,7 @@ index 867902a..21a8c09 100644
    if (item.startsWith("[")) {
      const close = item.indexOf("]");
      if (close === -1) return [item.replace(/^\[/, ""), ""];
-@@ -95,6 +290,12 @@ async function tunneledFetch(url, init, proxy, depth) {
+@@ -95,6 +299,12 @@ async function tunneledFetch(url, init, proxy, depth) {
          await drain(response);
          throw new TypeError(`fetch failed: redirect mode is set to error (${response.status})`);
        }
@@ -9240,7 +9369,7 @@ index 867902a..21a8c09 100644
        if (init.redirect !== "manual" && depth < MAX_REDIRECTS) {
          const next = new URL(location, target);
          const dropBody = response.status === 303
-@@ -103,13 +304,112 @@ async function tunneledFetch(url, init, proxy, depth) {
+@@ -103,13 +313,112 @@ async function tunneledFetch(url, init, proxy, depth) {
            ? { ...init, method: "GET", body: undefined, headers: withoutBodyHeaders(init.headers) }
            : { ...init };
          await drain(response);
@@ -9354,7 +9483,7 @@ index 867902a..21a8c09 100644
  /* ------------------------------------------------------------------ */
  /* transports                                                          */
  /* ------------------------------------------------------------------ */
-@@ -148,7 +448,7 @@ function httpsViaConnect(target, proxyUrl, method, headers, body, signal) {
+@@ -148,7 +457,7 @@ function httpsViaConnect(target, proxyUrl, method, headers, body, signal) {
      const proxyAuth = basicProxyAuth(proxy);
      if (proxyAuth !== undefined) connectHeaders["proxy-authorization"] = proxyAuth;
      const connectReq = http.request({
@@ -9363,10 +9492,18 @@ index 867902a..21a8c09 100644
        port: proxy.port !== "" ? Number(proxy.port) : 80,
        method: "CONNECT",
        path: `${target.hostname}:${port}`,
-@@ -167,18 +467,31 @@ function httpsViaConnect(target, proxyUrl, method, headers, body, signal) {
+@@ -167,18 +476,42 @@ function httpsViaConnect(target, proxyUrl, method, headers, body, signal) {
          fail(new TypeError(`fetch failed: proxy CONNECT rejected with ${connectRes.statusCode}`));
          return;
        }
+-      const request = https.request({
+-        socket,
+-        agent: false,
+-        servername: target.hostname,
+-        method,
+-        path: pathWithQuery(target),
+-        headers,
+-      });
 +      // normalizeHeaders() strips Host
 +      // (see below). For a request tunnelled through CONNECT, Node's
 +      // https.request() then synthesises a Host from options.host — which is
@@ -9378,16 +9515,25 @@ index 867902a..21a8c09 100644
 +      // so both proxy paths send an explicit, port-qualified Host. Node
 +      // auto-synthesises a non-port-qualified Host under { socket }, which
 +      // the upstream proxy rejects; target.host carries the authority form.
-       const request = https.request({
-         socket,
-         agent: false,
--        servername: target.hostname,
-+        servername: bareHost(target.hostname),
-         method,
-         path: pathWithQuery(target),
--        headers,
-+        headers: { ...headers, host: headers.host ?? target.host },
-       });
++      let request;
++      try {
++        request = https.request({
++          socket,
++          agent: false,
++          servername: bareHost(target.hostname),
++          method,
++          path: pathWithQuery(target),
++          headers: { ...headers, host: headers.host ?? target.host },
++          // Headers are validated synchronously here; without `signal` the
++          // caller's deadline also stopped at the response headers, so a body
++          // that stalled after headers hung forever.
++          signal,
++        });
++      } catch (error) {
++        socket.destroy();
++        fail(new TypeError(`fetch failed: ${sanitize(error)}`, { cause: error }));
++        return;
++      }
        open.push(request);
        request.on("error", (error) => fail(new TypeError(`fetch failed: ${sanitize(error)}`, { cause: error })));
        request.on("response", (res) => {
@@ -9398,7 +9544,7 @@ index 867902a..21a8c09 100644
        });
        if (signal?.aborted === true) {
          request.destroy();
-@@ -195,7 +508,7 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
+@@ -195,7 +528,7 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
    const proxy = new URL(proxyUrl);
    return new Promise((resolve, reject) => {
      const request = http.request({
@@ -9407,7 +9553,7 @@ index 867902a..21a8c09 100644
        port: proxy.port !== "" ? Number(proxy.port) : 80,
        method,
        path: target.href,
-@@ -212,11 +525,10 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
+@@ -212,11 +545,10 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
      if (proxyAuth !== undefined) request.setHeader("proxy-authorization", proxyAuth);
      request.on("error", (error) => fail(new TypeError(`fetch failed: ${sanitize(error)}`, { cause: error })));
      request.on("response", (res) => {
@@ -9423,7 +9569,7 @@ index 867902a..21a8c09 100644
      });
      if (signal?.aborted === true) {
        request.destroy();
-@@ -231,21 +543,60 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
+@@ -231,21 +563,60 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
  /* plumbing                                                            */
  /* ------------------------------------------------------------------ */
  
@@ -9498,7 +9644,7 @@ index 867902a..21a8c09 100644
  }
  
  function headersFromRaw(res) {
-@@ -273,6 +624,12 @@ function normalizeHeaders(raw) {
+@@ -273,6 +644,12 @@ function normalizeHeaders(raw) {
        if (value !== undefined) headers[String(key).toLowerCase()] = String(value);
      }
    }
@@ -9511,7 +9657,7 @@ index 867902a..21a8c09 100644
    delete headers["host"];
    return headers;
  }
-@@ -324,9 +681,20 @@ function abortReason(signal) {
+@@ -324,9 +701,20 @@ function abortReason(signal) {
    return signal?.reason !== undefined ? signal.reason : new DOMException("This operation was aborted", "AbortError");
  }
  
@@ -9686,13 +9832,14 @@ index ee2a966..3f3d94f 100644
      else if (typeof logger.debug === "function") logger.debug(line);
    } catch {
 diff --git a/lib/util/mcp-client.js b/lib/util/mcp-client.js
-index bde2d28..31561d1 100644
+index bde2d28..d52c19b 100644
 --- a/lib/util/mcp-client.js
 +++ b/lib/util/mcp-client.js
-@@ -6,25 +6,44 @@
+@@ -6,25 +6,47 @@
   */
  
  import { WebError } from "@deepseek-ai/dsh-web";
++import { createHash } from "node:crypto";
 +import { webErrorFromResponse } from "./web-error.js";
  import { egressFetch } from "./egress-fetch.js";
 +import { describeError } from "./describe-error.js";
@@ -9705,16 +9852,18 @@ index bde2d28..31561d1 100644
 +const SESSION_CACHE_MAX = 64;
  
 -/** Per-URL session cache: { sessionId, initializedAt } */
-+/** Session cache keyed by URL + stable auth-header digest. A session bound to
-+ * one credential must never be reused after the key rotates (65 号 N4). */
++/** Session cache keyed by URL + a digest of every forwarded header. A session
++ * bound to one credential must never be reused after the key rotates (65 号 N4);
++ * restricting the digest to three header names missed connectors that
++ * authenticate with another header (e.g. `X-Goog-Api-Key`). */
  const sessionCache = new Map();
 +function sessionCacheKey(url, extraHeaders) {
-+  const auth = Object.entries(extraHeaders ?? {})
-+    .filter(([k]) => /^(authorization|x-api-key|x-tinyfish-access-mode)$/i.test(k))
-+    .sort(([a], [b]) => a.localeCompare(b))
-+    .map(([k, v]) => `${k.toLowerCase()}:${String(v)}`)
++  const headers = Object.entries(extraHeaders ?? {})
++    .map(([k, v]) => `${String(k).toLowerCase()}:${String(v)}`)
++    .sort()
 +    .join("|");
-+  return `${url}\0${auth}`;
++  const digest = createHash("sha256").update(headers).digest("hex").slice(0, 24);
++  return `${url}\0${digest}`;
 +}
  
  /**
@@ -9739,7 +9888,7 @@ index bde2d28..31561d1 100644
      return cached.sessionId;
    }
  
-@@ -48,6 +67,7 @@ async function ensureSession(url, signal) {
+@@ -48,6 +70,7 @@ async function ensureSession(url, signal) {
          "Content-Type": "application/json",
          "Accept": "application/json, text/event-stream",
          "User-Agent": UA,
@@ -9747,7 +9896,7 @@ index bde2d28..31561d1 100644
        },
        body: JSON.stringify(initBody),
        signal,
-@@ -55,12 +75,28 @@ async function ensureSession(url, signal) {
+@@ -55,12 +78,31 @@ async function ensureSession(url, signal) {
      });
    } catch (error) {
      if (signal?.aborted) throw error;
@@ -9769,8 +9918,11 @@ index bde2d28..31561d1 100644
 +  if (initEnvelope === null || typeof initEnvelope !== "object") {
 +    throw new WebError("MCP initialize returned an invalid envelope", "WEB_PROVIDER_ERROR");
 +  }
-+  if (initEnvelope.error !== undefined) {
-+    throw new WebError("MCP initialize error " + initEnvelope.error.code + ": " + initEnvelope.error.message, "WEB_PROVIDER_ERROR");
++  if (initEnvelope.error !== undefined && initEnvelope.error !== null) {
++    const error = initEnvelope.error;
++    const code = typeof error === "object" && Number.isFinite(error.code) ? error.code : "unknown";
++    const message = typeof error === "object" ? String(error.message ?? "") : String(error);
++    throw new WebError(`MCP initialize error ${code}: ${message || "unknown error"}`, "WEB_PROVIDER_ERROR");
 +  }
 +  const negotiated = initEnvelope.result?.protocolVersion;
 +  if (typeof negotiated !== "string" || negotiated.length === 0) {
@@ -9778,7 +9930,7 @@ index bde2d28..31561d1 100644
    }
  
    // Extract Mcp-Session-Id from response headers. Stateless MCP servers may
-@@ -80,8 +116,10 @@ async function ensureSession(url, signal) {
+@@ -80,8 +122,10 @@ async function ensureSession(url, signal) {
        method: "POST",
        headers: {
          "Content-Type": "application/json",
@@ -9789,7 +9941,7 @@ index bde2d28..31561d1 100644
        },
        body: JSON.stringify(notifyBody),
        signal,
-@@ -95,50 +133,165 @@ async function ensureSession(url, signal) {
+@@ -95,50 +139,165 @@ async function ensureSession(url, signal) {
      // Ignore other errors for notification
    }
  
@@ -9983,7 +10135,7 @@ index bde2d28..31561d1 100644
  }
  
  /**
-@@ -148,14 +301,32 @@ export function invalidateSession(url) {
+@@ -148,14 +307,32 @@ export function invalidateSession(url) {
   * @param {object} args - Tool arguments
   * @param {object} extraHeaders - Additional headers
   * @param {AbortSignal} signal - Abort signal
@@ -10019,7 +10171,7 @@ index bde2d28..31561d1 100644
      method: "tools/call",
      params: { name: toolName, arguments: args },
    };
-@@ -167,53 +338,63 @@ export async function mcpCall(url, toolName, args, extraHeaders = {}, signal) {
+@@ -167,55 +344,68 @@ export async function mcpCall(url, toolName, args, extraHeaders = {}, signal) {
        headers: {
          "Content-Type": "application/json",
          "Accept": "application/json, text/event-stream",
@@ -10087,13 +10239,20 @@ index bde2d28..31561d1 100644
 -  const envelope = parseEnvelope(text, callBody.id);
 +  const envelope = await readEnvelope(response, callBody.id);
  
+-  if (envelope.error) {
+-    throw new WebError(`MCP error ${envelope.error.code}: ${envelope.error.message}`, "WEB_PROVIDER_ERROR");
 +  if (envelope === null || typeof envelope !== "object") {
 +    throw new WebError("MCP: invalid response envelope", "WEB_PROVIDER_ERROR");
 +  }
-   if (envelope.error) {
-     throw new WebError(`MCP error ${envelope.error.code}: ${envelope.error.message}`, "WEB_PROVIDER_ERROR");
++  if (envelope.error !== undefined && envelope.error !== null) {
++    const error = envelope.error;
++    const code = typeof error === "object" && Number.isFinite(error.code) ? error.code : "unknown";
++    const message = typeof error === "object" ? String(error.message ?? "") : String(error);
++    throw new WebError(`MCP error ${code}: ${message || "unknown error"}`, "WEB_PROVIDER_ERROR");
    }
-@@ -225,6 +406,62 @@ export async function mcpCall(url, toolName, args, extraHeaders = {}, signal) {
+ 
+   if (!envelope.result) {
+@@ -225,6 +415,62 @@ export async function mcpCall(url, toolName, args, extraHeaders = {}, signal) {
    return envelope.result;
  }
  
@@ -10156,6 +10315,11 @@ index bde2d28..31561d1 100644
  // Re-export abort helpers for convenience
  export { 
    isAbortedWebError,
+@@ -232,4 +478,3 @@ export {
+   throwIfSearchAborted,
+   maybeAbortError,
+ } from "./abort.js";
+-
 diff --git a/lib/util/namespace.js b/lib/util/namespace.js
 new file mode 100644
 index 0000000..39f42d5
@@ -10192,10 +10356,10 @@ index 0000000..39f42d5
 +}
 diff --git a/lib/util/public-host.js b/lib/util/public-host.js
 new file mode 100644
-index 0000000..3c3c079
+index 0000000..71b51a1
 --- /dev/null
 +++ b/lib/util/public-host.js
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,36 @@
 +/**
 + * May this URL be handed to a third party?
 + *
@@ -10227,6 +10391,7 @@ index 0000000..3c3c079
 +  if (url.protocol !== "http:" && url.protocol !== "https:") return false;
 +  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.+$/, "");
 +  if (host === "" || !host.includes(".")) return false;
++  if (host === "localhost" || host.endsWith(".localhost")) return false;
 +  if (PRIVATE_HOST_RE.test(host) || PRIVATE_SUFFIX_RE.test(host)) return false;
 +  if (/^[0-9.]+$/.test(host) || host.includes(":")) return false;
 +  return true;
@@ -10604,10 +10769,10 @@ index 0000000..16d232f
 +}
 diff --git a/lib/web-fetch.js b/lib/web-fetch.js
 new file mode 100644
-index 0000000..cb05dfd
+index 0000000..2183cc4
 --- /dev/null
 +++ b/lib/web-fetch.js
-@@ -0,0 +1,541 @@
+@@ -0,0 +1,594 @@
 +// web-fetch.js — an anonymous HTTP(S) `WebFetchProvider` over the plugin's
 +// egress transport (`util/egress-fetch.js`), registered with
 +// `ctx.web.registerFetchProvider`.
@@ -10667,12 +10832,32 @@ index 0000000..cb05dfd
 +    throw new WebError("credentials in URLs are not allowed", "WEB_BLOCKED_URL");
 +  }
 +  // Intranet and loopback stay reachable (the picker description promises it),
-+  // but link-local/metadata destinations are never a search result.
-+  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-+  if (/^(169\.254\.\d{1,3}\.\d{1,3}|fe[89ab][0-9a-f]:|metadata\.google\.internal|instance-data)$/.test(host)) {
++  // but link-local/metadata destinations are never a search result. URL
++  // canonicalization hides two spellings: IPv4-mapped IPv6 literals become
++  // `::ffff:a9fe:a9fe`, and FQDN spellings keep a trailing dot.
++  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.+$/, "");
++  const canonical = mappedIPv4(host) ?? host;
++  if (/^(169\.254\.\d{1,3}\.\d{1,3}|fe[89ab][0-9a-f]:|metadata\.google\.internal|instance-data)$/.test(canonical)) {
 +    throw new WebError(`link-local destination ${host} is blocked`, "WEB_BLOCKED_URL");
 +  }
 +  return url;
++}
++
++/**
++ * Decode an IPv4-mapped IPv6 host (`::ffff:169.254.169.254`) to its IPv4
++ * spelling. WHATWG URL canonicalizes the dotted tail to hex groups, so both
++ * spellings must be accepted here.
++ * @param {string} host - lower-case host without brackets.
++ * @returns {string|undefined} dotted IPv4, or undefined when not mapped.
++ */
++function mappedIPv4(host) {
++  if (!host.startsWith("::ffff:")) return undefined;
++  const tail = host.slice(7);
++  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(tail)) return tail;
++  const parts = tail.split(":");
++  if (parts.length !== 2 || parts.some((part) => !/^[0-9a-f]{1,4}$/.test(part))) return undefined;
++  const value = (parseInt(parts[0], 16) * 0x10000 + parseInt(parts[1], 16)) >>> 0;
++  return [value >>> 24, (value >>> 16) & 255, (value >>> 8) & 255, value & 255].join(".");
 +}
 +
 +/** Two URLs are same-origin when scheme, hostname, and port match. */
@@ -10746,15 +10931,41 @@ index 0000000..cb05dfd
 +  const response = await egressFetch(readerURL, {
 +    method: "GET",
 +    headers: { "user-agent": limits.userAgent, accept: "text/plain" },
-+    redirect: "follow",
++    // A reader redirect would make the plugin fetch a destination the caller
++    // never validated (including loopback/metadata), so redirects are refused
++    // instead of followed.
++    redirect: "manual",
 +    signal,
 +  });
++  if (REDIRECT_STATUS.has(response.status)) {
++    await response.body?.cancel?.();
++    throw new WebError(`reader redirected (HTTP ${response.status}); refusing to follow`, "WEB_PROVIDER_ERROR");
++  }
 +  if (!response.ok) {
 +    await response.body?.cancel?.();
 +    throw new WebError(`reader returned HTTP ${response.status}`, "WEB_PROVIDER_ERROR");
 +  }
 +  const text = await response.text();
 +  return text.length > limits.maxBodyChars ? text.slice(0, limits.maxBodyChars) : text;
++}
++
++/**
++ * May this target URL be handed to the configured reader?
++ *
++ * A private target may only be sent when the reader itself is local; sending
++ * it to a public reader would tell a third party that the hostname/intranet
++ * URL exists. MCP extraction enforces the same rule via isPublicFetchTarget.
++ * @param {URL} target - already validated document URL.
++ * @param {string} baseURL - reader base URL.
++ * @returns {boolean}
++ */
++function readerMaySeeTarget(target, baseURL) {
++  if (isPublicFetchTarget(target)) return true;
++  try {
++    return !isPublicFetchTarget(new URL(baseURL));
++  } catch {
++    return false;
++  }
 +}
 +
 +/**
@@ -10842,7 +11053,8 @@ index 0000000..cb05dfd
 +            target = validateFetchUrl(new URL(location, current).toString());
 +          } catch (error) {
 +            await response.body?.cancel?.();
-+            throw error;
++            if (error instanceof WebError) throw error;
++            throw new WebError("redirect response has an invalid Location header", "WEB_PROVIDER_ERROR", { cause: error });
 +          }
 +          if (!isSameOrigin(target, current)) {
 +            await response.body?.cancel?.();
@@ -11031,6 +11243,12 @@ index 0000000..cb05dfd
 +      if (invalidBaseURL(base) !== undefined) {
 +        throw new WebError(`reader base URL is invalid: ${invalidBaseURL(base)}`, "WEB_PROVIDER_ERROR");
 +      }
++      if (!readerMaySeeTarget(finalUrl, base)) {
++        throw new WebError(
++          `unsupported content type "${mediaType}" — ${unsupportedContentHint(rawType)} (a private destination is not sent to a public reader)`,
++          "WEB_UNSUPPORTED_CONTENT_TYPE",
++        );
++      }
 +      try {
 +        const readerSignal = AbortSignal.any([signals.caller, signals.timeout].filter((sig) => sig !== undefined));
 +        const text = await readThroughProxy(finalUrl.toString(), base, readerSignal, limits);
@@ -11120,7 +11338,7 @@ index 0000000..cb05dfd
 +      };
 +    }
 +  }
-+  if (readerEnabled && looksLikeShell) {
++  if (readerEnabled && looksLikeShell && readerMaySeeTarget(finalUrl, String(readerBase ?? ""))) {
 +    const base = String(readerBase ?? "");
 +    if (invalidBaseURL(base) === undefined) {
 +      try {

@@ -59,6 +59,8 @@ test("URL validation and content classification match the official policy", () =
   assert.throws(() => validateFetchUrl("https://user:pass@example.com"), /credentials in URLs/);
   assert.throws(() => validateFetchUrl("https://example.com/" + "a".repeat(2100)), /invalid URL/);
   assert.throws(() => validateFetchUrl("http://169.254.169.254/latest/meta-data"), /link-local destination/);
+  assert.throws(() => validateFetchUrl("http://[::ffff:169.254.169.254]/latest/meta-data"), /link-local destination/);
+  assert.throws(() => validateFetchUrl("http://metadata.google.internal./computeMetadata"), /link-local destination/);
   assert.equal(classifyContentType("text/html; charset=utf-8"), "html");
   assert.equal(classifyContentType("application/json"), "text");
   assert.equal(classifyContentType("application/pdf"), undefined);
@@ -257,6 +259,62 @@ test("an invalid reader base URL is rejected instead of silently skipped", async
   await assert.rejects(
     provider.fetch({ url: `http://127.0.0.1:${port}/doc` }, AbortSignal.timeout(5000)),
     /reader base URL is invalid/,
+  );
+});
+
+test("a private target is not handed to a public reader", async () => {
+  const port = await start((req, res) => {
+    res.writeHead(200, { "content-type": "application/pdf" });
+    res.end("%PDF-1.4 binary");
+  });
+  const provider = createEgressFetchProvider({
+    resolveReader: () => ({ enabled: true, baseURL: "https://r.jina.ai" }),
+  });
+  await assert.rejects(
+    provider.fetch({ url: `http://127.0.0.1:${port}/doc` }, AbortSignal.timeout(2000)),
+    /not sent to a public reader/,
+  );
+});
+
+test("a reader redirect is not followed to another destination", async () => {
+  let reached = 0;
+  const port = await start((req, res) => {
+    if (req.url.startsWith("/reader/")) {
+      res.writeHead(302, { location: "/reader-target" });
+      res.end();
+      return;
+    }
+    if (req.url === "/reader-target") {
+      reached += 1;
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("INTERNAL-TOKEN-PAGE");
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/pdf" });
+    res.end("%PDF-1.4 binary");
+  });
+  const provider = createEgressFetchProvider({
+    resolveReader: () => ({ enabled: true, baseURL: `http://127.0.0.1:${port}/reader` }),
+  });
+  await assert.rejects(
+    provider.fetch({ url: `http://127.0.0.1:${port}/doc` }, AbortSignal.timeout(2000)),
+    /reader redirect/,
+  );
+  assert.equal(reached, 0, "the redirect target must never be fetched");
+});
+
+test("a malformed redirect Location is a provider error, not a raw TypeError", async () => {
+  const port = await start((req, res) => {
+    res.writeHead(302, { location: "http://[bad" });
+    res.end();
+  });
+  await assert.rejects(
+    provider().fetch({ url: `http://127.0.0.1:${port}/go` }, AbortSignal.timeout(2000)),
+    (error) => {
+      assert.equal(error.code, "WEB_PROVIDER_ERROR");
+      assert.match(error.message, /invalid Location/i);
+      return true;
+    },
   );
 });
 

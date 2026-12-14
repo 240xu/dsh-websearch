@@ -351,6 +351,20 @@ test("parseSearxngResult: results → sources", () => {
   assert.equal(got[0].sourceEngine, "google");
 });
 
+test("parseSearxngResult: wrong field types are skipped instead of throwing", () => {
+  const data = { results: [
+    { url: "https://ok.example/1", title: "ok", content: "snippet" },
+    { url: "https://ok.example/2", content: 42 },
+    { url: 7, title: "bad url type" },
+    { url: "javascript:alert(1)" },
+  ] };
+  const got = parseSearxngResult(data, 8);
+  assert.equal(got.length, 2, "only the valid http(s) records survive");
+  assert.equal(got[0].snippet, "snippet");
+  assert.equal(got[1].snippet, undefined, "a non-string content must not be sliced");
+  assert.equal(got[1].title, undefined);
+});
+
 test("parseSearxngResult: empty → []", () => {
   assert.deepEqual(parseSearxngResult({}, 8), []);
   assert.deepEqual(parseSearxngResult({ results: [] }, 8), []);
