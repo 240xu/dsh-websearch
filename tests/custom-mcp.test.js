@@ -23,6 +23,27 @@ test("custom MCP declarations reject unsafe or malformed endpoints", () => {
   assert.ok(errors.some((e) => /duplicated/.test(e)));
 });
 
+test("the ninth custom backend is reported instead of silently dropped", () => {
+  const valid = Array.from({ length: 9 }, (_, i) => ({
+    id: `team-${i}`, label: `Team ${i}`, endpoint: "https://mcp.example/x", tool: "search",
+  }));
+  const { defs, errors } = normalizeCustomBackends(valid);
+  assert.equal(defs.length, 8);
+  assert.ok(errors.some((e) => /first 8 custom backends are used; 1 ignored/.test(e)),
+    "the dropped declaration must be reported");
+});
+
+test("labeled-text mappings accept spaces in field labels", () => {
+  const { defs, errors } = normalizeCustomBackends([{
+    id: "text-server", label: "Text", endpoint: "https://mcp.example/x", tool: "search",
+    format: "text", urlField: "Source URL", titleField: "Article Title",
+    snippetField: "Description", dateField: "Published Date",
+  }]);
+  assert.equal(defs.length, 1, errors.join("; "));
+  assert.equal(defs[0].urlField, "Source URL");
+  assert.equal(defs[0].dateField, "Published Date");
+});
+
 test("custom result mapping handles structuredContent and dotted paths", () => {
   const sources = customSourcesFromResult({
     structuredContent: { data: { items: [

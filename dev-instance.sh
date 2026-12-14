@@ -16,7 +16,9 @@ MAIN=/home/dsh/.dsh
 PIDFILE="/tmp/dsh-dev-${PORT}.pid"
 LOGFILE="/tmp/dsh-dev-${PORT}.log"
 NODE=/opt/node24/bin/node
-BIN=/opt/dsh-0222/node_modules/@deepseek-ai/dsh/lib/bin.js
+# Default to the host this machine actually runs (0.3.0-rc.1). Override with
+# DSH_DEV_BIN when testing another installed host.
+BIN="${DSH_DEV_BIN:-/opt/dsh-0300rc/node_modules/@deepseek-ai/dsh/lib/bin.js}"
 
 prepare() {
   mkdir -p "$DEV/profiles"
@@ -37,6 +39,7 @@ status() {
 
 start() {
   status >/dev/null 2>&1 && { status; return 0; }
+  [[ -f "$BIN" ]] || { echo "missing dev host bin: $BIN (set DSH_DEV_BIN)" >&2; return 1; }
   prepare
   # The env mirrors the service's, minus DSH_EGRESS_FORWARDER: the sidecar at
   # 172.30.0.1:13070 has no listener, and 2.8.8+ builds would fail every request.
@@ -60,15 +63,41 @@ start() {
 }
 
 stop() {
+  local pidfilePid=""
+  local livePid
+  livePid="$(systemctl show dsh-web.service -p MainPID --value 2>/dev/null || true)"
+  # Never touch the service that hosts the live session, even when its binary
+  # path matches (it is the same host build). A dev instance launched from an
+  # agent terminal shares the service cgroup but is not MainPID, so it stays
+  # stoppable.
+  is_live() { [[ -n "$livePid" && "$1" == "$livePid" ]]; }
   if [[ -f "$PIDFILE" ]]; then
-    kill "$(cat "$PIDFILE")" 2>/dev/null || true
+    pidfilePid="$(cat "$PIDFILE")"
+    if is_live "$pidfilePid"; then
+      echo "refusing to kill pid $pidfilePid: it belongs to dsh-web.service" >&2
+    elif [[ -r "/proc/$pidfilePid/cmdline" && "$(tr '\0' ' ' < "/proc/$pidfilePid/cmdline")" == *"$BIN"* ]]; then
+      kill "$pidfilePid" 2>/dev/null || true
+    else
+      echo "refusing to kill pid $pidfilePid: it is not the dev instance for $BIN" >&2
+    fi
     rm -f "$PIDFILE"
   fi
   # A stale PIDFILE (or a failed start that lost the port race) leaves the real
-  # listener alive; kill by port so stop is always effective.
+  # listener alive. Only kill a holder that is this dev host binary; killing any
+  # listener on the port could take down the live dsh-web service (port 3080).
   local holder
   holder="$(ss -ltnp 2>/dev/null | grep ":${PORT} " | grep -oE 'pid=[0-9]+' | head -1 | cut -d= -f2)"
-  if [[ -n "$holder" ]]; then kill "$holder" 2>/dev/null || true; fi
+  if [[ -n "$holder" ]]; then
+    if is_live "$holder"; then
+      echo "refusing to kill pid $holder: it belongs to dsh-web.service" >&2
+      return 1
+    elif [[ -r "/proc/$holder/cmdline" && "$(tr '\0' ' ' < "/proc/$holder/cmdline")" == *"$BIN"* ]]; then
+      kill "$holder" 2>/dev/null || true
+    else
+      echo "refusing to kill pid $holder on :$PORT (not the dev instance binary)" >&2
+      return 1
+    fi
+  fi
   sleep 2
   echo "stopped ${PORT}"
 }
@@ -76,7 +105,7 @@ stop() {
 case "${1:-status}" in
   start) start ;;
   stop) stop ;;
-  restart) stop; shift; start ;;
+  restart) stop; start ;;
   status) status ;;
   *) echo "usage: $0 {start|stop|restart|status} [PORT]" >&2; exit 2 ;;
 esac

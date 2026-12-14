@@ -2343,7 +2343,7 @@ index 88dc8c3..f8457f7 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..f2a65cc 100644
+index 783cbe6..1d66e2f 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -8,11 +8,12 @@ window.__ModuleLoader__.load({
@@ -2360,7 +2360,7 @@ index 783cbe6..f2a65cc 100644
  			{ id: "parallel", keyEnv: null, label: "Parallel (MCP, 免费)" },
  			{ id: "ddg", keyEnv: null, label: "DuckDuckGo (HTML)" },
  			{ id: "searxng", keyEnv: "SEARXNG_API_KEY", optionalKey: true, label: "SearXNG (元搜索)" },
-@@ -23,21 +24,64 @@ window.__ModuleLoader__.load({
+@@ -23,21 +24,66 @@ window.__ModuleLoader__.load({
  			{ id: "deepseek", keyEnv: "DEEPSEEK_API_KEY", label: "DeepSeek" },
  			{ id: "anthropic", keyEnv: "ANTHROPIC_API_KEY", label: "Anthropic" },
  			{ id: "openai", keyEnv: "OPENAI_API_KEY", label: "OpenAI" },
@@ -2385,6 +2385,8 @@ index 783cbe6..f2a65cc 100644
 +		const SWITCH_BACKENDS = [{ id: "deepseekApi", field: "deepseekApiEnabled", metered: true }];
 +		/** Built-in backends the card knows how to count and pin. */
 +		const KNOWN_IDS = [...BACKENDS.map((b) => b.id), ...SWITCH_BACKENDS.map((b) => b.id)];
++		/** Credential references this card owns; foreign invalidation events are ignored. */
++		const OWN_KEY_REFS = new Set(BACKENDS.map((b) => b.keyEnv).filter(Boolean));
 +		// Numeric settings staged as text and coerced on save. Breaker fields
 +		// belong here too: posting them as strings made the schema reject the
 +		// whole batch, so the two advanced controls could never be saved.
@@ -2428,7 +2430,7 @@ index 783cbe6..f2a65cc 100644
  			brave: "https://api-dashboard.search.brave.com/app/keys",
  			tavily: "https://app.tavily.com/home",
  			serper: "https://serper.dev/api-key",
-@@ -45,18 +89,41 @@ window.__ModuleLoader__.load({
+@@ -45,18 +91,41 @@ window.__ModuleLoader__.load({
  			deepseek: "https://platform.deepseek.com/api_keys",
  			anthropic: "https://console.anthropic.com/settings/keys",
  			openai: "https://platform.openai.com/api-keys",
@@ -2471,7 +2473,7 @@ index 783cbe6..f2a65cc 100644
  			save: "保存",
  			discard: "放弃修改",
  			dirty: "有未保存修改",
-@@ -67,12 +134,30 @@ window.__ModuleLoader__.load({
+@@ -67,12 +136,30 @@ window.__ModuleLoader__.load({
  			overridden: "已自定义",
  			keyLabel: "{id} API Key",
  			getKey: "获取 Key ↗",
@@ -2504,7 +2506,7 @@ index 783cbe6..f2a65cc 100644
  			shapingTitle: "结果策略",
  			recencyLabel: "时间范围",
  			langLabel: "搜索语言",
-@@ -90,22 +175,102 @@ window.__ModuleLoader__.load({
+@@ -90,22 +177,102 @@ window.__ModuleLoader__.load({
  			dedupTitle: "链接 + 标题（合并转载）",
  			langPlaceholder: "如 en、zh-CN，留空为默认",
  						envProvided: "环境变量提供",			readOnly: "只读，无需填写",			conflict: "设置已在其他端被修改，请重试",			keyFailed: "该 Key 保存失败",
@@ -2610,7 +2612,7 @@ index 783cbe6..f2a65cc 100644
  			save: "Save",
  			discard: "Discard",
  			dirty: "Unsaved changes",
-@@ -116,12 +281,31 @@ window.__ModuleLoader__.load({
+@@ -116,12 +283,31 @@ window.__ModuleLoader__.load({
  			overridden: "customized",
  			keyLabel: "{id} API Key",
  			getKey: "Get key ↗",
@@ -2644,7 +2646,7 @@ index 783cbe6..f2a65cc 100644
  			shapingTitle: "Result shaping",
  			recencyLabel: "Recency",
  			langLabel: "Language",
-@@ -142,15 +326,75 @@ window.__ModuleLoader__.load({
+@@ -142,15 +328,75 @@ window.__ModuleLoader__.load({
  			readOnly: "read-only, nothing to fill",
  			conflict: "Changed elsewhere - please retry",
  			keyFailed: "failed to save this key",
@@ -2723,7 +2725,7 @@ index 783cbe6..f2a65cc 100644
  		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=\"dsh-websearch/card\"]") === null) {
  			const tag = document.createElement("style");
  			tag.dataset.plugin = "@240xu/dsh-websearch";
-@@ -188,17 +432,71 @@ window.__ModuleLoader__.load({
+@@ -188,17 +434,71 @@ window.__ModuleLoader__.load({
  					user: undefined,
  					revision: undefined,
  					mode: "routes",
@@ -2799,7 +2801,7 @@ index 783cbe6..f2a65cc 100644
  					return;
  				}
  				this.store.set({
-@@ -208,21 +506,34 @@ window.__ModuleLoader__.load({
+@@ -208,21 +508,34 @@ window.__ModuleLoader__.load({
  					base: payload.base,
  					user: payload.user,
  					revision: payload.revision,
@@ -2839,7 +2841,7 @@ index 783cbe6..f2a65cc 100644
  				const expectedRevision = this.store.getSnapshot().revision;
  				const response = await fetch("/api/unified-search/settings", {
  					method: "POST",
-@@ -236,17 +547,27 @@ window.__ModuleLoader__.load({
+@@ -236,17 +549,27 @@ window.__ModuleLoader__.load({
  				if (!response.ok || payload === undefined || payload.ok !== true) {
  					throw new Error(payload !== undefined && payload.error !== undefined ? String(payload.error) : "settings request failed (" + response.status + ")");
  				}
@@ -2867,7 +2869,7 @@ index 783cbe6..f2a65cc 100644
  		class UnifiedSearchCardController {
  			constructor(scope, connection, remote) {
  				this.scope = scope;
-@@ -258,11 +579,32 @@ window.__ModuleLoader__.load({
+@@ -258,11 +581,32 @@ window.__ModuleLoader__.load({
  				this.saving = false;
  				this.failed = false;
  				this.conflict = false;
@@ -2901,7 +2903,7 @@ index 783cbe6..f2a65cc 100644
  			}
  
  			sectionValue(field) {
-@@ -276,15 +618,37 @@ window.__ModuleLoader__.load({
+@@ -276,15 +620,37 @@ window.__ModuleLoader__.load({
  				return { text: staged.clear ? "" : staged.text, overridden: !staged.clear };
  			}
  
@@ -2939,7 +2941,7 @@ index 783cbe6..f2a65cc 100644
  					savedAt: this.savedAt,
  					stagedText: (field) => {
  						const s = this.staged.get(field);
-@@ -292,59 +656,242 @@ window.__ModuleLoader__.load({
+@@ -292,59 +658,252 @@ window.__ModuleLoader__.load({
  					},
  					conflict: this.conflict,
  					failedKeys: [...this.failedKeys].map(([ref, reason]) => ({ ref, reason })),
@@ -3033,6 +3035,15 @@ index 783cbe6..f2a65cc 100644
 +					? JSON.stringify(this.sectionValue(field) ?? [], null, 2)
 +					: String(this.sectionValue(field) ?? "");
 +				if (String(text) === committed) {
++					// While a save is in flight the committed value is still the OLD
++					// one. Typing that old value back is a new intent, not a revert;
++					// dropping it made the keystroke vanish when the write landed.
++					if (this.saving && this.staged.has(field)) {
++						this.savedAt = 0;
++						this.staged.set(field, { text });
++						this.republish();
++						return;
++					}
 +					// Reverting to the stored value is not a pending write.
 +					const changed = this.staged.delete(field) || dropped || clearedFailure;
 +					if (this.staged.size === 0 && this.stagedKeys.size === 0 && this.conflict) {
@@ -3102,6 +3113,7 @@ index 783cbe6..f2a65cc 100644
  			}
  
  			async readCredential(ref) {
++				if (!OWN_KEY_REFS.has(ref)) return;
 +				const seq = (this.credSeq.get(ref) ?? 0) + 1;
 +				this.credSeq.set(ref, seq);
 +				let readFailed = false;
@@ -3204,7 +3216,7 @@ index 783cbe6..f2a65cc 100644
  					return;
  				}
  				throw new Error("credentials service unavailable");
-@@ -354,73 +901,188 @@ window.__ModuleLoader__.load({
+@@ -354,73 +913,188 @@ window.__ModuleLoader__.load({
  				for (const b of BACKENDS) if (b.keyEnv) this.readCredential(b.keyEnv);
  			}
  
@@ -3295,10 +3307,12 @@ index 783cbe6..f2a65cc 100644
 -							doneFields.push(field);
 +							if (!Number.isInteger(num) || num < lo || num > hi || num % (STEP[field] ?? 1) !== 0) { this.failed = true; this.failedFields.add(field); continue; }
 +							fieldOps.push({ op: "set", path: [field], value: num }); fieldOpNames.push(field);
-+						} else {
+ 						} else {
+-							await this.scope.set(field, staged.text);
+-							doneFields.push(field);
 +							fieldOps.push({ op: "set", path: [field], value: staged.text }); fieldOpNames.push(field);
-+						}
-+					}
+ 						}
+ 					}
 +					if (this.failedFields.size > 0) {
 +						// All-or-nothing: never half-commit a Save the card reports as failed.
 +						this.focusRequest += 1;
@@ -3307,9 +3321,7 @@ index 783cbe6..f2a65cc 100644
 +					if (fieldOps.length > 0) {
 +						if (typeof this.scope.setMany === "function") {
 +							await this.scope.setMany(fieldOps);
- 						} else {
--							await this.scope.set(field, staged.text);
--							doneFields.push(field);
++						} else {
 +							let applied = 0;
 +							try {
 +								for (const op of fieldOps) {
@@ -3327,9 +3339,9 @@ index 783cbe6..f2a65cc 100644
 +								}
 +								throw err;
 +							}
- 						}
++						}
 +						doneFields.push(...fieldOpNames);
- 					}
++					}
  					for (const [ref, staged] of this.stagedKeys) {
 +						// Snapshot before any await, same reason as the field loop.
 +						savedKeyRefs.set(ref, staged);
@@ -3410,7 +3422,7 @@ index 783cbe6..f2a65cc 100644
  			inject() {
  				// Slot contract: hooks.{name} must be an observable store; the renderer
  				// converts it into props.use{Name} (observableHook). Actions go top-level.
-@@ -431,12 +1093,15 @@ window.__ModuleLoader__.load({
+@@ -431,12 +1105,15 @@ window.__ModuleLoader__.load({
  					reset: (f) => this.reset(f),
  					editKey: (r, t) => this.editKey(r, t),
  					save: () => this.save(),
@@ -3428,7 +3440,7 @@ index 783cbe6..f2a65cc 100644
  		function ToggleRow(props) {
  			const b = props.backend;
  			// The Host serves schema-resolved values, so defaults arrive materialized;
-@@ -444,16 +1109,94 @@ window.__ModuleLoader__.load({
+@@ -444,16 +1121,94 @@ window.__ModuleLoader__.load({
  			const checked = props.value === true;
  			// Status dot: green keyless-or-keyed, amber enabled-but-key-missing.
  			const needsKey = !!b.keyEnv && !b.optionalKey && !props.keyConfigured;
@@ -3527,11 +3539,11 @@ index 783cbe6..f2a65cc 100644
 -				react_jsx_runtime.jsx("span", { children: b.label }),
 -				needsKey && checked && react_jsx_runtime.jsx("span", { style: { fontSize: 10, opacity: .65 }, children: props.t("keyMissing") }),
 +
-+				failure && react_jsx_runtime.jsx("p", { className: "wsc-hint wsc-error", children: props.t("keyFailed") + (failure.reason ? ": " + failure.reason : "") }),
++				failure && react_jsx_runtime.jsx("p", { className: "wsc-hint wsc-error", id: "wsc-key-error-" + b.keyEnv, children: props.t("keyFailed") + (failure.reason ? ": " + failure.reason : "") }),
  			] });
  		}
  
-@@ -463,6 +1206,11 @@ window.__ModuleLoader__.load({
+@@ -463,6 +1218,11 @@ window.__ModuleLoader__.load({
  				react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: props.label }) }),
  				react_jsx_runtime.jsx("select", {
  					className: "wsc-input",
@@ -3543,7 +3555,7 @@ index 783cbe6..f2a65cc 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,171 +1220,676 @@ window.__ModuleLoader__.load({
+@@ -472,171 +1232,677 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -3735,7 +3747,11 @@ index 783cbe6..f2a65cc 100644
 +				state.refreshFailed && react_jsx_runtime.jsxs("div", { role: "status", "aria-live": "polite", className: "wsc-warn", style: { margin: 0, fontSize: 12, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
 +					react_jsx_runtime.jsx("span", { children: t("refreshFailed") }),
 +					react_jsx_runtime.jsx("button", { type: "button", className: "wsc-btn wsc-btnGhost", style: { height: 26, padding: "0 8px", fontSize: 11 }, onClick: () => onRetryLoad(), children: t("retry") }),
-+				] }),
+ 				] }),
+-				react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, opacity: .65 }, children: props.t("description") }),
+-				(enabledCount === 0) && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, color: "#e6a700" }, children: props.t("fallbackHint") }),
+-				(state.writable === false) && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, color: "#e6a700" }, children: props.t("readOnlyScope") }),
+-				react_jsx_runtime.jsx("h5", { className: "wsc-sectionTitle", children: props.t("groupFree") }),
 +				react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, opacity: .65 }, children: t("description") }),
 +				react_jsx_runtime.jsx("p", { className: "wsc-hint", children: t("saveModelHint") }),
 +				state.readErrors.length > 0 && react_jsx_runtime.jsxs("div", { role: "status", "aria-live": "polite", className: "wsc-warn", style: { margin: 0, fontSize: 12, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
@@ -3751,11 +3767,7 @@ index 783cbe6..f2a65cc 100644
 +						children: overrideClearing ? t("overrideClearing") : t("clearOverride"),
 +					}),
 +					overrideFailed && react_jsx_runtime.jsx("span", { className: "wsc-error", role: "status", "aria-live": "polite", children: t("overrideFailed") }),
- 				] }),
--				react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, opacity: .65 }, children: props.t("description") }),
--				(enabledCount === 0) && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, color: "#e6a700" }, children: props.t("fallbackHint") }),
--				(state.writable === false) && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, color: "#e6a700" }, children: props.t("readOnlyScope") }),
--				react_jsx_runtime.jsx("h5", { className: "wsc-sectionTitle", children: props.t("groupFree") }),
++				] }),
 +				(!hasOverride && enabledCount === 0) && react_jsx_runtime.jsx("p", { className: "wsc-warn", style: { margin: 0, fontSize: 12 }, children: t("fallbackHint") }),
 +				(state.writable === false) && react_jsx_runtime.jsx("p", { className: "wsc-warn", style: { margin: 0, fontSize: 12 }, children: t("readOnlyScope") }),
 +			] });
@@ -3890,26 +3902,26 @@ index 783cbe6..f2a65cc 100644
 -						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("numResults") ?? String(state.value.numResults ?? ""), onChange: e => card.edit("numResults", e.target.value), inputMode: "numeric" }),
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("numResultsLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-numResults", "name": "numResults", "aria-label": t("numResultsLabel"), "aria-describedby": official ? "wsc-intervention-hint" : undefined, "aria-invalid": state.failedFields.includes("numResults") || undefined, disabled: officialLocked("numResults"), value: state.stagedText("numResults") ?? String(state.value.numResults ?? ""), onChange: (e) => card.edit("numResults", e.target.value), inputMode: "numeric" }),
++					] }),
++					react_jsx_runtime.jsxs("div", { children: [
++						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("concurrencyLabel") }) }),
++						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-concurrency", "name": "concurrency", "aria-label": t("concurrencyLabel"), "aria-invalid": state.failedFields.includes("concurrency") || undefined, value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: (e) => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
++					] }),
++					react_jsx_runtime.jsxs("div", { children: [
++						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("timeoutLabel") }) }),
++						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-backendTimeoutMs", "name": "backendTimeoutMs", "aria-label": t("timeoutLabel"), "aria-invalid": state.failedFields.includes("backendTimeoutMs") || undefined, value: state.stagedText("backendTimeoutMs") ?? String(state.value.backendTimeoutMs ?? ""), onChange: (e) => card.edit("backendTimeoutMs", e.target.value), inputMode: "numeric" }),
  					] }),
++					react_jsx_runtime.jsx(SelectField, { id: "wsc-cacheEnabled", label: t("cacheLabel"), value: selVal("cacheEnabled", "true"), options: boolOptions, onChange: (v) => card.edit("cacheEnabled", v) }),
  					react_jsx_runtime.jsxs("div", { children: [
 -						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: "concurrency" }) }),
 -						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: e => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
-+						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("concurrencyLabel") }) }),
-+						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-concurrency", "name": "concurrency", "aria-label": t("concurrencyLabel"), "aria-invalid": state.failedFields.includes("concurrency") || undefined, value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: (e) => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
++						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("cacheTtlLabel") }) }),
++						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-cacheTtl", "aria-label": t("cacheTtlLabel"), "aria-describedby": "wsc-cacheTtl-hint", "aria-invalid": state.failedFields.includes("cacheTtl") || undefined, disabled: ttlLocked, value: state.stagedText("cacheTtl") ?? String(state.value.cacheTtl ?? ""), onChange: (e) => card.edit("cacheTtl", e.target.value), inputMode: "numeric" }),
++						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-cacheTtl-hint", children: cacheOn ? t("cacheTtlHint") : t("cacheTtlHint") + " " + t("cacheOffHint") }),
  					] }),
  					react_jsx_runtime.jsxs("div", { children: [
 -						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: "backendTimeoutMs" }) }),
 -						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("backendTimeoutMs") ?? String(state.value.backendTimeoutMs ?? ""), onChange: e => card.edit("backendTimeoutMs", e.target.value), inputMode: "numeric" }),
-+						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("timeoutLabel") }) }),
-+						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-backendTimeoutMs", "name": "backendTimeoutMs", "aria-label": t("timeoutLabel"), "aria-invalid": state.failedFields.includes("backendTimeoutMs") || undefined, value: state.stagedText("backendTimeoutMs") ?? String(state.value.backendTimeoutMs ?? ""), onChange: (e) => card.edit("backendTimeoutMs", e.target.value), inputMode: "numeric" }),
-+					] }),
-+					react_jsx_runtime.jsx(SelectField, { id: "wsc-cacheEnabled", label: t("cacheLabel"), value: selVal("cacheEnabled", "true"), options: boolOptions, onChange: (v) => card.edit("cacheEnabled", v) }),
-+					react_jsx_runtime.jsxs("div", { children: [
-+						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("cacheTtlLabel") }) }),
-+						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-cacheTtl", "aria-label": t("cacheTtlLabel"), "aria-describedby": "wsc-cacheTtl-hint", "aria-invalid": state.failedFields.includes("cacheTtl") || undefined, disabled: ttlLocked, value: state.stagedText("cacheTtl") ?? String(state.value.cacheTtl ?? ""), onChange: (e) => card.edit("cacheTtl", e.target.value), inputMode: "numeric" }),
-+						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-cacheTtl-hint", children: cacheOn ? t("cacheTtlHint") : t("cacheTtlHint") + " " + t("cacheOffHint") }),
-+					] }),
-+					react_jsx_runtime.jsxs("div", { children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("timeSensitiveCacheTtlLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-timeSensitiveCacheTtl", "aria-label": t("timeSensitiveCacheTtlLabel"), "aria-describedby": "wsc-timeSensitiveCacheTtl-hint", "aria-invalid": state.failedFields.includes("timeSensitiveCacheTtl") || undefined, disabled: !cacheOn && !hasDraft("timeSensitiveCacheTtl"), value: state.stagedText("timeSensitiveCacheTtl") ?? String(state.value.timeSensitiveCacheTtl ?? ""), onChange: (e) => card.edit("timeSensitiveCacheTtl", e.target.value), inputMode: "numeric" }),
 +						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-timeSensitiveCacheTtl-hint", children: t("timeSensitiveCacheTtlHint") }),
@@ -4028,29 +4040,34 @@ index 783cbe6..f2a65cc 100644
 +					react_jsx_runtime.jsx("circle", {
 +						cx: 6.9, cy: 6.9, r: 4.15,
 +						stroke: "currentColor", strokeWidth,
-+					}),
-+					react_jsx_runtime.jsx("path", {
-+						d: "M10.05 10.05L13.3 13.3",
-+						stroke: "currentColor", strokeWidth, strokeLinecap: "round",
-+					}),
-+					react_jsx_runtime.jsx("rect", {
-+						x: 4.9, y: 5.1, width: 4, height: 0.9, rx: 0.45,
-+						fill: "currentColor", opacity: barOpacity, stroke: "none",
  					}),
 -					react_jsx_runtime.jsx(SelectField, {
 -						label: props.t("rerankLabel"),
 -						value: selVal("rerank", "false"),
 -						options: boolOptions,
 -						onChange: (v) => card.edit("rerank", v),
-+					react_jsx_runtime.jsx("rect", {
-+						x: 4.9, y: 6.6, width: 2.9, height: 0.9, rx: 0.45,
-+						fill: "currentColor", opacity: barOpacity, stroke: "none",
++					react_jsx_runtime.jsx("path", {
++						d: "M10.05 10.05L13.3 13.3",
++						stroke: "currentColor", strokeWidth, strokeLinecap: "round",
  					}),
 -					react_jsx_runtime.jsx(SelectField, {
 -						label: props.t("safeSearchLabel"),
 -						value: selVal("safeSearch", "true"),
 -						options: boolOptions,
 -						onChange: (v) => card.edit("safeSearch", v),
++					react_jsx_runtime.jsx("rect", {
++						x: 4.9, y: 5.1, width: 4, height: 0.9, rx: 0.45,
++						fill: "currentColor", opacity: barOpacity, stroke: "none",
+ 					}),
+-					react_jsx_runtime.jsx(SelectField, {
+-						label: props.t("telemetryLabel"),
+-						value: selVal("resultTelemetry", "true"),
+-						options: boolOptions,
+-						onChange: (v) => card.edit("resultTelemetry", v),
++					react_jsx_runtime.jsx("rect", {
++						x: 4.9, y: 6.6, width: 2.9, height: 0.9, rx: 0.45,
++						fill: "currentColor", opacity: barOpacity, stroke: "none",
++					}),
 +					react_jsx_runtime.jsx("rect", {
 +						x: 4.9, y: 8.1, width: 1.9, height: 0.9, rx: 0.45,
 +						fill: "currentColor", opacity: active ? 0.72 : 0.55, stroke: "none",
@@ -4172,12 +4189,7 @@ index 783cbe6..f2a65cc 100644
 +						disabled: discovery.running || !canDiscover,
 +						onClick: discover,
 +						children: discovery.running ? t("customDiscovering") : t("customDiscover"),
- 					}),
--					react_jsx_runtime.jsx(SelectField, {
--						label: props.t("telemetryLabel"),
--						value: selVal("resultTelemetry", "true"),
--						options: boolOptions,
--						onChange: (v) => card.edit("resultTelemetry", v),
++					}),
 +					discovery.message !== "" && react_jsx_runtime.jsx("span", {
 +						className: "wsc-hint",
 +						role: "status",
@@ -4225,6 +4237,7 @@ index 783cbe6..f2a65cc 100644
 -							disabled: state.keyState[b.keyEnv]?.configured && state.keyState[b.keyEnv]?.writable === false,
 -							placeholder: (state.keyState[b.keyEnv]?.configured && state.keyState[b.keyEnv]?.writable === false) ? props.t("readOnly") : b.keyEnv,
 +					id: "wsc-key-" + b.keyEnv, name: b.keyEnv,
++							"aria-describedby": failure ? "wsc-key-error-" + b.keyEnv : undefined,
 +							"aria-label": t("keyLabel", { id: t("backend" + b.id.charAt(0).toUpperCase() + b.id.slice(1)) }),
 +							disabled: state.writable === false || (state.keyState[b.keyEnv]?.configured && state.keyState[b.keyEnv]?.writable === false),
 +							placeholder: state.writable === false ? t("readOnly") : b.keyEnv,
@@ -4249,7 +4262,7 @@ index 783cbe6..f2a65cc 100644
 -				) }),
 -				state.stagedCount > 0 && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, opacity: .6 }, children: props.t("unsavedHint") }),
 +
-+						failure && react_jsx_runtime.jsx("p", { className: "wsc-hint wsc-error", role: "status", "aria-live": "polite", children: t("keyFailed") + (failure.reason ? ": " + failure.reason : "") }),
++						failure && react_jsx_runtime.jsx("p", { className: "wsc-hint wsc-error", id: "wsc-key-error-" + b.keyEnv, role: "status", "aria-live": "polite", children: t("keyFailed") + (failure.reason ? ": " + failure.reason : "") }),
 +					] }, b.id);
 +				}) }),
 +				state.stagedCount > 0 && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, opacity: .65 }, children: t("unsavedHint") }),
@@ -4344,7 +4357,7 @@ index 783cbe6..f2a65cc 100644
  			] });
  		}
  
-@@ -646,7 +1899,12 @@ window.__ModuleLoader__.load({
+@@ -646,7 +1912,12 @@ window.__ModuleLoader__.load({
  		 * the 0.2.x line; the card binds whichever data source the build offers
  		 * (see selectBridge) and registers the section unconditionally.
  		 */
@@ -4358,7 +4371,7 @@ index 783cbe6..f2a65cc 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -672,12 +1930,15 @@ window.__ModuleLoader__.load({
+@@ -672,12 +1943,15 @@ window.__ModuleLoader__.load({
  				ctx.get("connection"),
  				ctx.get("remote"),
  			);
@@ -4375,7 +4388,7 @@ index 783cbe6..f2a65cc 100644
  				} catch (_noEventFace) { /* this build does not forward that event */ }
  			}
  			// Re-read when another client saves this namespace (settings document
-@@ -693,6 +1954,15 @@ window.__ModuleLoader__.load({
+@@ -693,6 +1967,15 @@ window.__ModuleLoader__.load({
  				locale: NS,
  				inject: () => controller.inject(),
  			}, UnifiedSearchSection));
@@ -4391,7 +4404,7 @@ index 783cbe6..f2a65cc 100644
  			controller.refreshAllCredentials();
  
  			// Interop: devkit (and any third-party plugin) dispatches the window
-@@ -705,22 +1975,25 @@ window.__ModuleLoader__.load({
+@@ -705,22 +1988,25 @@ window.__ModuleLoader__.load({
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });
@@ -4857,10 +4870,10 @@ index 0000000..c9782ab
 +}
 diff --git a/lib/custom/mcp.js b/lib/custom/mcp.js
 new file mode 100644
-index 0000000..fdc80e3
+index 0000000..7ff307a
 --- /dev/null
 +++ b/lib/custom/mcp.js
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,369 @@
 +// custom/mcp.js — a config-declared MCP search backend.
 +//
 +// This is deliberately narrow: a trusted HTTPS MCP endpoint, one named tool,
@@ -4875,7 +4888,10 @@ index 0000000..fdc80e3
 +
 +const ID_RE = /^[a-z][a-z0-9-]{1,31}$/;
 +const TOOL_RE = /^[A-Za-z0-9_.-]{1,80}$/;
-+const FIELD_RE = /^[A-Za-z0-9_.[\]-]{1,80}$/;
++// JSON paths allow dots/brackets; labeled-text servers use human labels with
++// spaces ("Source URL"), which the old character class rejected after inspect
++// had just derived them.
++const FIELD_RE = /^[A-Za-z0-9_.[\]-][A-Za-z0-9_.[\] -]{0,79}$/;
 +/** An MCP argument name: no dots or brackets, so it stays a single JSON key. */
 +const FETCH_ARG_RE = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 +/** A dotted path into a fetch payload. */
@@ -4940,6 +4956,9 @@ index 0000000..fdc80e3
 +  if (raw === undefined || raw === null) return { defs, errors };
 +  if (!Array.isArray(raw)) return { defs, errors: ["customBackends must be an array"] };
 +  const seen = new Set();
++  if (raw.length > 8) {
++    errors.push(`only the first 8 custom backends are used; ${raw.length - 8} ignored`);
++  }
 +  for (const item of raw.slice(0, 8)) {
 +    if (item === null || typeof item !== "object") { errors.push("custom backend must be an object"); continue; }
 +    const id = typeof item.id === "string" ? item.id.trim() : "";
@@ -5386,7 +5405,7 @@ index 0000000..861c5fd
 +  return sources;
 +}
 diff --git a/lib/health.js b/lib/health.js
-index 4e54f1a..549db25 100644
+index 4e54f1a..760f495 100644
 --- a/lib/health.js
 +++ b/lib/health.js
 @@ -7,28 +7,18 @@
@@ -5484,7 +5503,7 @@ index 4e54f1a..549db25 100644
      backends: list,
      updatedAt: Date.now(),
    };
-@@ -82,8 +108,8 @@ export function buildHealthReport({ resolveOptions, backends, getBackendHealth }
+@@ -82,21 +108,22 @@ export function buildHealthReport({ resolveOptions, backends, getBackendHealth }
   * GET only; never probes backends; response is JSON with no credentials.
   */
  export function registerHealthRoute(ws, deps) {
@@ -5495,7 +5514,10 @@ index 4e54f1a..549db25 100644
      kind: "exact",
      path: "/api/unified-search/health",
      handler: (req, res) => {
-@@ -93,7 +119,7 @@ export function registerHealthRoute(ws, deps) {
+       const send = (code, body) => {
+-        res.writeHead(code, { "content-type": "application/json" });
++        res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" });
+         res.end(JSON.stringify(body));
        };
        const rejection = rejectionFor(req, typeof deps.getConnection === "function" ? deps.getConnection() : undefined);
        if (rejection !== undefined) {
@@ -5504,14 +5526,18 @@ index 4e54f1a..549db25 100644
          return;
        }
        if (req.method !== "GET" && req.method !== "HEAD") {
-@@ -107,4 +133,5 @@ export function registerHealthRoute(ws, deps) {
++        res.setHeader("allow", "GET, HEAD");
+         send(405, { ok: false, error: "method not allowed (GET only)" });
+         return;
+       }
+@@ -107,4 +134,5 @@ export function registerHealthRoute(ws, deps) {
        }
      },
    });
 +  return typeof disposer === "function" ? [disposer] : [];
  }
 diff --git a/lib/history.js b/lib/history.js
-index dd15b37..fb23fee 100644
+index dd15b37..c1af975 100644
 --- a/lib/history.js
 +++ b/lib/history.js
 @@ -6,9 +6,9 @@
@@ -5602,16 +5628,17 @@ index dd15b37..fb23fee 100644
        });
      }
    }
-@@ -148,7 +134,7 @@ export function toBackendObservability(healthMap, nowMs = Date.now()) {
+@@ -148,46 +134,64 @@ export function toBackendObservability(healthMap, nowMs = Date.now()) {
   * decision the kernel applies to its own /api routes).
   */
  export function registerHistoryRoutes(ws, { getStore, getBackendHealth, getConnection }) {
 -  if (!ws || typeof ws.register !== "function") return;
 +  if (!ws || typeof ws.register !== "function") return [];
    const send = (res, code, body) => {
-     res.writeHead(code, { "content-type": "application/json" });
+-    res.writeHead(code, { "content-type": "application/json" });
++    res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" });
      res.end(JSON.stringify(body));
-@@ -156,38 +142,54 @@ export function registerHistoryRoutes(ws, { getStore, getBackendHealth, getConne
+   };
    const guarded = (handler) => (req, res) => {
      const rejection = rejectionFor(req, typeof getConnection === "function" ? getConnection() : undefined);
      if (rejection !== undefined) {
@@ -5657,6 +5684,7 @@ index dd15b37..fb23fee 100644
 +      path: "/api/websearch/history",
 +      handler: guarded((req, res) => {
 +        if (req.method !== "GET" && req.method !== "HEAD") {
++          res.setHeader("allow", "GET, HEAD");
 +          send(res, 405, { ok: false, error: "method not allowed (GET only)" });
 +          return;
 +        }
@@ -5673,6 +5701,7 @@ index dd15b37..fb23fee 100644
 +      path: "/api/websearch/history/clear",
 +      handler: guarded((req, res) => {
 +        if (req.method !== "POST") {
++          res.setHeader("allow", "POST");
 +          send(res, 405, { ok: false, error: "method not allowed (POST only)" });
 +          return;
 +        }
@@ -6673,7 +6702,7 @@ index 549b13b..e03f7fb 100644
  }
 diff --git a/lib/inspect-api.js b/lib/inspect-api.js
 new file mode 100644
-index 0000000..f38a9bb
+index 0000000..3715910
 --- /dev/null
 +++ b/lib/inspect-api.js
 @@ -0,0 +1,155 @@
@@ -6749,7 +6778,7 @@ index 0000000..f38a9bb
 +    }
 +    Promise.resolve()
 +      .then(() => handler(req, res))
-+      .catch((err) => sendJson(res, 500, { ok: false, error: sanitize(err) }));
++      .catch((err) => sendJson(res, Number.isInteger(err?.status) ? err.status : 500, { ok: false, error: sanitize(err) }));
 +  };
 +}
 +
@@ -7017,7 +7046,7 @@ index 105fff8..6b5e1f2 100644
  
  /**
 diff --git a/lib/provider.js b/lib/provider.js
-index 744917e..769abd0 100644
+index 744917e..4c6fa4e 100644
 --- a/lib/provider.js
 +++ b/lib/provider.js
 @@ -12,32 +12,42 @@
@@ -7081,7 +7110,7 @@ index 744917e..769abd0 100644
  // Module-level per-backend health telemetry (id -> entry), updated on every
  // backend completion during a real search. Purely passive: nothing writes here
  // outside search(), so the read-only /api/unified-search/health route can
-@@ -59,14 +74,37 @@ export function getLatestBackendHealth() {
+@@ -59,14 +74,47 @@ export function getLatestBackendHealth() {
    return latestBackendHealth;
  }
  
@@ -7096,6 +7125,15 @@ index 744917e..769abd0 100644
 +function recordBackendHealth(id, entry, breakerCfg, opts = {}) {
    const prev = latestBackendHealth.get(id);
 -  const breaker = foldBreaker(prev, entry.ok === true, entry.at, breakerCfg ?? undefined);
++  const settledAt = Number.isFinite(entry?.at) ? entry.at : 0;
++  const foldedAt = Number.isFinite(prev?.lastFoldedAt) ? prev.lastFoldedAt : 0;
++  if (settledAt > 0 && settledAt < foldedAt) {
++    // Two searches can settle in one order and fold in another. A later-folded
++    // outcome that settled earlier is stale: folding its success would erase a
++    // newer failure/cooldown, and its failure would invent a streak after a
++    // newer success.
++    return;
++  }
 +  // `null` means the operator disabled the breaker. Still count consecutive
 +  // failures for diagnostics, but never publish a cooldown the provider does
 +  // not honour (health/history used to show `cooled: true` while the backend
@@ -7109,6 +7147,7 @@ index 744917e..769abd0 100644
 +      : foldBreaker(prev, entry.ok === true, entry.at, breakerCfg, opts);
    latestBackendHealth.set(id, {
      ...entry,
++    lastFoldedAt: Math.max(settledAt, foldedAt),
      lastOkAt: entry.ok === true ? entry.at : (prev && prev.lastOkAt) || null,
      failCount: breaker.failCount,
      cooledUntil: breaker.cooledUntil,
@@ -7121,7 +7160,7 @@ index 744917e..769abd0 100644
    });
  }
  
-@@ -78,12 +116,42 @@ export function getBackendBreaker(id) {
+@@ -78,12 +126,42 @@ export function getBackendBreaker(id) {
    return e ? { failCount: e.failCount ?? 0, cooledUntil: e.cooledUntil ?? 0 } : { failCount: 0, cooledUntil: 0 };
  }
  
@@ -7164,7 +7203,7 @@ index 744917e..769abd0 100644
    const queue = [];
    let running = 0;
    
-@@ -93,7 +161,7 @@ export function createLimiter(concurrency) {
+@@ -93,7 +171,7 @@ export function createLimiter(concurrency) {
        process();
        
        function process() {
@@ -7173,7 +7212,7 @@ index 744917e..769abd0 100644
            const { fn, resolve, reject } = queue.shift();
            running++;
            // 2.8.2（P1）：必须 .then(fn) 而非 Promise.resolve(fn())——后者先执行
-@@ -120,7 +188,7 @@ export function createLimiter(concurrency) {
+@@ -120,7 +198,7 @@ export function createLimiter(concurrency) {
   * compromised or poisoned backends never reach model/GUI consumers.
   */
  function collectFanoutResults(results, eligible, signal) {
@@ -7182,7 +7221,7 @@ index 744917e..769abd0 100644
    let mergedContent;
    let hardAborted = false;
    let hardError = null;
-@@ -134,11 +202,15 @@ function collectFanoutResults(results, eligible, signal) {
+@@ -134,11 +212,15 @@ function collectFanoutResults(results, eligible, signal) {
        if (mergedContent === undefined && typeof settled.value?.content === "string" && settled.value.content.length > 0) {
          mergedContent = settled.value.content;
        }
@@ -7200,7 +7239,7 @@ index 744917e..769abd0 100644
        if (err instanceof WebError && err.code === "WEB_ABORTED") {
          // Per-backend abort -> soft unless the caller signal fired.
          if (signal?.aborted === true) hardAborted = true;
-@@ -149,6 +221,16 @@ function collectFanoutResults(results, eligible, signal) {
+@@ -149,6 +231,16 @@ function collectFanoutResults(results, eligible, signal) {
        }
      }
    }
@@ -7217,7 +7256,7 @@ index 744917e..769abd0 100644
    return { collected, mergedContent, hardAborted, hardError, failures };
  }
  
-@@ -160,18 +242,146 @@ function collectFanoutResults(results, eligible, signal) {
+@@ -160,18 +252,146 @@ function collectFanoutResults(results, eligible, signal) {
   * @param {Function} deps.resolveOptions  () => resolved options snapshot
   * @param {object} deps.backends     keyed backend registry
   */
@@ -7366,7 +7405,7 @@ index 744917e..769abd0 100644
        }
        return false;
      },
-@@ -187,69 +397,139 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -187,69 +407,139 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
      async search(request, signal) {
        throwIfSearchAborted(signal);
        const opts = resolveOptions();
@@ -7541,7 +7580,7 @@ index 744917e..769abd0 100644
            return {
              sources: safeSources,
              ...(hitContent !== undefined ? { content: hitContent } : {}),
-@@ -271,7 +551,7 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -271,7 +561,7 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        const nowMs = Date.now();
        const candidates = [];
        for (const id of opts.enabledBackends) {
@@ -7550,7 +7589,7 @@ index 744917e..769abd0 100644
          if (!be) continue;
          const beOpts = opts.backends?.[id] ?? {};
          const avail = be.available(beOpts);
-@@ -279,22 +559,66 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -279,22 +569,66 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          candidates.push({ id, backend: be, beOpts });
        }
        const cooled = new Map();
@@ -7622,7 +7661,7 @@ index 744917e..769abd0 100644
            "WEB_PROVIDER_UNAVAILABLE",
          );
        }
-@@ -302,8 +626,12 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -302,8 +636,12 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        // Run ONE query variant through the full fan-out: breaker-aware backend
        // execution under the per-variant limiter, then PHASE 1 collect. The
        // internal abort/timeout semantics are unchanged from v2.7.
@@ -7636,7 +7675,7 @@ index 744917e..769abd0 100644
          const limit = createLimiter(concurrency);
          const runBackend = ({ id, backend, beOpts, hooks }) => {
            const startedAtMs = Date.now();
-@@ -311,50 +639,136 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -311,50 +649,136 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            // Enforce http(s); plain http only for private hosts (self-hosted SearXNG).
            // Reject embedded credentials. Failure is a per-backend soft error.
            if (beOpts.baseURL !== undefined) {
@@ -7798,7 +7837,7 @@ index 744917e..769abd0 100644
              const hooks = {
                recordRequest: (req) => recordBackendRequest(ctx, id, req),
                recordOutcome: (out) => recordBackendOutcome(ctx, id, out),
-@@ -363,8 +777,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -363,8 +787,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            }),
          );
          throwIfSearchAborted(signal);
@@ -7809,7 +7848,7 @@ index 744917e..769abd0 100644
        };
  
        // Fan out per variant (sequential — the limiter already parallelizes
-@@ -372,22 +786,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -372,22 +796,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        const perVariant = [];
        const allTelemetry = [];
        const allFailures = [];
@@ -7909,7 +7948,7 @@ index 744917e..769abd0 100644
          // PHASE 2 dedupe / PHASE 3 rerank (per variant list, pre-fusion).
          const strategy = opts.dedupStrategy === "url+title" ? "url+title" : "url";
          const deduped = dedupeSources(fold.collected, strategy);
-@@ -395,58 +882,135 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -395,58 +892,140 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          perVariant.push({ query: variantQuery, ordered, mergedContent: fold.mergedContent });
        }
  
@@ -7917,7 +7956,12 @@ index 744917e..769abd0 100644
 +        recordHistory(history, request?.query, 0, 0, candidates.length);
 +        throw new WebError("unified search: search budget exhausted before any backend could run", "WEB_PROVIDER_ERROR");
 +      }
-+      const variantsSkipped = variants.length - variantsRun;
++      // A successful plan call already carried every facet when the plan
++      // covered all of them; later variants that had no remaining backends
++      // must not be reported as "not run (search budget)" nor block caching.
++      const planCoversFacets = useMulti && planBackendIds.size > 0
++        && primaryPlanFailed === false && variants.length <= 3;
++      const variantsSkipped = planCoversFacets ? 0 : variants.length - variantsRun;
 +      const facetNote = useMulti && variantsSkipped > 0
 +        ? ` · multiQuery: ${variantsSkipped}/${variants.length} facets not run (search budget)`
 +        : "";
@@ -8071,7 +8115,7 @@ index 744917e..769abd0 100644
          };
        }
  
-@@ -454,20 +1018,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -454,20 +1033,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        // 过滤后为空）时，原实现无条件落入下面的 throw，模型端拿到
        // `all enabled backends failed (0) - `（detail 空、计数自相矛盾），且丢弃已
        // 拿到的 mergedContent（如 Tavily 直答）。成功即空 → 正常返回空结果。
@@ -8106,7 +8150,7 @@ index 744917e..769abd0 100644
          return {
            sources: [],
            ...(emptyContent !== undefined ? { content: emptyContent } : {}),
-@@ -475,21 +1044,51 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -475,21 +1059,51 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          };
        }
  
@@ -8422,7 +8466,7 @@ index 6113acd..064093f 100644
          firstSeen.set(key, item);
          order.push(key);
 diff --git a/lib/settings-api.js b/lib/settings-api.js
-index 7765df5..9e569f7 100644
+index 7765df5..6fe94a5 100644
 --- a/lib/settings-api.js
 +++ b/lib/settings-api.js
 @@ -32,17 +32,12 @@
@@ -8466,7 +8510,8 @@ index 7765df5..9e569f7 100644
 +        // instead of leaving an unhandled rejection with no response.
 +        return write(req, res, deps);
        }
-       res.setHeader("allow", "GET, POST");
+-      res.setHeader("allow", "GET, POST");
++      res.setHeader("allow", "GET, HEAD, POST");
        sendJson(res, 405, { ok: false, error: "method not allowed (GET/POST)" });
      }),
    });

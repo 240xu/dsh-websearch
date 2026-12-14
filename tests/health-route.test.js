@@ -49,7 +49,9 @@ function res() {
     writableEnded: false,
     code: 0,
     payload: null,
-    writeHead(code) { this.code = code; return this; },
+    headers: {},
+    writeHead(code, headers) { this.code = code; Object.assign(this.headers, headers ?? {}); return this; },
+    setHeader(name, value) { this.headers[String(name).toLowerCase()] = value; },
     end(text) {
       try { this.payload = JSON.parse(text); } catch { this.payload = text; }
       this.writableEnded = true;
@@ -151,10 +153,12 @@ test("the route answers GET with the report and rejects other methods with 405",
   ws.registered[0].handler(req(), get);
   assert.equal(get.code, 200);
   assert.equal(get.payload.ok, true);
+  assert.equal(get.headers["cache-control"], "no-store", "health payload must not be cached");
   const post = res();
   ws.registered[0].handler(req({ method: "POST" }), post);
   assert.equal(post.code, 405);
   assert.equal(post.payload.ok, false);
+  assert.equal(post.headers.allow, "GET, HEAD", "405 must name the allowed method");
 });
 
 test("the host admission fence decides the status when it rejects", () => {

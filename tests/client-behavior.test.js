@@ -81,7 +81,7 @@ function bootCard(options = {}) {
       inject: (_name, fn) => { sections.push(fn?.()); },
       register: (desc, component) => { sections.push({ ...desc, component }); return () => {}; },
     },
-    remote: { $on: () => () => {} },
+    remote: options.remote ?? { $on: () => () => {} },
   };
   module.apply(ctx);
   const section = sections.find((entry) => entry && typeof entry.inject === "function");
@@ -290,6 +290,66 @@ test("an edit that arrives while a save is in flight is kept, not discarded as s
   assert.equal(snap.stagedCount, 1, "the later edit must survive the save");
   // stagedText is a selector function on the projection, not a plain object.
   assert.equal(snap.stagedText("numResults"), "5", "the surviving draft is the newer text");
+});
+
+test("a revert typed while a save is in flight survives the save", async () => {
+  // While the write is parked the committed value is still 8. Typing 8 back is
+  // new intent, not a revert; the old equality shortcut discarded it.
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { props, store } = bootCard({
+    onWrite: async () => {
+      await gate;
+      return { ok: true, writable: true, value: { numResults: 3 }, base: {}, user: {}, revision: 2 };
+    },
+  });
+  props.edit("numResults", "3");
+  const saving = props.save();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  props.edit("numResults", "8");
+  release();
+  await saving;
+  const snap = store.getSnapshot();
+  assert.equal(snap.value.numResults, 3, "the saved value is what the host accepted");
+  assert.equal(snap.stagedText("numResults"), "8", "the user's last keystroke must stay pending");
+});
+
+test("key failures are wired to the input they explain", async () => {
+  const { props, component } = bootCard({
+    connection: { api: { credentials: { set: async () => { throw new Error("denied"); } } } },
+  });
+  props.editKey("BRAVE_API_KEY", "sk-live");
+  await props.save();
+  const nodes = flatten(component, props);
+  const input = nodes.find((n) => n.type === "input" && n.props.id === "wsc-key-BRAVE_API_KEY");
+  const error = nodes.find((n) => n.props?.id === "wsc-key-error-BRAVE_API_KEY");
+  assert.ok(input, "the keyed input renders");
+  assert.ok(error, "the failure paragraph carries the id the input points at");
+  assert.equal(input.props["aria-describedby"], "wsc-key-error-BRAVE_API_KEY");
+});
+
+test("foreign credential invalidation events do not create a permanent banner", async () => {
+  const handlers = [];
+  const remote = {
+    $on: (event, fn) => {
+      if (event === "credentials/reference-updated") handlers.push(fn);
+      return () => {};
+    },
+    credentials: {
+      describe: async (refs) => {
+        const list = Array.isArray(refs) ? refs : [refs];
+        if (list.includes("OTHER_PLUGIN_KEY")) return { ok: false };
+        return { ok: true, value: Object.fromEntries(list.map((ref) => [ref, { configured: false, writable: true }])) };
+      },
+    },
+  };
+  const { store } = bootCard({ remote });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(handlers.length > 0, "the card subscribed to credential invalidations");
+  handlers[0]("OTHER_PLUGIN_KEY");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(store.getSnapshot().readErrors.length, 0,
+    "a ref this card does not own must be ignored");
 });
 
 test("credential write failures are redacted to a stable code, never echoed", async () => {

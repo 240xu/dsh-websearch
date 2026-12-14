@@ -1,0 +1,49 @@
+name: verify-release
+
+# The tag is a verification trigger, not an unattended publisher. Releases are
+# published from the maintainer host after local gates; a tag that was not
+# published yet fails here instead of shipping an ungated tarball.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Verify tag matches package version
+        run: |
+          test "v$(node -p 'require("./package.json").version')" = "${GITHUB_REF_NAME}"
+      - name: Verify version pins and release note
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          grep -q "@240xu/dsh-websearch@${version}" README.md
+          grep -q "@240xu/dsh-websearch@${version}" README.zh-CN.md
+          grep -q "^## ${version}" CHANGELOG.md
+          test -f "docs/releases/${version}.md"
+      - name: Verify tarball contents
+        run: |
+          npm pack --json > /tmp/pack.json
+          tarball="$(node -p 'JSON.parse(require("fs").readFileSync("/tmp/pack.json","utf8"))[0].filename')"
+          tar -tzf "$tarball" | grep -q '^package/CHANGELOG.md$'
+          if tar -tzf "$tarball" | grep -E '^package/(tests|scripts|g5|eval|webcheck|docs/releases)/'; then
+            echo "forbidden path in tarball" >&2
+            exit 1
+          fi
+          echo "tarball: $tarball"
+      - name: Verify the version is already on npm
+        run: |
+          version="$(node -p 'require("./package.json").version")'
+          if ! npm view "@240xu/dsh-websearch@${version}" version >/dev/null 2>&1; then
+            echo "::error::@240xu/dsh-websearch@${version} is not on npm; run the OPERATIONS.md publish flow first"
+            exit 1
+          fi
+          echo "@240xu/dsh-websearch@${version} verified on npm"

@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.45.8 - 2026-12-14
+
+audit 200 遗留的第二轮加固，无新增功能。
+
+- **[Fix] 并发 breaker 折叠竞态**：后台健康记录现在带 `lastFoldedAt`；晚到的旧结果不再覆盖
+  新失败/冷却，旧成功也不会抹掉新冷却。
+- **[Fix] 卡片状态**：保存飞行中把值改回旧值不再丢草稿；外部插件的凭证失效事件不再造成永久
+  “读取失败”横幅；密钥保存失败的 `<p>` 现在有 id，keyed/optional 输入都通过
+  `aria-describedby` 关联到它。
+- **[Fix] 设置路由卫生**：health/history 响应带 `cache-control: no-store`，405 带 `Allow`；
+  settings 的 Allow 补上 HEAD。
+- **[Fix] 自定义后端**：第 9 个声明会显式报错而不是静默丢弃；带空格的文本标签
+  （`Source URL` 等）可以通过校验；inspect 的 413 不再被映射成 500。
+- **[Fix] plan-only 多查询**：成功的 plan 覆盖全部 facet 时，不再误报
+  “facets not run (search budget)”，并恢复缓存写入。
+- **[Ops] tag workflow 改为验证器**：不再无人值守 `npm publish`；校验 tag/版本/README 钉/
+  CHANGELOG/release note/tarball 内容，并要求该版本已在 npm 上。
+- **[Ops] `dev-instance.sh`**：默认 host 改为实际运行的 0.3.0-rc.1；按端口停止时只杀该脚本
+  的 dev 二进制，且拒绝动 `dsh-web` 的 MainPID；`restart` 不再丢端口参数。
+- 用例 631 → **638**。
+
 ## 2.45.7 - 2026-12-14
 
 发布元数据修正，无运行时变化。

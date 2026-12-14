@@ -72,6 +72,10 @@ gh release create v<ver> -R 240xu/dsh-websearch --latest \
 gh release upload v<ver> /tmp/t<ver>.tgz -R 240xu/dsh-websearch
 ```
 
+The tag-triggered workflow is a **verifier, not a publisher**: it checks the tag/version, README
+pins, CHANGELOG entry, release note, tarball forbidden paths, and that the version already exists
+on npm. An unpublished tag fails the workflow; it never ships an ungated tarball.
+
 ## 6. Hot deploy
 
 ```bash

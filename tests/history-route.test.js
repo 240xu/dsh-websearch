@@ -38,7 +38,9 @@ function res() {
     writableEnded: false,
     code: 0,
     payload: null,
-    writeHead(code) { this.code = code; return this; },
+    headers: {},
+    writeHead(code, headers) { this.code = code; Object.assign(this.headers, headers ?? {}); return this; },
+    setHeader(name, value) { this.headers[String(name).toLowerCase()] = value; },
     end(text) {
       try { this.payload = JSON.parse(text); } catch { this.payload = text; }
       this.writableEnded = true;
@@ -117,9 +119,11 @@ test("GET returns entries + backend observability; other methods are rejected", 
   assert.equal(ok.payload.ok, true);
   assert.deepEqual(ok.payload.entries, [{ query: "q", time: 1 }]);
   assert.equal(ok.payload.backends[0].id, "exa");
+  assert.equal(ok.headers["cache-control"], "no-store", "history payload must not be cached");
   const post = res();
   getRoute.handler(req({ method: "POST" }), post);
   assert.equal(post.code, 405);
+  assert.equal(post.headers.allow, "GET, HEAD", "405 must name the allowed methods");
 });
 
 test("clear answers only POST and reports a failed clear as 500", async () => {

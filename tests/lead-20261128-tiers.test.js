@@ -34,6 +34,49 @@ test("a partial config still resolves the SearXNG key reference", () => {
   assert.equal(opts.backends.searxng.apiKeyEnv, "SEARXNG_API_KEY");
 });
 
+test("a late-folding older success cannot erase a newer cooldown", async () => {
+  getLatestBackendHealth().clear();
+  const id = "race-" + Date.now();
+  const backend = {
+    id, available: () => true,
+    async search(request) {
+      if (String(request.query).includes("fail")) {
+        throw new Error("HTTP 429 rate limited");
+      }
+      return { sources: [] };
+    },
+  };
+  const slow = {
+    available: () => true,
+    async search() {
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return { sources: [] };
+    },
+  };
+  const options = () => ({
+    ...resolveOptions(CTX, {}),
+    enabledBackends: [id], backends: { [id]: {} },
+    filters: {}, safeSearch: true, dedupStrategy: "url", concurrency: 2,
+    backendTimeoutMs: 1000, language: "", recency: "any", cacheEnabled: false,
+    breakerEnabled: true, breakerThreshold: 1, breakerCooldownMs: 60_000, historyEnabled: false,
+  });
+  const slowProvider = createUnifiedSearchProvider({
+    ctx: {}, backends: { [id]: backend, slow },
+    resolveOptions: () => ({ ...options(), enabledBackends: [id, "slow"], backends: { [id]: {}, slow: {} } }),
+  });
+  const failingProvider = createUnifiedSearchProvider({
+    ctx: {}, backends: { [id]: backend },
+    resolveOptions: () => ({ ...options(), enabledBackends: [id], backends: { [id]: {} } }),
+  });
+  const older = slowProvider.search({ query: "race older success", maxResults: 4 }, undefined);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await failingProvider.search({ query: "fail newer quota", maxResults: 4 }, undefined).catch(() => {});
+  assert.ok(getBackendBreaker(id).cooledUntil > Date.now(), "the newer quota failure opens the breaker");
+  await older;
+  assert.ok(getBackendBreaker(id).cooledUntil > Date.now(),
+    "the older success that folds late must not clear the newer cooldown");
+});
+
 test("tokenize keeps version digits so dedupe/rerank distinguish versions", () => {
   assert.ok(tokenize("GPT-4 pricing").has("4"));
   assert.ok(tokenize("nodejs24").has("nodejs24"));
@@ -429,6 +472,31 @@ test("a failed plan backend is retried per variant instead of disappearing", asy
   const out = await provider.search({ query: "cats and dogs vs ferrets and birds", maxResults: 10 }, new AbortController().signal);
   assert.ok(calls > 1, "later variants retry the plan backend");
   assert.equal(out.sources[0]?.url, "https://plan.example/1");
+});
+
+test("a successful plan call is not reported as skipped facets", async () => {
+  let calls = 0;
+  const provider = createUnifiedSearchProvider({
+    ctx: {}, cache: undefined, history: undefined,
+    backends: {
+      plan: { id: "plan", handlesAllVariants: true, available: () => true, async search() {
+        calls += 1;
+        return { sources: [{ url: "https://plan.example/1" }] };
+      } },
+    },
+    resolveOptions: () => ({
+      ...resolveOptions(CTX, { multiQueryEnabled: true }), enabledBackends: ["plan"], backends: { plan: {} },
+      filters: {}, safeSearch: true, dedupStrategy: "url", concurrency: 1, backendTimeoutMs: 5000,
+      language: "", recency: "any", cacheEnabled: false, breakerEnabled: false, historyEnabled: false,
+    }),
+  });
+  const out = await provider.search(
+    { query: "cats and dogs vs ferrets and birds", maxResults: 10 },
+    new AbortController().signal,
+  );
+  assert.equal(calls, 1, "the plan call serves every facet");
+  assert.doesNotMatch(out.content ?? "", /facets not run/,
+    "a complete plan must not claim the budget skipped facets");
 });
 
 test("a timed-out plan backend is not retried per variant", async () => {
