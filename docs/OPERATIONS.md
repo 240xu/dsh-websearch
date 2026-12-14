@@ -37,9 +37,10 @@ openssl dgst -sha512 -binary /tmp/240xu-dsh-websearch-<ver>.tgz | openssl base64
 ```
 
 Record size and integrity in `docs/releases/<ver>.md` before publishing. The
-tarball must contain `lib/`, `examples/`, `CHANGELOG.md`, `docs/releases/`,
-both READMEs, `LICENSE`, `cordis.patch.yml`, and `package.json` — never tests,
-scripts, g5, eval, or webcheck.
+tarball must contain `lib/`, `examples/`, `CHANGELOG.md`, both READMEs,
+`LICENSE`, `cordis.patch.yml`, and `package.json` — never tests, scripts, g5,
+eval, webcheck, or `docs/releases/` (a release note inside the tarball would
+change whenever the commit is recorded, breaking the integrity record).
 
 ## 4. Publish and CDN wait
 
@@ -124,6 +125,7 @@ Rollback is also hot; no restart. Do not hand-apply the legacy G5 patches.
 | Restart from the agent session | agent runs in `dsh-web`'s cgroup; use a detached `systemd-run` unit, never a direct restart |
 | `restore-plugin.sh` on a modern release | refuses by design; modern recovery is a reinstall, the legacy 2.8.x patch cannot apply |
 | Auth URLs in rotated logs | tokens rotate; do not export logs without redaction |
+| `docs/releases` shipped in the tarball | never add it: the record commit rewrites the note and changes the tarball |
 
 ## 10. Release checklist
 

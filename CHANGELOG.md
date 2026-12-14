@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.45.7 - 2026-12-14
+
+发布元数据修正，无运行时变化。
+
+- 2.45.6 的 `files` 包含 `docs/releases/`，发布后补记 commit 会改变 tarball 内容，
+  导致包内 release note 与 registry integrity 不一致。2.45.7 不再发布 `docs/releases/`，
+  只保留 `CHANGELOG.md`；代码与 2.45.6 相同。
+- 用例仍为 **631**。
+
 ## 2.45.6 - 2026-12-14
 
 专家审计后的加固补丁；无新增功能。

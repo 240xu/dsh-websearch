@@ -112,3 +112,10 @@ coverage / g5 / docs                      见 release note 2.45.6
 3. O2 CI 发布门禁、O8 开发脚本安全（P2/P3）
 4. B6/B7/B9/B10、C4/C7、T6/T8（P3）
 5. 设置路由独立复审（本轮未完成）
+
+## 发布过程事故（2.45.6 → 2.45.7）
+
+2.45.6 把 `docs/releases/` 加入 `files`。发布后补记 commit 会改写包内 release note，
+tarball 随之变化：2.45.6 的 registry integrity 与包内记录不一致。2.45.7 作为
+**纯发布元数据修正**移除该目录，代码不变；release note 不再参与 tarball，
+补记 commit 不再改变发布字节。教训写入 `docs/OPERATIONS.md` 的 hazards 表。
