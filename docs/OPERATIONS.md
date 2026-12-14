@@ -76,6 +76,9 @@ The tag-triggered workflow is a **verifier, not a publisher**: it checks the tag
 pins, CHANGELOG entry, release note, tarball forbidden paths, and that the version already exists
 on npm. An unpublished tag fails the workflow; it never ships an ungated tarball.
 
+State-changing plugin routes (settings POST, history clear) answer 503 when the host does not
+provide the `connection` admission service; a structural loopback check alone is not authentication.
+
 ## 6. Hot deploy
 
 ```bash

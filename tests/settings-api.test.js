@@ -14,12 +14,12 @@ const ROW = [{
   base: {}, user: {}, revision: 7, applies: "live",
 }];
 
-function harness({ mutate = async () => ({}), configDict = DICT, writable } = {}) {
+function harness({ mutate = async () => ({}), configDict = DICT, writable, noConnection = false } = {}) {
   let handler;
   const calls = [];
   registerSettingsRoutes({ register: (r) => { handler = r.handler; } }, {
     // trust.js:91-96 — an admit() returning no rejection lets the request through.
-    getConnection: () => ({ admit: () => ({}) }),
+    getConnection: noConnection ? () => undefined : () => ({ admit: () => ({}) }),
     getSettings: () => ({
       writable,
       describe: () => ROW,
@@ -71,6 +71,18 @@ test("a read-only settings provider is reported read-only and refuses writes", a
   const postRes = await call(h, { expectedRevision: 7, ops: [{ op: "set", path: ["numResults"], value: 9 }] });
   assert.equal(postRes.code, 403);
   assert.equal(calls.length, 0, "a read-only provider must not receive a mutate call");
+});
+
+test("without the host connection service, writes fail closed but GET still works", async () => {
+  const h = harness({ noConnection: true });
+  const getRes = h.res();
+  h.handler({ method: "GET", url: "/api/unified-search/settings", headers: { host: "127.0.0.1:3080" } }, getRes);
+  for (let i = 0; i < 50 && !getRes.writableEnded; i++) await new Promise(setImmediate);
+  assert.equal(getRes.code, 200, "read-only GET stays available");
+
+  const postRes = await call(h, { expectedRevision: 7, ops: [{ op: "set", path: ["numResults"], value: 9 }] });
+  assert.equal(postRes.code, 503);
+  assert.equal(h.calls.length, 0, "no admission service means no mutate call");
 });
 
 async function call(h, body, opts) {
@@ -150,6 +162,18 @@ test("non-conflict mutate error -> 400", async () => {
   const r = await call(h, { ops: [{ op: "unset", path: ["enableExa"] }], expectedRevision: 7 });
   assert.equal(r.code, 400);
   assert.match(r.payload.error, /disk full/);
+});
+
+test("mutate errors never echo profile paths or keys", async () => {
+  const h = harness({
+    mutate: async () => {
+      throw new Error("EACCES: open '/home/user/.dsh/profiles/web/cordis.patch.yml' with sk-live-abc123");
+    },
+  });
+  const r = await call(h, { ops: [{ op: "unset", path: ["enableExa"] }], expectedRevision: 7 });
+  assert.equal(r.code, 400);
+  assert.equal(r.payload.error.includes("/home/user"), false, "absolute paths are scrubbed");
+  assert.equal(r.payload.error.includes("sk-live"), false, "keys are redacted");
 });
 
 // ⑥ a legal op reaches mutate with the schema-checked value and integer revision

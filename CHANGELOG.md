@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.45.9 - 2026-12-14
+
+audit 201 遗留的收尾加固。
+
+- **[Fix] Discover 不再覆盖编辑**：探测返回时把当前草稿与发起时的快照比对；期间有编辑则保留
+  用户草稿并提示，不再用探测结果覆盖。
+- **[Fix] 无鉴权宿主的写方法 fail-closed**：settings POST 与 history clear 在没有 host
+  `connection` 服务时返回 503，不再仅凭 loopback/Origin 结构判断放行；只读 GET 保持可用。
+- **[Fix] settings 错误脱敏**：mutate 错误统一走 `redact` 并清除绝对 profile 路径，
+  卡片不再回显 `/home/...` 或 key。
+- 用例 638 → **642**。
+
 ## 2.45.8 - 2026-12-14
 
 audit 200 遗留的第二轮加固，无新增功能。

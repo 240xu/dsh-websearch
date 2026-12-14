@@ -1891,6 +1891,52 @@ test("the discover button fills a custom backend from the endpoint, without savi
     "discovery must not write settings; the operator still saves");
 });
 
+test("a draft edit made during discovery is not overwritten", async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const settings = {
+    ok: true, writable: true, revision: 3, base: {}, user: {},
+    value: {
+      customBackends: [{
+        id: "team", label: "Team", endpoint: "https://mcp.example.com/mcp", enabled: false,
+      }],
+    },
+  };
+  const { props, store, component } = bootCard({
+    settings,
+    onWrite: ({ url }) => (url.includes("mcp-inspect")
+      ? gate.then(() => ({
+        ok: true, endpoint: "https://mcp.example.com/mcp", tool: "search",
+        mapping: { resultsPath: "results", urlField: "url", titleField: "title", snippetField: "snippet", dateField: "date" },
+        count: 1,
+      }))
+      : { ok: true }),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const hostProps = { ...props, t: (key) => key };
+  hostProps.useUnifiedSearchCard = () => store.getSnapshot();
+  const found = [];
+  const walk = (node) => {
+    if (node === null || typeof node !== "object") return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (typeof node.type === "function") { walk(node.type(node.props ?? {})); return; }
+    if (node.props?.id === "wsc-customDiscover") found.push(node);
+    walk(node.props?.children ?? []);
+  };
+  walk(component(hostProps));
+  const click = found[0].props.onClick();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const edited = JSON.stringify([{
+    id: "team", label: "Team", endpoint: "https://mcp.example.com/mcp", tool: "search",
+    resultsPath: "data.items", urlField: "link", titleField: "name", snippetField: "text", dateField: "date",
+  }], null, 2);
+  props.edit("customBackends", edited);
+  release();
+  await click;
+  assert.equal(store.getSnapshot().stagedText("customBackends"), edited,
+    "the operator's edit is newer than the probe result");
+});
+
 test("the discover button stays disabled when every entry is complete", async () => {
   const settings = {
     ok: true, writable: true, revision: 3, base: {}, user: {},

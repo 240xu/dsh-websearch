@@ -126,6 +126,22 @@ test("GET returns entries + backend observability; other methods are rejected", 
   assert.equal(post.headers.allow, "GET, HEAD", "405 must name the allowed methods");
 });
 
+test("clear fails closed when the host connection service is absent", async () => {
+  const ws = webServer();
+  let cleared = 0;
+  registerHistoryRoutes(ws, {
+    getStore: () => ({ list: () => [], clear: () => { cleared += 1; return Promise.resolve(); } }),
+    getBackendHealth: () => new Map(),
+    getConnection: () => undefined,
+  });
+  const clearRoute = ws.registered.find((r) => r.path === "/api/websearch/history/clear");
+  const r = res();
+  clearRoute.handler(req({ method: "POST" }), r);
+  assert.equal(r.code, 503);
+  assert.equal(cleared, 0, "the store must not be cleared without host authentication");
+  assert.equal(r.headers["cache-control"], "no-store");
+});
+
 test("clear answers only POST and reports a failed clear as 500", async () => {
   const ws = webServer();
   let clears = 0;
