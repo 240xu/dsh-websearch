@@ -1388,6 +1388,74 @@ test("an explicit enabledBackends override replaces and disables the switches", 
   assert.ok(toggles.every((n) => n.props.disabled === false));
 });
 
+test("an override listing the DeepSeek API keeps it counted and locked", async () => {
+  const { props, component } = bootCard({
+    settings: {
+      ok: true, writable: true,
+      value: { enabledBackends: ["deepseekApi"], deepseekApiEnabled: false },
+      base: {}, user: { enabledBackends: ["deepseekApi"] }, revision: 1,
+    },
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  const nodes = flatten(component, props);
+  assert.ok(nodes.find((n) => n.props?.id === "wsc-override-hint"), "the override banner is visible");
+  const select = nodes.find((n) => n.type === "select" && n.props.id === "wsc-deepseekApiEnabled");
+  assert.ok(select, "the DeepSeek switch renders");
+  assert.equal(select.props.disabled, true, "a pinned backend switch is not editable");
+  assert.equal(String(select.props.value), "true", "the pinned backend shows as enabled");
+  const counts = nodes.filter((n) => n.type === "b").map((n) => String(n.props.children));
+  assert.equal(counts[0], "1/16", "one of sixteen built-in backends is enabled");
+});
+
+test("a mixed override counts the DeepSeek API and a regular backend", async () => {
+  const seen = [];
+  const { props, component } = bootCard({
+    settings: {
+      ok: true, writable: true,
+      value: { enabledBackends: ["deepseekApi", "exa"], enableExa: false, deepseekApiEnabled: false },
+      base: {}, user: { enabledBackends: ["deepseekApi", "exa"] }, revision: 1,
+    },
+    onWrite: async ({ body }) => {
+      seen.push(JSON.parse(body));
+      return { ok: true, writable: true, value: { enableExa: false, deepseekApiEnabled: false }, base: {}, user: {}, revision: 2 };
+    },
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  let nodes = flatten(component, props);
+  const counts = nodes.filter((n) => n.type === "b").map((n) => String(n.props.children));
+  assert.equal(counts[0], "2/16", "both pinned backends count toward the total");
+  const exa = nodes.find((n) => n.type === "input" && n.props.id === "wsc-backendGroup-exa");
+  assert.equal(exa.props.checked, true);
+  assert.equal(exa.props.disabled, true);
+  const select = nodes.find((n) => n.type === "select" && n.props.id === "wsc-deepseekApiEnabled");
+  assert.equal(String(select.props.value), "true");
+  assert.equal(select.props.disabled, true);
+  const clear = nodes.find((n) => n.type === "button" && n.props.children === "clearOverride");
+  clear.props.onClick();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(seen.at(-1).ops, [{ op: "unset", path: ["enabledBackends"] }]);
+  nodes = flatten(component, props);
+  const selectAfter = nodes.find((n) => n.type === "select" && n.props.id === "wsc-deepseekApiEnabled");
+  assert.equal(selectAfter.props.disabled, false, "clearing the override unlocks the switch");
+});
+
+test("the enabled counter includes the DeepSeek API and the metered advisory counts three", async () => {
+  const { props, component } = bootCard({
+    settings: {
+      ok: true, writable: true,
+      value: { deepseekApiEnabled: true },
+      base: {}, user: {}, revision: 1,
+    },
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  const nodes = flatten(component, props);
+  const counts = nodes.filter((n) => n.type === "b").map((n) => String(n.props.children));
+  assert.equal(counts[0], "1/16", "the DeepSeek switch counts as an enabled backend");
+  const metered = nodes.find((n) => Array.isArray(n.props?.children) && n.props.children[0] === "statusMetered");
+  assert.ok(metered, "the metered advisory renders");
+  assert.match(String(metered.props.children.join("")), /\b3\b/, "all three metered backends are counted");
+});
+
 test("an empty or unknown enabledBackends list does not disable the switches", async () => {
   for (const list of [[], ["bogus"]]) {
     const { props, store, component } = bootCard({
