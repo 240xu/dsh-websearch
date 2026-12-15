@@ -45,7 +45,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 ### 推荐：用 DSH 自带的 `dsh plugin`（不要用 npm）
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.9   # 换成你要的版本 / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.10   # 换成你要的版本 / profile
 # 然后重启 DSH 进程（JS 模块与 client bundle 都不会被热替换）
 ```
 
@@ -62,7 +62,7 @@ npm view @240xu/dsh-websearch version --registry=https://registry.npmjs.org
 仍不行就显式换源（`--registry` 必须放在包名之后，走 pnpm 透传）：
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.9 --registry=https://registry.npmjs.org
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.10 --registry=https://registry.npmjs.org
 ```
 
 `dsh plugin` 是 DSH 的官方安装入口。它内部调用 pnpm，但补上了 npm 和裸 `pnpm add` 都没有的东西：
@@ -565,6 +565,7 @@ lib/
     filters.js  # 日期与语言过滤映射
     log.js  # recordBackendRequest/Outcome → 宿主 logger（绝不写 session event）
     namespace.js  # 单例作用域助手
+    read-body.js  # 有界 POST 正文读取（64 KiB、10 秒 deadline，413/408 后排空）
     rank.js  # 确定性重排
     redact.js  # 凭证形状文本脱敏
     time.js  # 时效窗口

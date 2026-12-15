@@ -466,6 +466,138 @@ test("redirect:error rejects on 3xx with location", async () => {
   }
 });
 
+test("a cross-origin redirect drops credential headers from the tunneled follow", async () => {
+  const seen = [];
+  const proxy = http.createServer((req, res) => {
+    seen.push({ url: req.url, headers: req.headers });
+    if (req.url === "http://origin.test/start") {
+      res.writeHead(302, { location: "http://other.test/final" });
+      res.end();
+      return;
+    }
+    req.resume();
+    res.end("done");
+  });
+  const proxyPort = await listen(proxy);
+  setEnv({ HTTP_PROXY: `http://127.0.0.1:${proxyPort}`, NO_PROXY: "" });
+  try {
+    const res = await egressFetch("http://origin.test/start", {
+      headers: {
+        authorization: "Bearer secret-token",
+        cookie: "sid=abc",
+        "x-api-key": "key-123",
+        "api-key": "key-456",
+        "x-goog-api-key": "key-789",
+        "x-auth-token": "token-000",
+        "x-custom": "keep-me",
+      },
+    });
+    assert.equal(await res.text(), "done");
+    assert.equal(seen.length, 2);
+    for (const name of ["authorization", "cookie", "x-api-key", "api-key", "x-goog-api-key", "x-auth-token"]) {
+      assert.equal(seen[1].headers[name], undefined, `${name} must not cross an origin boundary`);
+    }
+    assert.equal(seen[1].headers["x-custom"], "keep-me", "non-credential headers are preserved");
+    assert.equal(seen[1].headers.host, "other.test", "Host names the new target");
+  } finally {
+    proxy.close();
+    restoreEnv();
+  }
+});
+
+test("a same-origin redirect keeps credential headers", async () => {
+  const seen = [];
+  const proxy = http.createServer((req, res) => {
+    seen.push({ url: req.url, headers: req.headers });
+    if (req.url === "http://origin.test/start") {
+      res.writeHead(302, { location: "http://origin.test/final" });
+      res.end();
+      return;
+    }
+    req.resume();
+    res.end("done");
+  });
+  const proxyPort = await listen(proxy);
+  setEnv({ HTTP_PROXY: `http://127.0.0.1:${proxyPort}`, NO_PROXY: "" });
+  try {
+    const res = await egressFetch("http://origin.test/start", {
+      headers: { authorization: "Bearer secret-token", "x-api-key": "key-123" },
+    });
+    assert.equal(await res.text(), "done");
+    assert.equal(seen.length, 2);
+    assert.equal(seen[1].headers.authorization, "Bearer secret-token");
+    assert.equal(seen[1].headers["x-api-key"], "key-123");
+  } finally {
+    proxy.close();
+    restoreEnv();
+  }
+});
+
+async function recordingProxy(firstResponse) {
+  const seen = [];
+  const proxy = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      seen.push({
+        url: req.url, method: req.method, headers: req.headers,
+        body: Buffer.concat(chunks).toString("utf8"),
+      });
+      if (seen.length === 1) {
+        res.writeHead(firstResponse.status, { location: firstResponse.location });
+        res.end();
+        return;
+      }
+      res.end("ok");
+    });
+  });
+  return { proxy, seen, port: await listen(proxy) };
+}
+
+test("a cross-origin 302 POST becomes GET without body headers or credentials", async () => {
+  const { proxy, seen, port } = await recordingProxy({ status: 302, location: "http://other.test/next" });
+  setEnv({ HTTP_PROXY: `http://127.0.0.1:${port}`, NO_PROXY: "" });
+  try {
+    const res = await egressFetch("http://origin.test/post", {
+      method: "POST",
+      headers: { authorization: "Bearer x", "content-type": "application/json", "x-custom": "1" },
+      body: '{"a":1}',
+    });
+    assert.equal(await res.text(), "ok");
+    assert.equal(seen.length, 2);
+    assert.equal(seen[1].method, "GET");
+    assert.equal(seen[1].body, "");
+    assert.equal(seen[1].headers["content-type"], undefined);
+    assert.equal(seen[1].headers["content-length"], undefined);
+    assert.equal(seen[1].headers.authorization, undefined);
+    assert.equal(seen[1].headers["x-custom"], "1");
+  } finally {
+    proxy.close();
+    restoreEnv();
+  }
+});
+
+test("a cross-origin 307 keeps the body but still drops credentials", async () => {
+  const { proxy, seen, port } = await recordingProxy({ status: 307, location: "http://other.test/next" });
+  setEnv({ HTTP_PROXY: `http://127.0.0.1:${port}`, NO_PROXY: "" });
+  try {
+    const res = await egressFetch("http://origin.test/post", {
+      method: "POST",
+      headers: { authorization: "Bearer x", "content-type": "application/json" },
+      body: '{"a":1}',
+    });
+    assert.equal(await res.text(), "ok");
+    assert.equal(seen.length, 2);
+    assert.equal(seen[1].method, "POST");
+    assert.equal(seen[1].body, '{"a":1}');
+    assert.equal(seen[1].headers["content-type"], "application/json");
+    assert.equal(seen[1].headers.authorization, undefined);
+  } finally {
+    proxy.close();
+    restoreEnv();
+  }
+});
+
 test("an invalid raw proxy status becomes 502 instead of crashing", async () => {
   const proxy = http.createServer((req, res) => {
     req.resume();

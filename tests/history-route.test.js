@@ -30,7 +30,11 @@ function store(options = {}) {
 }
 
 function req({ method = "GET", host = "127.0.0.1:3080", headers = {} } = {}) {
-  return { method, url: "/api/websearch/history", headers: { host, ...headers } };
+  return {
+    method, url: "/api/websearch/history", headers: { host, ...headers },
+    resumeCalls: 0,
+    resume() { this.resumeCalls += 1; return this; },
+  };
 }
 
 function res() {
@@ -140,6 +144,22 @@ test("clear fails closed when the host connection service is absent", async () =
   assert.equal(r.code, 503);
   assert.equal(cleared, 0, "the store must not be cleared without host authentication");
   assert.equal(r.headers["cache-control"], "no-store");
+});
+
+test("clear drains an unread POST body", async () => {
+  const ws = webServer();
+  registerHistoryRoutes(ws, {
+    getStore: () => ({ list: () => [], clear: () => Promise.resolve() }),
+    getBackendHealth: () => new Map(),
+    getConnection: () => ({ admit: () => ({}) }),
+  });
+  const clearRoute = ws.registered.find((r) => r.path === "/api/websearch/history/clear");
+  const request = req({ method: "POST" });
+  const r = res();
+  clearRoute.handler(request, r);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(r.code, 200);
+  assert.equal(request.resumeCalls, 1, "the unread body must be released");
 });
 
 test("clear answers only POST and reports a failed clear as 500", async () => {

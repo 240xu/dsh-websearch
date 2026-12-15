@@ -50,7 +50,7 @@ actually observed from this host is measured in [Choosing backends](#choosing-ba
 ### Recommended: DSH's own `dsh plugin` (not npm)
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.9   # pick your version / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.10   # pick your version / profile
 # then restart the DSH process (neither the JS modules nor the client bundle is hot-replaced)
 ```
 
@@ -69,7 +69,7 @@ the previous version" while the official registry already has the new one, the m
 3. switch source explicitly — `--registry` must come **after** the package name, where pnpm forwards it:
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.9 --registry=https://registry.npmjs.org
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.10 --registry=https://registry.npmjs.org
 ```
 
 `dsh plugin` is DSH's official install entry point. It calls pnpm internally, but adds what neither npm nor a bare
@@ -613,6 +613,7 @@ lib/
     filters.js             # date & language filter mapping
     log.js                 # recordBackendRequest/Outcome → host logger (never session events)
     namespace.js           # singleton scoping helpers
+    read-body.js           # bounded POST body reader (64 KiB, 10s deadline, drains on 413/408)
     rank.js                # deterministic rerank
     redact.js              # credential-shaped text redaction
     time.js                # recency windows

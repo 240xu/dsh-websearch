@@ -33,16 +33,29 @@ function harness({ mutate = async () => ({}), configDict = DICT, writable, noCon
     return {
       method: "POST", url: "/api/unified-search/settings",
       headers: { host: "127.0.0.1:3080", "content-type": contentType },
+      resumeCalls: 0,
       on(event, fn) { (listeners[event] ??= []).push(fn); return this; },
+      removeListener(event, fn) {
+        const list = listeners[event];
+        if (!list) return this;
+        const index = list.indexOf(fn);
+        if (index !== -1) list.splice(index, 1);
+        return this;
+      },
       removeAllListeners(event) {
         if (event) delete listeners[event];
         else for (const key of Object.keys(listeners)) delete listeners[key];
         return this;
       },
+      resume() { this.resumeCalls += 1; return this; },
+      listenerCount(event) { return listeners[event]?.length ?? 0; },
+      emitData(chunk) {
+        for (const fn of [...(listeners.data ?? [])]) fn(Buffer.from(chunk));
+      },
       emit() {
         const chunk = Buffer.from(JSON.stringify(body));
-        for (const fn of listeners.data ?? []) fn(chunk);
-        for (const fn of listeners.end ?? []) fn();
+        for (const fn of [...(listeners.data ?? [])]) fn(chunk);
+        for (const fn of [...(listeners.end ?? [])]) fn();
       },
     };
   };
@@ -280,6 +293,25 @@ test("oversized settings POST returns 413, not ECONNRESET", async () => {
   assert.equal(res.status, 413, "expected an actionable 413, got " + String(res.body).slice(0, 60));
   assert.match(String(res.body), /request body too large/);
   srv.close();
+});
+
+test("a stalled settings POST returns 408 and drains the body", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = harness();
+  const rq = h.req({});
+  const rs = h.res();
+  h.handler(rq, rs);
+  // guarded() defers the handler by a microtask; readBody() attaches there.
+  await new Promise(setImmediate);
+  rq.emitData("{");
+  await new Promise(setImmediate);
+  t.mock.timers.tick(10_000);
+  for (let i = 0; i < 50 && !rs.writableEnded; i++) await new Promise(setImmediate);
+  assert.equal(rs.code, 408);
+  assert.match(String(rs.payload.error), /request body timeout/);
+  assert.equal(rq.resumeCalls, 1, "the stalled body is drained");
+  assert.equal(rq.listenerCount("data"), 0);
+  t.mock.timers.reset();
 });
 
 // 65 号 A.6 / E1: a duplicate route mid-registration must not leak the

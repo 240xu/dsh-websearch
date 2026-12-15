@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.45.10 - 2026-12-15
+
+audit 202 遗留的收尾加固。
+
+- **[Fix] reader 正文字节上限**：`readThroughProxy` 流式读取并在 `maxResponseBytes`
+  处取消响应，返回 `{ text, truncated }`；字节截断会反映在结果的 `truncated` 标志里，
+  两处 reader 兜底调用合并该标志。
+- **[Fix] 隧道路径跨源重定向**：3xx 跟随到不同 origin 时剥离 `authorization`、
+  `proxy-authorization`、`cookie`、`x-api-key`、`api-key`、`x-goog-api-key`、
+  `x-auth-token`；同源保留，非凭据自定义 header 保留。原生 fetch 与 forwarder 路径不变。
+- **[Fix] POST 正文读取 deadline**：settings/inspect 共用 `lib/util/read-body.js`，
+  在 64 KiB / 8 KiB 上限之外增加 10 秒读取超时（408），413/408 后都排空正文；
+  history clear 释放未读正文。
+- 用例 642 → **655**。
+
 ## 2.45.9 - 2026-12-14
 
 audit 201 遗留的收尾加固。

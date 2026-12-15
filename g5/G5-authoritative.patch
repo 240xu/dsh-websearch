@@ -5555,7 +5555,7 @@ index 4e54f1a..760f495 100644
 +  return typeof disposer === "function" ? [disposer] : [];
  }
 diff --git a/lib/history.js b/lib/history.js
-index dd15b37..b7da77c 100644
+index dd15b37..aaff411 100644
 --- a/lib/history.js
 +++ b/lib/history.js
 @@ -6,9 +6,9 @@
@@ -5646,7 +5646,7 @@ index dd15b37..b7da77c 100644
        });
      }
    }
-@@ -148,46 +134,69 @@ export function toBackendObservability(healthMap, nowMs = Date.now()) {
+@@ -148,46 +134,72 @@ export function toBackendObservability(healthMap, nowMs = Date.now()) {
   * decision the kernel applies to its own /api routes).
   */
  export function registerHistoryRoutes(ws, { getStore, getBackendHealth, getConnection }) {
@@ -5728,6 +5728,9 @@ index dd15b37..b7da77c 100644
 +          send(res, 503, { ok: false, error: "history writes require the host connection service" });
 +          return;
 +        }
++        // The route has no body contract; release an unread POST body so a
++        // slow client cannot hold the connection until the server timeout.
++        req.resume?.();
 +        const store = getStore();
 +        // clear() is serialised behind the write chain, so the 200 must wait for
 +        // it: otherwise the client's next GET can still see the old entries.
@@ -6725,10 +6728,10 @@ index 549b13b..e03f7fb 100644
  }
 diff --git a/lib/inspect-api.js b/lib/inspect-api.js
 new file mode 100644
-index 0000000..3715910
+index 0000000..60939b5
 --- /dev/null
 +++ b/lib/inspect-api.js
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,131 @@
 +/**
 + * Discover endpoint: resolve an MCP server's tool list and result mapping.
 + *
@@ -6758,6 +6761,7 @@ index 0000000..3715910
 + */
 +import { rejectionFor, rejectionBody } from "./trust.js";
 +import { inspectEndpoint } from "./custom/inspect.js";
++import { readRequestBody } from "./util/read-body.js";
 +
 +const INSPECT_PATH = "/api/unified-search/mcp-inspect";
 +const MAX_BODY_BYTES = 8 * 1024;
@@ -6806,7 +6810,7 @@ index 0000000..3715910
 +}
 +
 +async function inspect(req, res, deps) {
-+  const text = await readBody(req);
++  const text = await readRequestBody(req, { maxBytes: MAX_BODY_BYTES });
 +  let body;
 +  try {
 +    body = JSON.parse(text);
@@ -6846,31 +6850,6 @@ index 0000000..3715910
 +  // A probe outcome is data, not a transport failure: the card renders the
 +  // message and keeps the draft. 503 stays reserved for the fence.
 +  sendJson(res, 200, outcome);
-+}
-+
-+function readBody(req) {
-+  return new Promise((resolveBody, rejectBody) => {
-+    const chunks = [];
-+    let size = 0;
-+    const onEnd = () => resolveBody(Buffer.concat(chunks).toString("utf8"));
-+    const onError = rejectBody;
-+    req.on("data", (chunk) => {
-+      size += chunk.length;
-+      if (size > MAX_BODY_BYTES) {
-+        const oversize = new Error("request body too large");
-+        oversize.status = 413;
-+        rejectBody(oversize);
-+        req.removeAllListeners("data");
-+        req.removeListener("end", onEnd);
-+        req.removeListener("error", onError);
-+        req.resume();
-+        return;
-+      }
-+      chunks.push(chunk);
-+    });
-+    req.on("end", onEnd);
-+    req.on("error", onError);
-+  });
 +}
 +
 +function sendJson(res, status, payload) {
@@ -8489,16 +8468,17 @@ index 6113acd..064093f 100644
          firstSeen.set(key, item);
          order.push(key);
 diff --git a/lib/settings-api.js b/lib/settings-api.js
-index 7765df5..ab7dfea 100644
+index 7765df5..7ca9784 100644
 --- a/lib/settings-api.js
 +++ b/lib/settings-api.js
-@@ -32,17 +32,13 @@
+@@ -32,17 +32,14 @@
   *
   * @module lib/settings-api.js
   */
 -import { rejectionFor } from "./trust.js";
 +import { rejectionFor, rejectionBody } from "./trust.js";
 +import { findPluginRow } from "./util/namespace.js";
++import { readRequestBody } from "./util/read-body.js";
 +import { redact } from "./util/redact.js";
  
  const SETTINGS_PATH = "/api/unified-search/settings";
@@ -8513,7 +8493,7 @@ index 7765df5..ab7dfea 100644
  
  /**
   * Register the (exact) settings route on the late-mounted webServer.
-@@ -50,8 +46,8 @@ const DISCOVERY_FIELDS = ["numResults", "backendTimeoutMs", "enabledBackends", "
+@@ -50,8 +47,8 @@ const DISCOVERY_FIELDS = ["numResults", "backendTimeoutMs", "enabledBackends", "
   * @param {{ getSettings: () => unknown, getConfig: () => unknown, getConnection?: () => unknown }} deps
   */
  export function registerSettingsRoutes(ws, deps) {
@@ -8524,7 +8504,7 @@ index 7765df5..ab7dfea 100644
      kind: "exact",
      path: SETTINGS_PATH,
      handler: guarded(deps, (req, res) => {
-@@ -66,13 +62,15 @@ export function registerSettingsRoutes(ws, deps) {
+@@ -66,13 +63,15 @@ export function registerSettingsRoutes(ws, deps) {
          return;
        }
        if (req.method === "POST") {
@@ -8543,7 +8523,7 @@ index 7765df5..ab7dfea 100644
  }
  
  /* ------------------------------------------------------------------ */
-@@ -81,9 +79,16 @@ export function registerSettingsRoutes(ws, deps) {
+@@ -81,9 +80,16 @@ export function registerSettingsRoutes(ws, deps) {
  
  function guarded(deps, handler) {
    return (req, res) => {
@@ -8562,7 +8542,7 @@ index 7765df5..ab7dfea 100644
        return;
      }
      Promise.resolve()
-@@ -95,7 +100,10 @@ function guarded(deps, handler) {
+@@ -95,7 +101,10 @@ function guarded(deps, handler) {
    };
  }
  
@@ -8574,7 +8554,7 @@ index 7765df5..ab7dfea 100644
  function describe(deps) {
    const settings = typeof deps.getSettings === "function" ? deps.getSettings() : undefined;
    if (settings === undefined || settings === null || typeof settings.describe !== "function") {
-@@ -109,30 +117,38 @@ function describe(deps) {
+@@ -109,30 +118,38 @@ function describe(deps) {
    }
    const view = findNamespace(descriptors);
    if (view === undefined) return { ok: false, writable: false, reason: "namespace-not-found" };
@@ -8623,7 +8603,16 @@ index 7765df5..ab7dfea 100644
  }
  
  async function write(req, res, deps) {
-@@ -162,10 +178,32 @@ async function write(req, res, deps) {
+@@ -143,7 +160,7 @@ async function write(req, res, deps) {
+   }
+   let body;
+   try {
+-    body = JSON.parse(await readBody(req));
++    body = JSON.parse(await readRequestBody(req, { maxBytes: MAX_BODY_BYTES }));
+   } catch (err) {
+     sendJson(res, err && Number.isInteger(err.status) ? err.status : 400, { ok: false, error: sanitize(err) || "request body is not valid JSON" });
+     return;
+@@ -162,10 +179,32 @@ async function write(req, res, deps) {
      sendJson(res, 503, { ok: false, error: "settings service unavailable" });
      return;
    }
@@ -8656,7 +8645,7 @@ index 7765df5..ab7dfea 100644
    const ops = [];
    for (const raw of wanted) {
      const parsed = validateOp(raw, fields);
-@@ -175,12 +213,6 @@ async function write(req, res, deps) {
+@@ -175,12 +214,6 @@ async function write(req, res, deps) {
      }
      ops.push(parsed);
    }
@@ -8669,39 +8658,34 @@ index 7765df5..ab7dfea 100644
    try {
      await settings.mutate(view.ns, ops, expected);
    } catch (err) {
-@@ -248,19 +280,29 @@ function readBody(req) {
-   return new Promise((resolveBody, rejectBody) => {
-     const chunks = [];
-     let size = 0;
-+    const onEnd = () => resolveBody(Buffer.concat(chunks).toString("utf8"));
-+    const onError = rejectBody;
-     req.on("data", (chunk) => {
-       size += chunk.length;
-       if (size > MAX_BODY_BYTES) {
-         const oversize = new Error("request body too large");
-         oversize.status = 413;
-         rejectBody(oversize);
-+        // Stop consuming and release the stream so a keep-alive connection is
-+        // not left waiting for an `end` that can still arrive.
-         req.removeAllListeners("data");
-+        req.removeListener("end", onEnd);
-+        req.removeListener("error", onError);
-+        // Drain the remaining body instead of destroying the socket: the 413
-+        // response still has to be written, and destroying here makes the
-+        // client see ECONNRESET (65 号 N1, a regression of the drain fix).
-+        req.resume();
-         return;
-       }
-       chunks.push(chunk);
-     });
+@@ -244,26 +277,6 @@ function safeDescribe(settings) {
+ /* plumbing                                                            */
+ /* ------------------------------------------------------------------ */
+ 
+-function readBody(req) {
+-  return new Promise((resolveBody, rejectBody) => {
+-    const chunks = [];
+-    let size = 0;
+-    req.on("data", (chunk) => {
+-      size += chunk.length;
+-      if (size > MAX_BODY_BYTES) {
+-        const oversize = new Error("request body too large");
+-        oversize.status = 413;
+-        rejectBody(oversize);
+-        req.removeAllListeners("data");
+-        return;
+-      }
+-      chunks.push(chunk);
+-    });
 -    req.on("end", () => resolveBody(Buffer.concat(chunks).toString("utf8")));
 -    req.on("error", rejectBody);
-+    req.on("end", onEnd);
-+    req.on("error", onError);
-   });
- }
- 
-@@ -273,5 +315,9 @@ function sendJson(res, status, payload) {
+-  });
+-}
+-
+ function sendJson(res, status, payload) {
+   if (res.writableEnded === true) return;
+   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+@@ -273,5 +286,9 @@ function sendJson(res, status, payload) {
  /** Fixed-shape diagnostics only: never echo header text or raw error details. */
  function sanitize(err) {
    const raw = err === null || err === undefined ? "" : String(err && err.message ? err.message : err);
@@ -9186,7 +9170,7 @@ index 0000000..a7f7391
 +  return text.replace(/\s+/g, " ").trim();
 +}
 diff --git a/lib/util/egress-fetch.js b/lib/util/egress-fetch.js
-index 867902a..e712d5d 100644
+index 867902a..936ef64 100644
 --- a/lib/util/egress-fetch.js
 +++ b/lib/util/egress-fetch.js
 @@ -10,20 +10,189 @@
@@ -9237,8 +9221,8 @@ index 867902a..e712d5d 100644
 -  return tunneledFetch(String(url), init, proxy, 0);
 +  if (proxy === undefined) return cappedNativeFetch(String(url), init);
 +  return tunneledFetch(String(url), init, proxy, depth);
-+}
-+
+ }
+ 
 +/**
 + * Native fetch path with the same 10 MiB body ceiling as the tunneled path.
 + * Without this, the default (no proxy) egress accepted arbitrary bodies and
@@ -9377,8 +9361,8 @@ index 867902a..e712d5d 100644
 +  const proxy = env.DSH_EGRESS_FORWARDER_PROXY
 +    || env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy || "";
 +  return { endpoint, proxy: proxy === "" ? undefined : proxy };
- }
- 
++}
++
 +
  /** Resolve the proxy URL for a request target (NO_PROXY aware). */
  function proxyFor(url) {
@@ -9446,7 +9430,7 @@ index 867902a..e712d5d 100644
    if (item.startsWith("[")) {
      const close = item.indexOf("]");
      if (close === -1) return [item.replace(/^\[/, ""), ""];
-@@ -95,6 +299,12 @@ async function tunneledFetch(url, init, proxy, depth) {
+@@ -95,21 +299,137 @@ async function tunneledFetch(url, init, proxy, depth) {
          await drain(response);
          throw new TypeError(`fetch failed: redirect mode is set to error (${response.status})`);
        }
@@ -9459,9 +9443,23 @@ index 867902a..e712d5d 100644
        if (init.redirect !== "manual" && depth < MAX_REDIRECTS) {
          const next = new URL(location, target);
          const dropBody = response.status === 303
-@@ -103,13 +313,112 @@ async function tunneledFetch(url, init, proxy, depth) {
-           ? { ...init, method: "GET", body: undefined, headers: withoutBodyHeaders(init.headers) }
-           : { ...init };
+           || ((response.status === 301 || response.status === 302) && method === "POST");
++        // Only this tunneled path follows redirects locally: the native fetch
++        // path enforces the fetch spec itself and the forwarder sidecar owns
++        // its own redirect handling. A cross-origin hop must not carry
++        // credentials or caller API keys to a host the caller never named.
++        const crossOrigin = next.origin !== target.origin;
++        const redirectedHeaders = dropBody
++          ? withoutBodyHeaders(init.headers)
++          : init.headers;
++        const nextHeaders = crossOrigin
++          ? withoutCredentialHeaders(redirectedHeaders)
++          : redirectedHeaders;
+         const nextInit = dropBody
+-          ? { ...init, method: "GET", body: undefined, headers: withoutBodyHeaders(init.headers) }
+-          : { ...init };
++          ? { ...init, method: "GET", body: undefined, headers: nextHeaders }
++          : { ...init, headers: nextHeaders };
          await drain(response);
 -        return egressFetch(next.href, nextInit);
 +        return egressFetch(next.href, nextInit, depth + 1);
@@ -9573,7 +9571,7 @@ index 867902a..e712d5d 100644
  /* ------------------------------------------------------------------ */
  /* transports                                                          */
  /* ------------------------------------------------------------------ */
-@@ -148,7 +457,7 @@ function httpsViaConnect(target, proxyUrl, method, headers, body, signal) {
+@@ -148,7 +468,7 @@ function httpsViaConnect(target, proxyUrl, method, headers, body, signal) {
      const proxyAuth = basicProxyAuth(proxy);
      if (proxyAuth !== undefined) connectHeaders["proxy-authorization"] = proxyAuth;
      const connectReq = http.request({
@@ -9582,7 +9580,7 @@ index 867902a..e712d5d 100644
        port: proxy.port !== "" ? Number(proxy.port) : 80,
        method: "CONNECT",
        path: `${target.hostname}:${port}`,
-@@ -167,18 +476,42 @@ function httpsViaConnect(target, proxyUrl, method, headers, body, signal) {
+@@ -167,18 +487,42 @@ function httpsViaConnect(target, proxyUrl, method, headers, body, signal) {
          fail(new TypeError(`fetch failed: proxy CONNECT rejected with ${connectRes.statusCode}`));
          return;
        }
@@ -9634,7 +9632,7 @@ index 867902a..e712d5d 100644
        });
        if (signal?.aborted === true) {
          request.destroy();
-@@ -195,7 +528,7 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
+@@ -195,7 +539,7 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
    const proxy = new URL(proxyUrl);
    return new Promise((resolve, reject) => {
      const request = http.request({
@@ -9643,7 +9641,7 @@ index 867902a..e712d5d 100644
        port: proxy.port !== "" ? Number(proxy.port) : 80,
        method,
        path: target.href,
-@@ -212,11 +545,10 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
+@@ -212,11 +556,10 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
      if (proxyAuth !== undefined) request.setHeader("proxy-authorization", proxyAuth);
      request.on("error", (error) => fail(new TypeError(`fetch failed: ${sanitize(error)}`, { cause: error })));
      request.on("response", (res) => {
@@ -9659,7 +9657,7 @@ index 867902a..e712d5d 100644
      });
      if (signal?.aborted === true) {
        request.destroy();
-@@ -231,21 +563,60 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
+@@ -231,21 +574,60 @@ function httpViaProxy(target, proxyUrl, method, headers, body, signal) {
  /* plumbing                                                            */
  /* ------------------------------------------------------------------ */
  
@@ -9734,7 +9732,7 @@ index 867902a..e712d5d 100644
  }
  
  function headersFromRaw(res) {
-@@ -273,6 +644,12 @@ function normalizeHeaders(raw) {
+@@ -273,13 +655,24 @@ function normalizeHeaders(raw) {
        if (value !== undefined) headers[String(key).toLowerCase()] = String(value);
      }
    }
@@ -9747,7 +9745,36 @@ index 867902a..e712d5d 100644
    delete headers["host"];
    return headers;
  }
-@@ -324,9 +701,20 @@ function abortReason(signal) {
+ 
+-function withoutBodyHeaders(raw) {
++const BODY_HEADERS = new Set(["content-type", "content-length", "content-encoding"]);
++const SENSITIVE_REDIRECT_HEADERS = new Set([
++  "authorization", "proxy-authorization", "cookie",
++  "x-api-key", "api-key", "x-goog-api-key", "x-auth-token",
++]);
++
++function stripHeaders(raw, drop) {
+   if (raw === undefined || raw === null) return raw;
+-  const drop = new Set(["content-type", "content-length", "content-encoding"]);
+   if (typeof raw.forEach === "function" && typeof raw.get === "function") {
+     const copy = new Headers();
+     raw.forEach((value, key) => {
+@@ -300,6 +693,14 @@ function withoutBodyHeaders(raw) {
+   return copy;
+ }
+ 
++function withoutBodyHeaders(raw) {
++  return stripHeaders(raw, BODY_HEADERS);
++}
++
++function withoutCredentialHeaders(raw) {
++  return stripHeaders(raw, SENSITIVE_REDIRECT_HEADERS);
++}
++
+ function normalizeBody(body) {
+   if (body === undefined || body === null) return undefined;
+   if (typeof body === "string") return Buffer.from(body);
+@@ -324,9 +725,20 @@ function abortReason(signal) {
    return signal?.reason !== undefined ? signal.reason : new DOMException("This operation was aborted", "AbortError");
  }
  
@@ -10859,10 +10886,10 @@ index 0000000..16d232f
 +}
 diff --git a/lib/web-fetch.js b/lib/web-fetch.js
 new file mode 100644
-index 0000000..2183cc4
+index 0000000..4a53482
 --- /dev/null
 +++ b/lib/web-fetch.js
-@@ -0,0 +1,594 @@
+@@ -0,0 +1,651 @@
 +// web-fetch.js — an anonymous HTTP(S) `WebFetchProvider` over the plugin's
 +// egress transport (`util/egress-fetch.js`), registered with
 +// `ctx.web.registerFetchProvider`.
@@ -10890,9 +10917,10 @@ index 0000000..2183cc4
 +/** Maximum accepted request URL length (parity with the official policy). */
 +const MAX_URL_LENGTH = 2048;
 +const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
++const DEFAULT_MAX_RESPONSE_BYTES = 5_000_000;
 +
 +const DEFAULTS = {
-+  maxResponseBytes: 5_000_000,
++  maxResponseBytes: DEFAULT_MAX_RESPONSE_BYTES,
 +  // Optional text-extraction fallback for formats this fetcher cannot decode
 +  // (PDF and other binaries). Off by default: enabling it sends the target URL
 +  // to a third-party reader service.
@@ -11013,8 +11041,8 @@ index 0000000..2183cc4
 + * @param {string} targetUrl - already validated http(s) URL.
 + * @param {string} baseURL - reader base, e.g. https://r.jina.ai
 + * @param {AbortSignal} signal - caller + timeout signal.
-+ * @param {object} limits - provider limits (maxBodyChars, timeout, userAgent).
-+ * @returns {Promise<string>} extracted text, already capped.
++ * @param {object} limits - provider limits (maxResponseBytes, maxBodyChars, timeout, userAgent).
++ * @returns {Promise<{ text: string, truncated: boolean }>} extracted text, capped by bytes and chars.
 + */
 +export async function readThroughProxy(targetUrl, baseURL, signal, limits) {
 +  const readerURL = `${String(baseURL).replace(/\/+$/, "")}/${targetUrl}`;
@@ -11035,8 +11063,64 @@ index 0000000..2183cc4
 +    await response.body?.cancel?.();
 +    throw new WebError(`reader returned HTTP ${response.status}`, "WEB_PROVIDER_ERROR");
 +  }
-+  const text = await response.text();
-+  return text.length > limits.maxBodyChars ? text.slice(0, limits.maxBodyChars) : text;
++  const maxBytes = Number.isFinite(limits.maxResponseBytes) && limits.maxResponseBytes >= 0
++    ? limits.maxResponseBytes
++    : DEFAULT_MAX_RESPONSE_BYTES;
++  return readResponseText(response, maxBytes, limits.maxBodyChars);
++}
++
++/**
++ * Read a plain-text reader response under the same byte ceiling as the direct
++ * fetch path, then apply the character cap. A response over the byte ceiling
++ * is cancelled immediately instead of being buffered whole.
++ *
++ * @param {Response} response - successful reader response.
++ * @param {number} maxBytes - maximum decoded bytes to keep.
++ * @param {number} maxChars - maximum characters to keep (may be undefined).
++ * @returns {Promise<{ text: string, truncated: boolean }>}
++ */
++async function readResponseText(response, maxBytes, maxChars) {
++  const limitChars = Number.isFinite(maxChars) ? Math.max(0, maxChars) : Number.POSITIVE_INFINITY;
++  if (response.body === null || response.body === undefined) {
++    return { text: "", truncated: false };
++  }
++  let text;
++  let truncated = false;
++  if (typeof response.body.getReader === "function") {
++    const reader = response.body.getReader();
++    const chunks = [];
++    let bytes = 0;
++    try {
++      for (;;) {
++        const { done, value } = await reader.read();
++        if (done) break;
++        const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
++        const remaining = maxBytes - bytes;
++        if (chunk.length > remaining) {
++          if (remaining > 0) chunks.push(chunk.subarray(0, remaining));
++          bytes = maxBytes;
++          truncated = true;
++          await reader.cancel().catch(() => {});
++          break;
++        }
++        bytes += chunk.length;
++        chunks.push(chunk);
++      }
++    } catch (error) {
++      await reader.cancel().catch(() => {});
++      throw error;
++    } finally {
++      reader.releaseLock?.();
++    }
++    text = new TextDecoder().decode(Buffer.concat(chunks));
++  } else {
++    text = await response.text();
++  }
++  if (text.length > limitChars) {
++    text = text.slice(0, limitChars);
++    truncated = true;
++  }
++  return { text, truncated };
 +}
 +
 +/**
@@ -11341,17 +11425,17 @@ index 0000000..2183cc4
 +      }
 +      try {
 +        const readerSignal = AbortSignal.any([signals.caller, signals.timeout].filter((sig) => sig !== undefined));
-+        const text = await readThroughProxy(finalUrl.toString(), base, readerSignal, limits);
-+        const extracted = cappedExtraction(
++        const extracted = await readThroughProxy(finalUrl.toString(), base, readerSignal, limits);
++        const capped = cappedExtraction(
 +          `[extracted by reader from ${mediaType}; layout, tables and images are omitted]`,
-+          text,
++          extracted.text,
 +          limits.maxBodyChars,
 +        );
 +        return {
 +          url: finalUrl.toString(),
 +          statusCode: response.status,
-+          body: { kind: "text", content: extracted.content },
-+          truncated: extracted.truncated,
++          body: { kind: "text", content: capped.content },
++          truncated: capped.truncated || extracted.truncated,
 +        };
 +      } catch (error) {
 +        const stop = extractionAbortError(signals, error);
@@ -11434,17 +11518,17 @@ index 0000000..2183cc4
 +      try {
 +        const readerSignal = AbortSignal.any([signals.caller, signals.timeout].filter((sig) => sig !== undefined));
 +        const extracted = await readThroughProxy(finalUrl.toString(), base, readerSignal, limits);
-+        if (extracted.length >= READER_MIN_CHARS) {
++        if (extracted.text.length >= READER_MIN_CHARS) {
 +          const capped = cappedExtraction(
 +            `[extracted by reader; the raw HTML carried ${visible} characters of text because the page renders with JavaScript]`,
-+            extracted,
++            extracted.text,
 +            limits.maxBodyChars,
 +          );
 +          return {
 +            url: finalUrl.toString(),
 +            statusCode: response.status,
 +            body: { kind: "text", content: capped.content },
-+            truncated: capped.truncated,
++            truncated: capped.truncated || extracted.truncated,
 +          };
 +        }
 +      } catch (error) {

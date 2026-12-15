@@ -79,6 +79,13 @@ on npm. An unpublished tag fails the workflow; it never ships an ungated tarball
 State-changing plugin routes (settings POST, history clear) answer 503 when the host does not
 provide the `connection` admission service; a structural loopback check alone is not authentication.
 
+POST body reads (settings 64 KiB, inspect 8 KiB) have a 10-second read deadline: a stalled
+body returns `408`, an oversized body returns `413`, and both drain the remaining stream.
+`history/clear` releases an unread body before clearing. Tunneled redirects strip credential
+headers on cross-origin hops (`authorization`, `proxy-authorization`, `cookie`, `x-api-key`,
+`api-key`, `x-goog-api-key`, `x-auth-token`); same-origin redirects keep them. Reader fallback
+text shares `maxResponseBytes` (5 MB default) with direct fetches and reports byte truncation.
+
 ## 6. Hot deploy
 
 ```bash
@@ -133,11 +140,13 @@ Rollback is also hot; no restart. Do not hand-apply the legacy G5 patches.
 | `restore-plugin.sh` on a modern release | refuses by design; modern recovery is a reinstall, the legacy 2.8.x patch cannot apply |
 | Auth URLs in rotated logs | tokens rotate; do not export logs without redaction |
 | `docs/releases` shipped in the tarball | never add it: the record commit rewrites the note and changes the tarball |
+| Reader fallback exceeds the response budget | streamed and cancelled at `maxResponseBytes`; `truncated` is set when bytes or chars are cut |
+| Cross-origin redirect carries an API key | known credential headers are stripped on the tunneled path; non-standard custom header names are not auto-detected |
 
 ## 10. Release checklist
 
 - [ ] version bumped in package.json, both READMEs, CHANGELOG, release note
-- [ ] 631+ tests green, ten consecutive runs
+- [ ] 655+ tests green, ten consecutive runs
 - [ ] coverage gate exit 0
 - [ ] both compatibility patches 48/48
 - [ ] docs gate green (including the backend-count heading)

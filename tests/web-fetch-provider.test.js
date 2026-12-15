@@ -203,6 +203,19 @@ test("reader fallback extracts text for a PDF and labels it", async () => {
   assert.match(out.body.content, /Extracted page text/);
 });
 
+test("reader text obeys maxResponseBytes and reports truncation", async () => {
+  const port = await start(readerHandler("A".repeat(5000)));
+  const provider = createEgressFetchProvider({
+    maxResponseBytes: 1000,
+    maxBodyChars: 100_000,
+    resolveReader: () => ({ enabled: true, baseURL: `http://127.0.0.1:${port}/reader` }),
+  });
+  const out = await provider.fetch({ url: `http://127.0.0.1:${port}/doc` }, AbortSignal.timeout(5000));
+  assert.equal(out.truncated, true, "a byte-capped reader body is truncated even below the char cap");
+  const count = (out.body.content.match(/A/g) ?? []).length;
+  assert.equal(count, 1000, `reader body must be capped at maxResponseBytes, saw ${count}`);
+});
+
 test("reader fallback is off by default and off when the setting is false", async () => {
   const port = await start(readerHandler("should not be fetched"));
   const plain = createEgressFetchProvider();
