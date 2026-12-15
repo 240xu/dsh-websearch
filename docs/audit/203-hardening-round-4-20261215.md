@@ -51,3 +51,11 @@ docs-consistency                 26/26
 
 audit 202 的 T6/T8/S8 已处理；剩余 B6/C7 为需要单独设计的限制项。2.45.10 按
 `docs/OPERATIONS.md` 发布并热部署，未重启服务。
+
+## 发布后复查：tag workflow 引号笔误
+
+2.45.8–2.45.10 的 `verify-release` 运行失败：最后一个步骤把
+`version="$(node -p 'require("./package.json").version')"` 写成了错误的引号顺序
+（`...version")'`），bash 报 `unexpected EOF while looking for matching ')'`。
+发布与热部署不受影响；该步骤只在 tag 上验证 npm 上已有对应版本。已在 `main`
+修复（后续提交），并用 `bash -n` 对工作流每个 `run` 块做语法校验；下一次 tag 起生效。
