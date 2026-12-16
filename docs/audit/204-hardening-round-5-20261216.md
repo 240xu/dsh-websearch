@@ -38,3 +38,18 @@ docs-consistency                 26/26
 
 audit 203 遗留的 B6 已处理；仅余 C7 seam 限制。2.45.11 按 `docs/OPERATIONS.md`
 发布并热部署，未重启服务。
+
+## 部署备注：冷数据盘 ACL 与插件重载
+
+本轮开始时 `/mnt/wd500` 的 ACL 对 `dsh` 用户已变为无权限，导致旧工作树和 profile 中
+`node_modules/dsh-agent-alliance`（指向 `/home/ova/dsh/.artifacts/dsh-plugins/dsh-agent-alliance`
+的 link 依赖）不可读；`dsh plugin remove/add` 在 `runProfilePnpm` 读取所有依赖的
+`package.json` 时因 EACCES 失败，但 pnpm 已完成新包写入，profile `package.json` 与
+`pnpm-lock.yaml` 已更新到 2.45.11，但 bundle 行被中途移除（半装）。
+处置：仅在命令执行窗口内把该 link 依赖临时指向本地 stub（`/tmp/dsh-stub-alliance`），
+重新执行 `remove` + `add` 使 bundle 行恢复；随后把 symlink 恢复为原始指向（不保留 stub）。
+pnpm 生成的 `pnpm-workspace.yaml` `minimumReleaseAgeExclude` 中已记录
+`@240xu/dsh-websearch@2.45.11`。随后通过向 `cordis.patch.yml` 追加一行注释触发 HMR
+reconcile，实测 `/api/unified-search/mcp-inspect` 对 `https://localtest.me/mcp` 返回
+`stage: endpoint` / `endpoint host resolves to a private or local address`，再逐字节恢复
+`cordis.patch.yml`。服务 MainPID/NRestarts 未变；`verify-live.sh 2.45.11` 0 failure。

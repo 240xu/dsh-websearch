@@ -149,7 +149,7 @@ Rollback is also hot; no restart. Do not hand-apply the legacy G5 patches.
 - [ ] version bumped in package.json, both READMEs, CHANGELOG, release note
 - [ ] 660+ tests green, ten consecutive runs
 - [ ] coverage gate exit 0
-- [ ] both compatibility patches 48/48
+- [ ] both compatibility patches byte-identical (50/50 and 49/49 for 2.45.11; recount with `g5/refresh.sh`)
 - [ ] docs gate green (including the backend-count heading)
 - [ ] tarball size/integrity recorded and bytes compared after publish
 - [ ] GitHub `main`, tag, `Latest` release, asset
