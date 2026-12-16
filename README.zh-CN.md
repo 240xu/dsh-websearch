@@ -45,7 +45,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 ### 推荐：用 DSH 自带的 `dsh plugin`（不要用 npm）
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.10   # 换成你要的版本 / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.11   # 换成你要的版本 / profile
 # 然后重启 DSH 进程（JS 模块与 client bundle 都不会被热替换）
 ```
 
@@ -62,7 +62,7 @@ npm view @240xu/dsh-websearch version --registry=https://registry.npmjs.org
 仍不行就显式换源（`--registry` 必须放在包名之后，走 pnpm 透传）：
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.10 --registry=https://registry.npmjs.org
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.11 --registry=https://registry.npmjs.org
 ```
 
 `dsh plugin` 是 DSH 的官方安装入口。它内部调用 pnpm，但补上了 npm 和裸 `pnpm add` 都没有的东西：
@@ -385,6 +385,9 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 不能作为远程搜索后端；连接器请求头里若用了宿主模板（`{{credential:…}}`），会明确提示改用 `authRef`——
 模板由宿主展开，本插件原样转发只会把字面量发给服务器。
 
+请求时会解析端点主机名：只要任一解析结果是私有、回环、link-local、CGNAT 或保留地址就拒绝（因此
+`localtest.me` 这类看似公网的名称也无法访问本机）；解析失败保持 fail-open，由传输层报告它自己的错误。
+
 ### 让 fetch 也能用 MCP 的抓取工具（`fetchTool`）
 
 搜索与抓取是**两个独立 provider**（`unified` / `unified-fetch`），fetch 从不依赖任何搜索后端——
@@ -566,6 +569,7 @@ lib/
     log.js  # recordBackendRequest/Outcome → 宿主 logger（绝不写 session event）
     namespace.js  # 单例作用域助手
     read-body.js  # 有界 POST 正文读取（64 KiB、10 秒 deadline，413/408 后排空）
+    endpoint-dns.js  # 自定义 MCP 端点的运行期 DNS 检查（拒绝私有解析结果）
     rank.js  # 确定性重排
     redact.js  # 凭证形状文本脱敏
     time.js  # 时效窗口

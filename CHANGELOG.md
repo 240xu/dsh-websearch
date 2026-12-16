@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.45.11 - 2026-12-16
+
+audit 203 遗留的 B6 收尾。
+
+- **[Fix] 自定义 MCP 端点的运行期 DNS 检查**：新增 `lib/util/endpoint-dns.js`。
+  搜索、MCP fetch 抽取与端点探测在请求前解析端点主机名；任一解析结果为
+  loopback、RFC1918、link-local、CGNAT、文档/组播/保留地址或 IPv4-mapped
+  私有地址就拒绝，`localhost` / `*.localhost` 直接拒绝。
+- 解析失败或超过 1.5 秒保持 fail-open，由传输层报告自己的错误；静态
+  `invalidEndpointReason` 与同步 `normalizeCustomBackends` 契约不变，resolver 可注入测试。
+- 用例 655 → **660**。
+
 ## 2.45.10 - 2026-12-15
 
 audit 202 遗留的收尾加固。

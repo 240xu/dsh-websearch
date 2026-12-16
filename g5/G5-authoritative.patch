@@ -4460,10 +4460,10 @@ index 783cbe6..b89575e 100644
  
 diff --git a/lib/custom/fetch.js b/lib/custom/fetch.js
 new file mode 100644
-index 0000000..02df3d5
+index 0000000..5084194
 --- /dev/null
 +++ b/lib/custom/fetch.js
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,147 @@
 +// custom/fetch.js — an MCP server's fetch tool as a web_fetch extraction source.
 +//
 +// The search side and the fetch side of this plugin are independent providers,
@@ -4552,6 +4552,7 @@ index 0000000..02df3d5
 + * @param {{
 + *   resolveApiKey?: (def: object) => Promise<string|undefined>,
 + *   callTool?: typeof mcpCall,
++ *   checkEndpoint?: (endpoint: string) => Promise<string|undefined>,
 + *   signal?: AbortSignal,
 + * }} [deps]
 + * @returns {Array<{ label: string, fetchText: (url: string, signal?: AbortSignal) => Promise<string> }>}
@@ -4579,6 +4580,10 @@ index 0000000..02df3d5
 +        }
 +        // A private destination never reaches a third party.
 +        if (!isPublicFetchTarget(parsed)) return "";
++        if (typeof deps.checkEndpoint === "function") {
++          const endpointReason = await deps.checkEndpoint(def.endpoint);
++          if (endpointReason !== undefined) return "";
++        }
 +        const apiKey = typeof deps.resolveApiKey === "function" ? await deps.resolveApiKey(def) : undefined;
 +        if (def.authRef !== "" && (apiKey === undefined || apiKey === "")) return "";
 +        const headers = {
@@ -4608,10 +4613,10 @@ index 0000000..02df3d5
 +}
 diff --git a/lib/custom/inspect.js b/lib/custom/inspect.js
 new file mode 100644
-index 0000000..c9782ab
+index 0000000..3948388
 --- /dev/null
 +++ b/lib/custom/inspect.js
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,278 @@
 +// custom/inspect.js — discover an MCP endpoint's contract before saving it.
 +//
 +// The custom-backend declaration used to ask for eleven fields, five of which
@@ -4815,13 +4820,17 @@ index 0000000..c9782ab
 + * the result mapping.
 + *
 + * @param {{ endpoint?: string, server?: { url: string, headers?: Record<string,string> }, tool?: string, authRef?: string, sampleQuery?: string, timeoutMs?: number }} request
-+ * @param {{ resolveApiKey?: () => Promise<string|undefined>, listTools?: typeof mcpListTools, callTool?: typeof mcpCall, signal?: AbortSignal }} deps
++ * @param {{ resolveApiKey?: () => Promise<string|undefined>, listTools?: typeof mcpListTools, callTool?: typeof mcpCall, checkEndpoint?: (endpoint: string) => Promise<string|undefined>, signal?: AbortSignal }} deps
 + * @returns {Promise<object>} `{ ok, endpoint, tools, truncated, stateless, tool?, mapping?, count?, error? }`
 + */
 +export async function inspectEndpoint(request, deps = {}) {
 +  const endpoint = String(request?.endpoint ?? "").trim();
 +  const reason = invalidEndpointReason(endpoint);
 +  if (reason !== undefined) return { ok: false, error: reason, stage: "endpoint" };
++  if (typeof deps.checkEndpoint === "function") {
++    const dnsReason = await deps.checkEndpoint(endpoint);
++    if (dnsReason !== undefined) return { ok: false, error: dnsReason, stage: "endpoint" };
++  }
 +
 +  const headerCheck = staticHeaders(request?.server?.headers);
 +  if (headerCheck.error !== undefined) return { ok: false, error: headerCheck.error, stage: "endpoint" };
@@ -4888,10 +4897,10 @@ index 0000000..c9782ab
 +}
 diff --git a/lib/custom/mcp.js b/lib/custom/mcp.js
 new file mode 100644
-index 0000000..7ff307a
+index 0000000..698e781
 --- /dev/null
 +++ b/lib/custom/mcp.js
-@@ -0,0 +1,369 @@
+@@ -0,0 +1,377 @@
 +// custom/mcp.js — a config-declared MCP search backend.
 +//
 +// This is deliberately narrow: a trusted HTTPS MCP endpoint, one named tool,
@@ -5196,6 +5205,8 @@ index 0000000..7ff307a
 + * @param {object} options
 + * @param {() => Promise<string|undefined>} [options.resolveApiKey]
 + * @param {typeof mcpListTools} [options.listTools] - injection point for tests.
++ * @param {(endpoint: string) => Promise<string|undefined>} [options.checkEndpoint]
++ *   runtime DNS guard; production wires the shared resolver check.
 + * @returns {object}
 + */
 +export function createCustomMcpBackend(def, options = {}) {
@@ -5210,6 +5221,12 @@ index 0000000..7ff307a
 +    },
 +    async search(request, signal, backendOpts, hooks) {
 +      throwIfSearchAborted(signal);
++      if (typeof options.checkEndpoint === "function") {
++        const endpointReason = await options.checkEndpoint(def.endpoint);
++        if (endpointReason !== undefined) {
++          throw new WebError(`Custom backend ${def.label}: ${endpointReason}`, "WEB_PROVIDER_ERROR");
++        }
++      }
 +      const apiKey = requiresKey ? await options.resolveApiKey?.() : undefined;
 +      if (requiresKey && !apiKey) {
 +        throw new WebError(`Custom backend ${def.label}: credential ${def.authRef} is not configured`, "WEB_PROVIDER_CREDENTIAL_MISSING");
@@ -5752,7 +5769,7 @@ index dd15b37..aaff411 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 549b13b..e03f7fb 100644
+index 549b13b..f956314 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -5775,7 +5792,7 @@ index 549b13b..e03f7fb 100644
  
  // Import all backends
  import { exaBackend } from "./backends/exa.js";
-@@ -28,16 +30,29 @@ import {
+@@ -28,16 +30,30 @@ import {
    anthropicBackend,
  } from "./backends/anthropic-like.js";
  import { openaiBackend } from "./backends/openai.js";
@@ -5793,6 +5810,7 @@ index 549b13b..e03f7fb 100644
 +import { authorizeDeepSeek } from "./util/deepseek-auth.js";
 +import { normalizeCustomBackends, createCustomMcpBackend, invalidEndpointReason, staticHeaders } from "./custom/mcp.js";
 +import { buildMcpFetchers } from "./custom/fetch.js";
++import { endpointDnsReason } from "./util/endpoint-dns.js";
 +import { createEgressFetchProvider } from "./web-fetch.js";
 +import { createResearchGuidanceSection } from "./research-guidance.js";
 +import { registerResearchSkill } from "./research-skill.js";
@@ -5805,7 +5823,7 @@ index 549b13b..e03f7fb 100644
  import { BREAKER_DEFAULTS } from "./breaker.js";
  import os from "node:os";
  import path from "node:path";
-@@ -51,7 +66,9 @@ export const inject = ["web"];
+@@ -51,7 +67,9 @@ export const inject = ["web"];
  const NAMESPACE = "unified-search";
  
  /** Full backend registry. Order = default fan-out priority. */
@@ -5816,7 +5834,7 @@ index 549b13b..e03f7fb 100644
    exa: exaBackend,
    parallel: parallelBackend,
    ddg: ddgBackend,
-@@ -63,27 +80,70 @@ const BACKENDS = {
+@@ -63,27 +81,70 @@ const BACKENDS = {
    deepseek: deepseekBackend,
    anthropic: anthropicBackend,
    openai: openaiBackend,
@@ -5891,7 +5909,7 @@ index 549b13b..e03f7fb 100644
    exa: "https://mcp.exa.ai/mcp",
    parallel: "https://search.parallel.ai/mcp",
    ddg: "https://html.duckduckgo.com/html/",
-@@ -91,10 +151,18 @@ const DEFAULT_BASE_URLS = {
+@@ -91,10 +152,18 @@ const DEFAULT_BASE_URLS = {
    brave: "https://api.search.brave.com/res/v1/web/search",
    tavily: "https://api.tavily.com/search",
    serper: "https://google.serper.dev/search",
@@ -5911,7 +5929,7 @@ index 549b13b..e03f7fb 100644
  };
  
  /** Env var that overrides the default backend sweep order / enabled set. */
-@@ -105,6 +173,7 @@ const DEFAULT_MODELS = {
+@@ -105,6 +174,7 @@ const DEFAULT_MODELS = {
    deepseek: "deepseek-v4-flash",
    anthropic: "claude-sonnet-4-6",
    openai: "gpt-4o",
@@ -5919,7 +5937,7 @@ index 549b13b..e03f7fb 100644
  };
  
  /**
-@@ -122,6 +191,13 @@ const DEFAULT_LABELS = {
+@@ -122,6 +192,13 @@ const DEFAULT_LABELS = {
    deepseek: "DeepSeek (原生 web_search, 需 Key)",
    anthropic: "Anthropic (Claude 原生 web_search, 需 Key)",
    openai: "OpenAI (Responses API web_search, 需 Key)",
@@ -5933,7 +5951,7 @@ index 549b13b..e03f7fb 100644
  };
  
  /**
-@@ -132,13 +208,20 @@ const DEFAULT_LABELS = {
+@@ -132,13 +209,20 @@ const DEFAULT_LABELS = {
   */
  export const Config = z.object({
    // Global
@@ -5959,7 +5977,7 @@ index 549b13b..e03f7fb 100644
    // v2.1 result shaping
    recency: z.union(["any", "day", "week", "month", "year"]).default("any")
      .description("时间范围过滤（映射到各后端原生参数；any=不过滤）"),
-@@ -146,12 +229,18 @@ export const Config = z.object({
+@@ -146,12 +230,18 @@ export const Config = z.object({
      .description("搜索语言（如 en、zh-CN；留空用各后端默认）"),
    safeSearch: z.boolean().default(true)
      .description("安全搜索（SearXNG / Brave 支持开关，其余后端忽略）"),
@@ -5980,7 +5998,7 @@ index 549b13b..e03f7fb 100644
  
    // v2.7.0 disk cache / circuit breaker / search history
    // W1 (fe-ui review): labels speak user language with a group prefix
-@@ -159,22 +248,33 @@ export const Config = z.object({
+@@ -159,22 +249,33 @@ export const Config = z.object({
    // spelled out (秒 / 毫秒) and grouping follows the field order below.
    cacheEnabled: z.boolean().default(true)
      .description("启用搜索结果缓存【缓存】：相同查询+过滤+条数在有效期内直接命中，不再请求后端"),
@@ -6019,7 +6037,7 @@ index 549b13b..e03f7fb 100644
  
    // Enable toggles (one per backend)
    enableExa: z.boolean().default(true).description(DEFAULT_LABELS.exa),
-@@ -188,26 +288,48 @@ export const Config = z.object({
+@@ -188,26 +289,48 @@ export const Config = z.object({
    enableDeepseek: z.boolean().default(false).description(DEFAULT_LABELS.deepseek),
    enableAnthropic: z.boolean().default(false).description(DEFAULT_LABELS.anthropic),
    enableOpenai: z.boolean().default(false).description(DEFAULT_LABELS.openai),
@@ -6076,7 +6094,7 @@ index 549b13b..e03f7fb 100644
    braveBaseURL: z.string().default(DEFAULT_BASE_URLS.brave)
      .description("Brave API 端点（默认官方；自托管/代理实例改此项）"),
    tavilyBaseURL: z.string().default(DEFAULT_BASE_URLS.tavily)
-@@ -218,12 +340,26 @@ export const Config = z.object({
+@@ -218,12 +341,26 @@ export const Config = z.object({
      .description("Mojeek API 端点（默认官方；自托管/代理实例改此项）"),
    searxngBaseURL: z.string().default(DEFAULT_BASE_URLS.searxng)
      .description("SearXNG API 端点（默认官方；自托管/代理实例改此项）"),
@@ -6103,7 +6121,7 @@ index 549b13b..e03f7fb 100644
  
    // Models
    deepseekModel: z.string().default(DEFAULT_MODELS.deepseek)
-@@ -232,9 +368,32 @@ export const Config = z.object({
+@@ -232,9 +369,32 @@ export const Config = z.object({
      .description("Anthropic 后端使用的模型名"),
    openaiModel: z.string().default(DEFAULT_MODELS.openai)
      .description("OpenAI 后端使用的模型名"),
@@ -6136,7 +6154,7 @@ index 549b13b..e03f7fb 100644
    // Legacy compatibility: explicit enabled-backend list overrides toggles
    enabledBackends: z.array(z.string())
      .description("显式启用后端列表（优先于上方开关；留空则用开关）"),
-@@ -258,8 +417,9 @@ Config.meta = { ...Config.meta, volatile: true };
+@@ -258,8 +418,9 @@ Config.meta = { ...Config.meta, volatile: true };
   * provides the field regardless.
   */
  const FIELD_LABELS = {
@@ -6147,7 +6165,7 @@ index 549b13b..e03f7fb 100644
    breakerEnabled: "后端熔断器",
    breakerThreshold: "熔断阈值（连续失败次数）",
    breakerCooldownMs: "熔断冷却时长（毫秒）",
-@@ -278,8 +438,105 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
+@@ -278,8 +439,105 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
   * serves its NEXT search with. Key resolution: credentialRef -> credentials
   * service -> env.
   */
@@ -6254,7 +6272,7 @@ index 549b13b..e03f7fb 100644
    let enabledBackends = [];
  
    if (config?.enabledBackends && config.enabledBackends.length > 0) {
-@@ -287,20 +544,13 @@ export function resolveOptions(ctx, config) {
+@@ -287,20 +545,13 @@ export function resolveOptions(ctx, config) {
    }
  
    if (enabledBackends.length === 0) {
@@ -6282,7 +6300,7 @@ index 549b13b..e03f7fb 100644
    }
  
    if (enabledBackends.length === 0) {
-@@ -316,57 +566,208 @@ export function resolveOptions(ctx, config) {
+@@ -316,57 +567,209 @@ export function resolveOptions(ctx, config) {
    if (enabledBackends.length === 0) {
      enabledBackends = [...DEFAULT_ENABLED];
    }
@@ -6374,6 +6392,7 @@ index 549b13b..e03f7fb 100644
 +  for (const def of customSpec.defs) {
 +    const ref = def.authRef === "" ? undefined : credentialRef(def.authRef);
 +    const backend = createCustomMcpBackend(def, {
++      checkEndpoint: endpointDnsReason,
 +      resolveApiKey: async () => {
 +        if (ref === undefined) return undefined;
 +        const credentials = ctx.get("credentials");
@@ -6511,7 +6530,7 @@ index 549b13b..e03f7fb 100644
      backends,
      ctx,
    };
-@@ -407,11 +808,28 @@ export function apply(ctx, config) {
+@@ -407,11 +810,28 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -6545,7 +6564,7 @@ index 549b13b..e03f7fb 100644
    });
  
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -433,10 +851,9 @@ export function apply(ctx, config) {
+@@ -433,10 +853,9 @@ export function apply(ctx, config) {
      ctx,
      resolveOptions: () => resolveOptions(ctx, current()),
      backends: BACKENDS,
@@ -6559,7 +6578,7 @@ index 549b13b..e03f7fb 100644
      history: {
        record: (entry) => {
          if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -447,6 +864,73 @@ export function apply(ctx, config) {
+@@ -447,6 +866,74 @@ export function apply(ctx, config) {
  
    ctx.web.registerSearchProvider(provider);
  
@@ -6611,6 +6630,7 @@ index 549b13b..e03f7fb 100644
 +        // choice), the billed DeepSeek Fetch API last so a free source always
 +        // gets the first attempt.
 +        const extractors = buildMcpFetchers(live.customBackends ?? [], {
++          checkEndpoint: endpointDnsReason,
 +          resolveApiKey: async (def) => {
 +            if (typeof def.authRef !== "string" || def.authRef === "") return undefined;
 +            const credentials = ctx.get("credentials");
@@ -6633,7 +6653,7 @@ index 549b13b..e03f7fb 100644
    // Read-only health route: webServer is an optional, late-mounted host
    // service (same pattern as dsh-chat-import's panel routes). Headless / CI
    // profiles never mount it and the callback simply never runs. The route
-@@ -460,26 +944,71 @@ export function apply(ctx, config) {
+@@ -460,26 +947,72 @@ export function apply(ctx, config) {
          return undefined;
        }
      };
@@ -6687,6 +6707,7 @@ index 549b13b..e03f7fb 100644
 +        () => registerInspectRoute(webCtx.webServer, {
 +          getConnection,
 +          resolveServer: (name) => resolveHostMcpServer(ctx, name),
++          checkEndpoint: endpointDnsReason,
 +          resolveApiKey: async (ref) => {
 +            const credentials = ctx.get("credentials");
 +            if (credentials !== undefined) return (await credentials.resolve(credentialRef(ref)))?.value;
@@ -6728,10 +6749,10 @@ index 549b13b..e03f7fb 100644
  }
 diff --git a/lib/inspect-api.js b/lib/inspect-api.js
 new file mode 100644
-index 0000000..60939b5
+index 0000000..ac51926
 --- /dev/null
 +++ b/lib/inspect-api.js
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,133 @@
 +/**
 + * Discover endpoint: resolve an MCP server's tool list and result mapping.
 + *
@@ -6773,6 +6794,7 @@ index 0000000..60939b5
 + *   getConnection?: () => unknown,
 + *   resolveApiKey?: (ref: string) => Promise<string|undefined>,
 + *   resolveServer?: (name: string) => { ok: true, url: string, headers?: Record<string,string> } | { ok: false, error: string },
++ *   checkEndpoint?: (endpoint: string) => Promise<string|undefined>,
 + *   inspect?: Function,
 + * }} deps
 + * @returns {Function[]} disposers
@@ -6846,6 +6868,7 @@ index 0000000..60939b5
 +    : { ...body, endpoint: resolved.url, server: { url: resolved.url, headers: resolved.headers } };
 +  const outcome = await run(request, {
 +    resolveApiKey: typeof deps.resolveApiKey === "function" ? deps.resolveApiKey : undefined,
++    checkEndpoint: typeof deps.checkEndpoint === "function" ? deps.checkEndpoint : undefined,
 +  });
 +  // A probe outcome is data, not a transport failure: the card renders the
 +  // message and keeps the draft. 503 stays reserved for the fence.
@@ -10687,6 +10710,90 @@ index afbaa0b..768041b 100644
      .sort((a, b) => (b.score - a.score) || (a.index - b.index))
      .map((e) => e.s);
  }
+diff --git a/lib/util/read-body.js b/lib/util/read-body.js
+new file mode 100644
+index 0000000..bb9acc5
+--- /dev/null
++++ b/lib/util/read-body.js
+@@ -0,0 +1,78 @@
++/**
++ * Bounded request-body reader for the plugin's JSON POST routes.
++ *
++ * Invoked only after the host admission fence has accepted the request. A
++ * client that sends headers and stalls mid-body must not hold the handler
++ * until the server-level request timeout, and an oversized body must drain so
++ * the 413 response stays reachable on a keep-alive connection.
++ *
++ * @module lib/util/read-body
++ */
++
++const DEFAULT_MAX_BYTES = 64 * 1024;
++const DEFAULT_TIMEOUT_MS = 10_000;
++
++/**
++ * Read a request body as UTF-8 with a byte cap and a read deadline.
++ *
++ * Rejects with `error.status = 413` when the body exceeds `maxBytes`, and
++ * `error.status = 408` when it does not finish within `timeoutMs`. Both
++ * failures drain the unread body; every settlement removes the listeners and
++ * clears the timer, so a late event or timer cannot settle twice.
++ *
++ * @param {import("node:http").IncomingMessage} req - incoming request stream.
++ * @param {{ maxBytes?: number, timeoutMs?: number }} [options]
++ * @returns {Promise<string>} the UTF-8 body.
++ */
++export function readRequestBody(req, { maxBytes = DEFAULT_MAX_BYTES, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
++  return new Promise((resolve, reject) => {
++    const chunks = [];
++    let size = 0;
++    let settled = false;
++    let timer;
++
++    const cleanup = () => {
++      if (timer !== undefined) {
++        clearTimeout(timer);
++        timer = undefined;
++      }
++      req.removeListener("data", onData);
++      req.removeListener("end", onEnd);
++      req.removeListener("error", onError);
++    };
++    const finish = (settle, value) => {
++      if (settled) return;
++      settled = true;
++      cleanup();
++      settle(value);
++    };
++
++    const onData = (chunk) => {
++      if (settled) return;
++      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
++      size += buffer.length;
++      if (size > maxBytes) {
++        const oversize = new Error("request body too large");
++        oversize.status = 413;
++        finish(reject, oversize);
++        req.resume?.();
++        return;
++      }
++      chunks.push(buffer);
++    };
++    const onEnd = () => finish(resolve, Buffer.concat(chunks).toString("utf8"));
++    const onError = (error) => finish(reject, error);
++    const onTimeout = () => {
++      if (settled) return;
++      const timeout = new Error("request body timeout");
++      timeout.status = 408;
++      finish(reject, timeout);
++      req.resume?.();
++    };
++
++    req.on("data", onData);
++    req.on("end", onEnd);
++    req.on("error", onError);
++    timer = setTimeout(onTimeout, timeoutMs);
++  });
++}
 diff --git a/lib/util/redact.js b/lib/util/redact.js
 new file mode 100644
 index 0000000..058102d

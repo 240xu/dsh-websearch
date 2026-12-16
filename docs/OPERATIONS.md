@@ -142,11 +142,12 @@ Rollback is also hot; no restart. Do not hand-apply the legacy G5 patches.
 | `docs/releases` shipped in the tarball | never add it: the record commit rewrites the note and changes the tarball |
 | Reader fallback exceeds the response budget | streamed and cancelled at `maxResponseBytes`; `truncated` is set when bytes or chars are cut |
 | Cross-origin redirect carries an API key | known credential headers are stripped on the tunneled path; non-standard custom header names are not auto-detected |
+| Custom MCP endpoint resolves to a private address | runtime DNS check refuses loopback/RFC1918/link-local/CGNAT/reserved answers; DNS failure or 1.5s timeout stays fail-open |
 
 ## 10. Release checklist
 
 - [ ] version bumped in package.json, both READMEs, CHANGELOG, release note
-- [ ] 655+ tests green, ten consecutive runs
+- [ ] 660+ tests green, ten consecutive runs
 - [ ] coverage gate exit 0
 - [ ] both compatibility patches 48/48
 - [ ] docs gate green (including the backend-count heading)

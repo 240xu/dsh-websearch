@@ -50,7 +50,7 @@ actually observed from this host is measured in [Choosing backends](#choosing-ba
 ### Recommended: DSH's own `dsh plugin` (not npm)
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.10   # pick your version / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.11   # pick your version / profile
 # then restart the DSH process (neither the JS modules nor the client bundle is hot-replaced)
 ```
 
@@ -69,7 +69,7 @@ the previous version" while the official registry already has the new one, the m
 3. switch source explicitly — `--registry` must come **after** the package name, where pnpm forwards it:
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.45.10 --registry=https://registry.npmjs.org
+dsh plugin --profile web add @240xu/dsh-websearch@2.45.11 --registry=https://registry.npmjs.org
 ```
 
 `dsh plugin` is DSH's official install entry point. It calls pnpm internally, but adds what neither npm nor a bare
@@ -439,6 +439,10 @@ HTTPS only: a `stdio` server (a local command) cannot serve as a remote search b
 a host template (`{{credential:…}}`), the error says to use `authRef` instead — the host expands templates, and
 forwarding the literal would send the template text to the server.
 
+At request time the endpoint hostname is resolved and refused if any answer is a private, loopback, link-local,
+CGNAT or reserved address (so a public-looking name such as `localtest.me` cannot reach this machine); a resolver
+failure stays fail-open and lets the transport report its own error.
+
 **`server` only recognises servers added from the connector page.** Those entries land in the host's `servers`
 configuration, where the endpoint is readable. Servers registered by a profile/composition `mcp-server-*` row (this
 profile's `open-design` and `chrome-devtools` are) exist only in the host's private registry, which no service method
@@ -614,6 +618,7 @@ lib/
     log.js                 # recordBackendRequest/Outcome → host logger (never session events)
     namespace.js           # singleton scoping helpers
     read-body.js           # bounded POST body reader (64 KiB, 10s deadline, drains on 413/408)
+    endpoint-dns.js        # runtime DNS check for custom MCP endpoints (rejects private answers)
     rank.js                # deterministic rerank
     redact.js              # credential-shaped text redaction
     time.js                # recency windows
