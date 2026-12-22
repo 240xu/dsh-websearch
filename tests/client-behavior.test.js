@@ -1362,6 +1362,46 @@ test("the DeepSeek switch renders the hint its control points at", async () => {
     "the billed-per-call / needs-credential explanation must be visible");
 });
 
+test("advanced field hints stay inside the same grid cell as their controls", async () => {
+  const { props, component } = bootCard();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const hostProps = { ...props, t: (key) => key };
+  hostProps.useUnifiedSearchCard = () => props.hooks.unifiedSearchCard.getSnapshot();
+  const parents = new Map();
+  const walk = (node, parent = null) => {
+    if (Array.isArray(node)) { node.forEach((child) => walk(child, parent)); return; }
+    if (node === null || typeof node !== "object") return;
+    if (typeof node.type === "function") { walk(node.type(node.props ?? {}), parent); return; }
+    parents.set(node, parent);
+    if (node.props && "children" in node.props) walk(node.props.children, node);
+  };
+  walk(component(hostProps));
+  const nodes = [...parents.keys()];
+  const gridCellOf = (node) => {
+    let current = node;
+    while (parents.has(current)) {
+      const parent = parents.get(current);
+      if (parent?.props?.className === "wsc-grid") return current;
+      current = parent;
+    }
+    return undefined;
+  };
+  const pairs = [
+    ["wsc-multiQueryEnabled", "wsc-multiQuery-hint"],
+    ["wsc-deepCoverage", "wsc-deepCoverage-hint"],
+    ["wsc-readerFallback", "wsc-readerFallback-hint"],
+    ["wsc-deepseekApiEnabled", "wsc-deepseekApiEnabled-hint"],
+  ];
+  for (const [controlId, hintId] of pairs) {
+    const control = nodes.find((node) => node.type === "select" && node.props.id === controlId);
+    const hint = nodes.find((node) => node.type === "p" && node.props.id === hintId);
+    assert.ok(control, `missing control ${controlId}`);
+    assert.ok(hint, `missing hint ${hintId}`);
+    assert.equal(gridCellOf(control), gridCellOf(hint), `${hintId} must share a grid cell with ${controlId}`);
+    assert.notEqual(parents.get(hint)?.props?.className, "wsc-grid", `${hintId} must not be a direct grid item`);
+  }
+});
+
 test("official leaves the breaker and history switches operable", async () => {
   // The provider honours both under every tier (resolveOptions only gates
   // multiQuery and deepCoverage), so locking them would strand live settings.
