@@ -246,8 +246,8 @@ straight/depth-first/breadth-first，拆 3–5 子问题（或按实体），在
 完整对照见 [audit 172](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/172-2x2-guidance-20261130.md)；更早的修正记录见 [audit 169](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/169-citation-metric-20261130.md)、
 [audit 162](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/162-baseline-compare-20261130.md)。官方 DeepSeek 搜索因本机无凭据未实测。
 
-**随包 skill（`websearch-deep-research`）**：插件加载时通过官方 `ctx.skills.register` 注册，模型只在需要时用
-`skill` 工具加载正文，平时不占 token。正文含 effort 分级（单事实 1 个 worker 3–10 次调用；直接对比 2–4 个 worker、
+**随包 skill（`websearch-deep-research`）**：插件调用 `ctx.skills.register` 注册技能，来源为 `source: "runtime"`。
+模型通过 `skill` 工具按需加载正文。正文含 effort 分级（单事实 1 个 worker 3–10 次调用；直接对比 2–4 个 worker、
 每个 10–15 次；复杂研究 5–10 个 worker、上限 20）、子代理 brief 模板、工具路由（优先专门化 MCP 工具）、
 查询战术、证据纪律、引用 pass 与 confidence/gaps。依据见 [audit 160](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/160-deep-research-skill-20261129.md)。
 

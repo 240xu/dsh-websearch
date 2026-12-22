@@ -6,6 +6,9 @@
 // can stay short.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   RESEARCH_SKILL_NAME, RESEARCH_SKILL_DESCRIPTION, RESEARCH_SKILL_WHEN_TO_USE,
   DEEP_RESEARCH_SKILL, registerResearchSkill,
@@ -18,10 +21,31 @@ test("the skill registers with routing metadata and a loadable body", () => {
   assert.equal(typeof disposer, "function", "the registry owns disposal");
   const [skill] = registrations;
   assert.equal(skill.name, RESEARCH_SKILL_NAME);
+  assert.equal(skill.source, "runtime");
   assert.match(skill.name, /^[a-z0-9]+(-[a-z0-9]+)*$/u, "skill names are kebab-case");
   assert.equal(skill.description, RESEARCH_SKILL_DESCRIPTION);
   assert.equal(skill.whenToUse, RESEARCH_SKILL_WHEN_TO_USE);
   assert.ok(skill.content.length > 2000, "the body carries the real playbook");
+});
+
+test("DSH loads the advertised research skill until it is unregistered", {
+  skip: !process.env.DSH_INSTALL_DIR && "requires a DSH installation",
+}, async () => {
+  const host = createRequire(join(process.env.DSH_INSTALL_DIR, "package.json"));
+  const { SkillRegistry } = await import(pathToFileURL(host.resolve("@deepseek-ai/dsh-skill")));
+  const { Context } = await import(pathToFileURL(host.resolve("@deepseek-ai/cordis")));
+  const registry = new SkillRegistry(new Context());
+  const dispose = registerResearchSkill(registry);
+  try {
+    const [summary] = await registry.list();
+    assert.equal(summary.name, RESEARCH_SKILL_NAME);
+    const loaded = await registry.get(summary.name);
+    assert.equal(loaded.content, DEEP_RESEARCH_SKILL);
+    assert.equal(loaded.source, "runtime");
+  } finally {
+    await dispose();
+  }
+  assert.equal(await registry.get(RESEARCH_SKILL_NAME), undefined);
 });
 
 test("the skill encodes effort scaling and delegation rules", () => {

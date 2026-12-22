@@ -281,8 +281,8 @@ not only the ratio. Full comparison in [audit 172](https://github.com/240xu/dsh-
 [audit 162](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/162-baseline-compare-20261130.md). The official DeepSeek search was not measured because this
 machine has no credential for it.
 
-**Bundled skill (`websearch-deep-research`)**: registered by the official `ctx.skills.register` when the plugin loads,
-so the model loads the body with the `skill` tool only when needed and it costs no tokens otherwise. The body covers
+**Bundled skill (`websearch-deep-research`)**: the plugin calls `ctx.skills.register` with `source: "runtime"`.
+The model loads the body on demand with the `skill` tool. The body covers
 effort levels (a single fact: 1 worker, 3–10 calls; a direct comparison: 2–4 workers, 10–15 calls each; complex
 research: 5–10 workers, cap 20), a subagent brief template, tool routing (specialised MCP tools first), query tactics,
 evidence discipline, a citation pass, and confidence/gaps. Rationale in
