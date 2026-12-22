@@ -854,6 +854,99 @@ test("a stale settings load cannot roll back a newer write", async () => {
   assert.equal(snapshot.revision, 1, "the stale revision must not be restored");
 });
 
+test("a backend toggle updates immediately while its write is in flight", async () => {
+  let release;
+  const writeGate = new Promise((resolve) => { release = resolve; });
+  const { props, store, component } = bootWithFetch(async (_url, init = {}) => {
+    if ((init.method ?? "GET") !== "POST") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, writable: true, value: { numResults: 8, enableBrave: false }, base: {}, user: {}, revision: 1 }),
+      };
+    }
+    await writeGate;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, writable: true, value: { numResults: 8, enableBrave: true }, base: {}, user: {}, revision: 2 }),
+    };
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(store.getSnapshot().value.enableBrave, false);
+
+  const pending = props.setToggle("brave", true);
+  const optimistic = store.getSnapshot();
+  assert.equal(optimistic.value.enableBrave, true, "the click must show before the HTTP reply");
+  const checkbox = flatten(component, props).find((node) => node.type === "input" && node.props.id === "wsc-backend-brave");
+  assert.equal(checkbox.props.checked, true, "the controlled checkbox must render the optimistic value");
+
+  release();
+  await pending;
+  const settled = store.getSnapshot();
+  assert.equal(settled.value.enableBrave, true);
+  assert.equal(settled.toggleFailed, false);
+});
+
+test("a failed toggle reverts the optimistic value and reports the failure", async () => {
+  const { props, store } = bootWithFetch(async (_url, init = {}) => {
+    if ((init.method ?? "GET") !== "POST") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, writable: true, value: { numResults: 8, enableBrave: false }, base: {}, user: {}, revision: 1 }),
+      };
+    }
+    return { ok: false, status: 500, json: async () => ({ ok: false, error: "write failed" }) };
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const pending = props.setToggle("brave", true);
+  assert.equal(store.getSnapshot().value.enableBrave, true, "the click must paint optimistically");
+  await pending;
+  const snapshot = store.getSnapshot();
+  assert.equal(snapshot.value.enableBrave, false, "a rejected write must restore the host value");
+  assert.equal(snapshot.toggleFailed, true);
+  assert.equal(snapshot.toggleErrorId, "brave");
+});
+
+test("an older success cannot override a newer click's optimistic value", async () => {
+  let releaseFirst;
+  let releaseSecond;
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+  const secondGate = new Promise((resolve) => { releaseSecond = resolve; });
+  let posts = 0;
+  const { props, store } = bootWithFetch(async (_url, init = {}) => {
+    if ((init.method ?? "GET") !== "POST") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, writable: true, value: { numResults: 8, enableBrave: false }, base: {}, user: {}, revision: 1 }),
+      };
+    }
+    posts += 1;
+    if (posts === 1) {
+      await firstGate;
+      return { ok: true, status: 200, json: async () => ({ ok: true, writable: true, value: { numResults: 8, enableBrave: true }, base: {}, user: {}, revision: 2 }) };
+    }
+    await secondGate;
+    return { ok: true, status: 200, json: async () => ({ ok: true, writable: true, value: { numResults: 8, enableBrave: false }, base: {}, user: {}, revision: 3 }) };
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const first = props.setToggle("brave", true);
+  const second = props.setToggle("brave", false);
+  assert.equal(store.getSnapshot().value.enableBrave, false, "the latest click owns the visible state");
+
+  releaseFirst();
+  await first;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(store.getSnapshot().value.enableBrave, false, "the first response must not paint over the pending second click");
+
+  releaseSecond();
+  await second;
+  assert.equal(store.getSnapshot().value.enableBrave, false);
+  assert.equal(posts, 2);
+});
+
 test("a save conflict refreshes the revision so the retry can succeed", async () => {
   let posts = 0;
   let gets = 0;
