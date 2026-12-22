@@ -2343,7 +2343,7 @@ index 88dc8c3..f8457f7 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..b89575e 100644
+index 783cbe6..dd69b43 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -8,11 +8,12 @@ window.__ModuleLoader__.load({
@@ -2871,7 +2871,7 @@ index 783cbe6..b89575e 100644
  		class UnifiedSearchCardController {
  			constructor(scope, connection, remote) {
  				this.scope = scope;
-@@ -258,11 +583,32 @@ window.__ModuleLoader__.load({
+@@ -258,11 +583,36 @@ window.__ModuleLoader__.load({
  				this.saving = false;
  				this.failed = false;
  				this.conflict = false;
@@ -2889,6 +2889,10 @@ index 783cbe6..b89575e 100644
 +				// Per-backend write sequence: a slow failure must not overwrite
 +				// the result of a newer click for the same toggle.
 +				this.toggleSeq = new Map();
++				// Toggles write immediately. Paint the clicked state while the
++				// POST is in flight so the controlled input does not snap back
++				// to the old host snapshot; clear it when the newest click settles.
++				this.toggleOverrides = new Map();
  				this.failedKeys = new Map(); // envRef -> failure reason
 +				// Credential READ failures, distinct from SAVE failures above.
 +				// Only a fixed code is stored; raw host errors are never kept.
@@ -2905,7 +2909,7 @@ index 783cbe6..b89575e 100644
  			}
  
  			sectionValue(field) {
-@@ -276,15 +622,37 @@ window.__ModuleLoader__.load({
+@@ -276,15 +626,40 @@ window.__ModuleLoader__.load({
  				return { text: staged.clear ? "" : staged.text, overridden: !staged.clear };
  			}
  
@@ -2918,14 +2922,18 @@ index 783cbe6..b89575e 100644
  				const snap = this.scope.getSnapshot();
 +				const hasOverride = (layer) => layer !== undefined && layer !== null
 +					&& Object.hasOwn(layer, "enabledBackends");
++				const value = this.toggleOverrides.size === 0
++					? (snap.value ?? {})
++					: { ...(snap.value ?? {}), ...Object.fromEntries(this.toggleOverrides) };
  				return {
  					ready: snap.status === "ready",
  					writable: snap.writable,
+-					value: snap.value ?? {},
 +					unavailable: snap.unavailable === true,
 +					refreshFailed: snap.refreshFailed === true,
 +					reason: snap.reason,
 +					revision: snap.revision,
- 					value: snap.value ?? {},
++					value,
 +					// Provider-side validation for values the schema accepts but the
 +					// backend rules reject; absent on older hosts.
 +					diagnostics: snap.diagnostics,
@@ -2943,7 +2951,7 @@ index 783cbe6..b89575e 100644
  					savedAt: this.savedAt,
  					stagedText: (field) => {
  						const s = this.staged.get(field);
-@@ -292,59 +660,259 @@ window.__ModuleLoader__.load({
+@@ -292,59 +667,269 @@ window.__ModuleLoader__.load({
  					},
  					conflict: this.conflict,
  					failedKeys: [...this.failedKeys].map(([ref, reason]) => ({ ref, reason })),
@@ -2973,16 +2981,16 @@ index 783cbe6..b89575e 100644
 +				this.dropTierDrafts({ intervention: tier });
 +				this.store.set(this.projection());
 +			}
-+
+ 
+-			edit(field, text) { this.savedAt = 0; this.staged.set(field, { text }); this.republish(); }
+-			reset(field) { this.staged.delete(field); this.republish(); }
+-			editKey(envRef, text) { this.savedAt = 0; this.stagedKeys.set(envRef, { text }); this.republish(); }
 +			/** Detach from the host scope; late responses must not publish. */
 +			dispose() {
 +				this.disposed = true;
 +				if (typeof this.unsubscribe === "function") this.unsubscribe();
 +			}
- 
--			edit(field, text) { this.savedAt = 0; this.staged.set(field, { text }); this.republish(); }
--			reset(field) { this.staged.delete(field); this.republish(); }
--			editKey(envRef, text) { this.savedAt = 0; this.stagedKeys.set(envRef, { text }); this.republish(); }
++
 +			/** Re-read the settings snapshot (used by the unavailable-state retry). */
 +			reload() {
 +				return typeof this.scope.load === "function" ? this.scope.load() : undefined;
@@ -3086,6 +3094,7 @@ index 783cbe6..b89575e 100644
  
  			/** Toggles write immediately (no staging); globals/keys stage + save. */
  			async setToggle(id, checked) {
++				const field = "enable" + id.charAt(0).toUpperCase() + id.slice(1);
 +				const seq = (this.toggleSeq.get(id) ?? 0) + 1;
 +				this.toggleSeq.set(id, seq);
 +				// A retry supersedes the previous toggle error. Keep the message
@@ -3093,8 +3102,11 @@ index 783cbe6..b89575e 100644
 +				this.toggleFailed = false;
 +				this.toggleConflict = false;
 +				this.toggleErrorId = null;
++				this.toggleOverrides.set(field, checked);
++				this.republish();
  				try {
- 					await this.scope.set("enable" + id.charAt(0).toUpperCase() + id.slice(1), checked);
+-					await this.scope.set("enable" + id.charAt(0).toUpperCase() + id.slice(1), checked);
++					await this.scope.set(field, checked);
  				} catch (err) {
 -					this.failed = true;
 -					this.conflict = String(err).includes("SETTINGS_CONFLICT");
@@ -3103,6 +3115,9 @@ index 783cbe6..b89575e 100644
 +					this.toggleFailed = true;
 +					this.toggleErrorId = id;
 +					this.toggleConflict = String(err).includes("SETTINGS_CONFLICT");
++					// Revert the optimistic value while the host resync runs.
++					this.toggleOverrides.delete(field);
++					this.republish();
 +					// Do not erase a Save failure: two independent writes must
 +					// keep their own error state.
 +					// The host may have committed the write even when the
@@ -3115,10 +3130,14 @@ index 783cbe6..b89575e 100644
 +					if (typeof this.scope.load === "function") {
 +						try { await this.scope.load(); } catch { /* keep current snapshot */ }
 +					}
++				}
++				// An older response must not erase a newer click's optimistic value.
++				if (seq === this.toggleSeq.get(id)) {
++					this.toggleOverrides.delete(field);
++					this.republish();
  				}
 -				
 -				this.republish();
-+				if (seq === this.toggleSeq.get(id)) this.republish();
  			}
  
  			async readCredential(ref) {
@@ -3225,7 +3244,7 @@ index 783cbe6..b89575e 100644
  					return;
  				}
  				throw new Error("credentials service unavailable");
-@@ -354,73 +922,188 @@ window.__ModuleLoader__.load({
+@@ -354,73 +939,188 @@ window.__ModuleLoader__.load({
  				for (const b of BACKENDS) if (b.keyEnv) this.readCredential(b.keyEnv);
  			}
  
@@ -3431,7 +3450,7 @@ index 783cbe6..b89575e 100644
  			inject() {
  				// Slot contract: hooks.{name} must be an observable store; the renderer
  				// converts it into props.use{Name} (observableHook). Actions go top-level.
-@@ -431,12 +1114,16 @@ window.__ModuleLoader__.load({
+@@ -431,12 +1131,16 @@ window.__ModuleLoader__.load({
  					reset: (f) => this.reset(f),
  					editKey: (r, t) => this.editKey(r, t),
  					save: () => this.save(),
@@ -3450,7 +3469,7 @@ index 783cbe6..b89575e 100644
  		function ToggleRow(props) {
  			const b = props.backend;
  			// The Host serves schema-resolved values, so defaults arrive materialized;
-@@ -444,16 +1131,94 @@ window.__ModuleLoader__.load({
+@@ -444,16 +1148,94 @@ window.__ModuleLoader__.load({
  			const checked = props.value === true;
  			// Status dot: green keyless-or-keyed, amber enabled-but-key-missing.
  			const needsKey = !!b.keyEnv && !b.optionalKey && !props.keyConfigured;
@@ -3553,7 +3572,7 @@ index 783cbe6..b89575e 100644
  			] });
  		}
  
-@@ -463,6 +1228,11 @@ window.__ModuleLoader__.load({
+@@ -463,6 +1245,11 @@ window.__ModuleLoader__.load({
  				react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: props.label }) }),
  				react_jsx_runtime.jsx("select", {
  					className: "wsc-input",
@@ -3565,7 +3584,7 @@ index 783cbe6..b89575e 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,181 +1242,698 @@ window.__ModuleLoader__.load({
+@@ -472,171 +1259,691 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -3912,21 +3931,21 @@ index 783cbe6..b89575e 100644
 -						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("numResults") ?? String(state.value.numResults ?? ""), onChange: e => card.edit("numResults", e.target.value), inputMode: "numeric" }),
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("numResultsLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-numResults", "name": "numResults", "aria-label": t("numResultsLabel"), "aria-describedby": official ? "wsc-intervention-hint" : undefined, "aria-invalid": state.failedFields.includes("numResults") || undefined, disabled: officialLocked("numResults"), value: state.stagedText("numResults") ?? String(state.value.numResults ?? ""), onChange: (e) => card.edit("numResults", e.target.value), inputMode: "numeric" }),
- 					] }),
- 					react_jsx_runtime.jsxs("div", { children: [
--						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: "concurrency" }) }),
--						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: e => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
++					] }),
++					react_jsx_runtime.jsxs("div", { children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("concurrencyLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-concurrency", "name": "concurrency", "aria-label": t("concurrencyLabel"), "aria-invalid": state.failedFields.includes("concurrency") || undefined, value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: (e) => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
  					] }),
  					react_jsx_runtime.jsxs("div", { children: [
--						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: "backendTimeoutMs" }) }),
--						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("backendTimeoutMs") ?? String(state.value.backendTimeoutMs ?? ""), onChange: e => card.edit("backendTimeoutMs", e.target.value), inputMode: "numeric" }),
+-						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: "concurrency" }) }),
+-						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: e => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("timeoutLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-backendTimeoutMs", "name": "backendTimeoutMs", "aria-label": t("timeoutLabel"), "aria-invalid": state.failedFields.includes("backendTimeoutMs") || undefined, value: state.stagedText("backendTimeoutMs") ?? String(state.value.backendTimeoutMs ?? ""), onChange: (e) => card.edit("backendTimeoutMs", e.target.value), inputMode: "numeric" }),
-+					] }),
+ 					] }),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-cacheEnabled", label: t("cacheLabel"), value: selVal("cacheEnabled", "true"), options: boolOptions, onChange: (v) => card.edit("cacheEnabled", v) }),
-+					react_jsx_runtime.jsxs("div", { children: [
+ 					react_jsx_runtime.jsxs("div", { children: [
+-						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: "backendTimeoutMs" }) }),
+-						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("backendTimeoutMs") ?? String(state.value.backendTimeoutMs ?? ""), onChange: e => card.edit("backendTimeoutMs", e.target.value), inputMode: "numeric" }),
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("cacheTtlLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-cacheTtl", "aria-label": t("cacheTtlLabel"), "aria-describedby": "wsc-cacheTtl-hint", "aria-invalid": state.failedFields.includes("cacheTtl") || undefined, disabled: ttlLocked, value: state.stagedText("cacheTtl") ?? String(state.value.cacheTtl ?? ""), onChange: (e) => card.edit("cacheTtl", e.target.value), inputMode: "numeric" }),
 +						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-cacheTtl-hint", children: cacheOn ? t("cacheTtlHint") : t("cacheTtlHint") + " " + t("cacheOffHint") }),
@@ -3997,19 +4016,27 @@ index 783cbe6..b89575e 100644
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-tavilySearchDepth", label: t("tavilySearchDepthLabel"), value: selVal("tavilySearchDepth", "basic"), options: [{ value: "basic", label: t("tavilyBasic") }, { value: "advanced", label: t("tavilyAdvanced") }], onChange: (v) => card.edit("tavilySearchDepth", v) }),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-breakerEnabled", label: t("breakerEnabledLabel"), value: selVal("breakerEnabled", "true"), options: boolOptions, onChange: (v) => card.edit("breakerEnabled", v) }),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-historyEnabled", label: t("historyEnabledLabel"), value: selVal("historyEnabled", "true"), options: boolOptions, onChange: (v) => card.edit("historyEnabled", v) }),
-+					react_jsx_runtime.jsx(SelectField, { id: "wsc-multiQueryEnabled", label: t("multiQueryEnabledLabel"), value: selVal("multiQueryEnabled", "false"), options: boolOptions, disabled: officialLocked("multiQueryEnabled"), describedBy: "wsc-multiQuery-hint", onChange: (v) => card.edit("multiQueryEnabled", v) }),
-+					react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-multiQuery-hint", children: t("multiQueryHint") }),
-+					react_jsx_runtime.jsx(SelectField, { id: "wsc-deepCoverage", label: t("deepCoverageLabel"), value: thorough ? "true" : selVal("deepCoverage", "false"), options: boolOptions, disabled: officialLocked("deepCoverage") || thorough, describedBy: "wsc-deepCoverage-hint", onChange: (v) => card.edit("deepCoverage", v) }),
-+					react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-deepCoverage-hint", children: t("deepCoverageHint") }),
-+					react_jsx_runtime.jsx(SelectField, { id: "wsc-readerFallback", label: t("readerFallbackLabel"), value: selVal("readerFallback", "false"), options: boolOptions, describedBy: "wsc-readerFallback-hint", onChange: (v) => card.edit("readerFallback", v) }),
-+					react_jsx_runtime.jsx(SelectField, { id: "wsc-deepseekApiEnabled", label: t("deepseekApiLabel"), value: deepseekApiOn ? "true" : "false", options: boolOptions, disabled: overridden === true, describedBy: overridden ? "wsc-override-hint wsc-deepseekApiEnabled-hint" : "wsc-deepseekApiEnabled-hint", onChange: (v) => card.edit("deepseekApiEnabled", v) }),
-+					react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-deepseekApiEnabled-hint", children: t("deepseekApiHint") }),
++					react_jsx_runtime.jsxs("div", { children: [
++						react_jsx_runtime.jsx(SelectField, { id: "wsc-multiQueryEnabled", label: t("multiQueryEnabledLabel"), value: selVal("multiQueryEnabled", "false"), options: boolOptions, disabled: officialLocked("multiQueryEnabled"), describedBy: "wsc-multiQuery-hint", onChange: (v) => card.edit("multiQueryEnabled", v) }),
++						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-multiQuery-hint", children: t("multiQueryHint") }),
++					] }),
++					react_jsx_runtime.jsxs("div", { children: [
++						react_jsx_runtime.jsx(SelectField, { id: "wsc-deepCoverage", label: t("deepCoverageLabel"), value: thorough ? "true" : selVal("deepCoverage", "false"), options: boolOptions, disabled: officialLocked("deepCoverage") || thorough, describedBy: "wsc-deepCoverage-hint", onChange: (v) => card.edit("deepCoverage", v) }),
++						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-deepCoverage-hint", children: t("deepCoverageHint") }),
++					] }),
++					react_jsx_runtime.jsxs("div", { children: [
++						react_jsx_runtime.jsx(SelectField, { id: "wsc-readerFallback", label: t("readerFallbackLabel"), value: selVal("readerFallback", "false"), options: boolOptions, describedBy: "wsc-readerFallback-hint", onChange: (v) => card.edit("readerFallback", v) }),
++						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-readerFallback-hint", children: t("readerFallbackHint") }),
++					] }),
++					react_jsx_runtime.jsxs("div", { children: [
++						react_jsx_runtime.jsx(SelectField, { id: "wsc-deepseekApiEnabled", label: t("deepseekApiLabel"), value: deepseekApiOn ? "true" : "false", options: boolOptions, disabled: overridden === true, describedBy: overridden ? "wsc-override-hint wsc-deepseekApiEnabled-hint" : "wsc-deepseekApiEnabled-hint", onChange: (v) => card.edit("deepseekApiEnabled", v) }),
++						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-deepseekApiEnabled-hint", children: t("deepseekApiHint") }),
++					] }),
 +					react_jsx_runtime.jsxs("div", { children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("readerBaseURLLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-readerBaseURL", "aria-label": t("readerBaseURLLabel"), "aria-describedby": "wsc-readerBaseURL-hint", disabled: selVal("readerFallback", "false") !== "true", value: state.stagedText("readerBaseURL") ?? String(state.value.readerBaseURL ?? ""), onChange: (e) => card.edit("readerBaseURL", e.target.value) }),
 +						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-readerBaseURL-hint", children: t("readerBaseURLHint") }),
 +					] }),
-+					react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-readerFallback-hint", children: t("readerFallbackHint") }),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-rerank", label: t("rerankLabel"), value: thorough ? "true" : selVal("rerank", "false"), options: boolOptions, disabled: officialLocked("rerank") || thorough, describedBy: official || thorough ? "wsc-intervention-hint" : undefined, onChange: (v) => card.edit("rerank", v) }),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-safeSearch", label: t("safeSearchLabel"), value: selVal("safeSearch", "true"), options: boolOptions, onChange: (v) => card.edit("safeSearch", v) }),
 +					react_jsx_runtime.jsx(SelectField, { id: "wsc-resultTelemetry", label: t("telemetryLabel"), value: selVal("resultTelemetry", "true"), options: boolOptions, disabled: officialLocked("resultTelemetry"), describedBy: official ? "wsc-intervention-hint" : undefined, onChange: (v) => card.edit("resultTelemetry", v) }),
@@ -4054,14 +4081,6 @@ index 783cbe6..b89575e 100644
 +					react_jsx_runtime.jsx("path", {
 +						d: "M10.05 10.05L13.3 13.3",
 +						stroke: "currentColor", strokeWidth, strokeLinecap: "round",
-+					}),
-+					react_jsx_runtime.jsx("rect", {
-+						x: 4.9, y: 5.1, width: 4, height: 0.9, rx: 0.45,
-+						fill: "currentColor", opacity: barOpacity, stroke: "none",
-+					}),
-+					react_jsx_runtime.jsx("rect", {
-+						x: 4.9, y: 6.6, width: 2.9, height: 0.9, rx: 0.45,
-+						fill: "currentColor", opacity: barOpacity, stroke: "none",
  					}),
 -					react_jsx_runtime.jsx(SelectField, {
 -						label: props.t("rerankLabel"),
@@ -4069,14 +4088,27 @@ index 783cbe6..b89575e 100644
 -						options: boolOptions,
 -						onChange: (v) => card.edit("rerank", v),
 +					react_jsx_runtime.jsx("rect", {
-+						x: 4.9, y: 8.1, width: 1.9, height: 0.9, rx: 0.45,
-+						fill: "currentColor", opacity: active ? 0.72 : 0.55, stroke: "none",
++						x: 4.9, y: 5.1, width: 4, height: 0.9, rx: 0.45,
++						fill: "currentColor", opacity: barOpacity, stroke: "none",
  					}),
 -					react_jsx_runtime.jsx(SelectField, {
 -						label: props.t("safeSearchLabel"),
 -						value: selVal("safeSearch", "true"),
 -						options: boolOptions,
 -						onChange: (v) => card.edit("safeSearch", v),
++					react_jsx_runtime.jsx("rect", {
++						x: 4.9, y: 6.6, width: 2.9, height: 0.9, rx: 0.45,
++						fill: "currentColor", opacity: barOpacity, stroke: "none",
+ 					}),
+-					react_jsx_runtime.jsx(SelectField, {
+-						label: props.t("telemetryLabel"),
+-						value: selVal("resultTelemetry", "true"),
+-						options: boolOptions,
+-						onChange: (v) => card.edit("resultTelemetry", v),
++					react_jsx_runtime.jsx("rect", {
++						x: 4.9, y: 8.1, width: 1.9, height: 0.9, rx: 0.45,
++						fill: "currentColor", opacity: active ? 0.72 : 0.55, stroke: "none",
++					}),
 +				],
 +			});
 +		}
@@ -4200,12 +4232,7 @@ index 783cbe6..b89575e 100644
 +						disabled: discovery.running || !canDiscover,
 +						onClick: discover,
 +						children: discovery.running ? t("customDiscovering") : t("customDiscover"),
- 					}),
--					react_jsx_runtime.jsx(SelectField, {
--						label: props.t("telemetryLabel"),
--						value: selVal("resultTelemetry", "true"),
--						options: boolOptions,
--						onChange: (v) => card.edit("resultTelemetry", v),
++					}),
 +					discovery.message !== "" && react_jsx_runtime.jsx("span", {
 +						className: "wsc-hint",
 +						role: "status",
@@ -4302,10 +4329,10 @@ index 783cbe6..b89575e 100644
 +						!state.failed && !state.saving && state.savedAt > 0 && react_jsx_runtime.jsx("span", { className: "wsc-status", children: t("savedOk") }),
 +					] }),
 +					state.conflict && react_jsx_runtime.jsx("button", { className: "wsc-btn wsc-btnGhost", disabled: state.saving, onClick: () => card.retry(), children: t("retry") }),
- 				] }),
- 			] });
- 		}
- 
++				] }),
++			] });
++		}
++
 +		function UnifiedSearchSection(props) {
 +			const state = props.useUnifiedSearchCard((snapshot) => snapshot);
 +			const card = { edit: props.edit, setToggle: props.setToggle, reset: props.reset, editKey: props.editKey, save: props.save, discard: props.discard, retry: props.retry, clearOverride: props.clearOverride, retryCredentials: props.retryCredentials, currentCustomBackendsText: props.currentCustomBackendsText };
@@ -4368,14 +4395,12 @@ index 783cbe6..b89575e 100644
 +					react_jsx_runtime.jsx(BackendToggles, { state, card, toggleField, overridden, overrideIds, t: props.t }),
 +					react_jsx_runtime.jsx(CustomBackendsEditor, { state, card, t: props.t }),
 +					react_jsx_runtime.jsx(SettingsFields, { state, card, t: props.t, overridden, overrideIds }),
-+				] }),
+ 				] }),
 +				react_jsx_runtime.jsx(OptionalKeysAndActions, { state, card, t: props.t }),
-+			] });
-+		}
-+
- 		/**
- 		 * Plugin entry: register the card into the settings plugins page.
- 		 * Compatibility: the legacy `settingsScope` client service was removed on
+ 			] });
+ 		}
+ 
+@@ -646,7 +1953,12 @@ window.__ModuleLoader__.load({
  		 * the 0.2.x line; the card binds whichever data source the build offers
  		 * (see selectBridge) and registers the section unconditionally.
  		 */
@@ -4389,7 +4414,7 @@ index 783cbe6..b89575e 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -672,12 +1959,15 @@ window.__ModuleLoader__.load({
+@@ -672,12 +1984,15 @@ window.__ModuleLoader__.load({
  				ctx.get("connection"),
  				ctx.get("remote"),
  			);
@@ -4406,7 +4431,7 @@ index 783cbe6..b89575e 100644
  				} catch (_noEventFace) { /* this build does not forward that event */ }
  			}
  			// Re-read when another client saves this namespace (settings document
-@@ -693,6 +1983,15 @@ window.__ModuleLoader__.load({
+@@ -693,6 +2008,15 @@ window.__ModuleLoader__.load({
  				locale: NS,
  				inject: () => controller.inject(),
  			}, UnifiedSearchSection));
@@ -4422,7 +4447,7 @@ index 783cbe6..b89575e 100644
  			controller.refreshAllCredentials();
  
  			// Interop: devkit (and any third-party plugin) dispatches the window
-@@ -705,22 +2004,25 @@ window.__ModuleLoader__.load({
+@@ -705,22 +2029,25 @@ window.__ModuleLoader__.load({
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });
@@ -5769,7 +5794,7 @@ index dd15b37..aaff411 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 549b13b..f956314 100644
+index 549b13b..e325295 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -5965,10 +5990,9 @@ index 549b13b..f956314 100644
      .description("同时并发的后端数量"),
 -  backendTimeoutMs: z.number().step(1000).min(1000).max(120000).default(30000)
 -    .description("单后端最大等待时间（毫秒）"),
--
 +  backendTimeoutMs: z.number().step(1000).min(1000).max(120000).default(24000)
 +    .description("单后端最大等待时间（毫秒），同时是整次搜索的总预算（多查询变体共享）；ddg/searxng 另受 8s 专属上限约束"),
-+
+ 
 +  // Model-facing strategy guidance (prompt section), not result shaping:
 +  // see lib/research-guidance.js. Off by default so installing the plugin never
 +  // adds prompt text on its own.
@@ -6530,7 +6554,7 @@ index 549b13b..f956314 100644
      backends,
      ctx,
    };
-@@ -407,11 +810,28 @@ export function apply(ctx, config) {
+@@ -407,13 +810,70 @@ export function apply(ctx, config) {
        });
        return;
      }
@@ -6542,31 +6566,84 @@ index 549b13b..f956314 100644
 +    // 0.2.x SettingsForms line: no installSection. The entry-level `config`
 +    // passed to apply() carries only schema defaults on DSH 0.2.x; the live
 +    // profile-patch / user values live in the settings service's effective
-+    // config. Reading them per search is what makes the Settings card actually
-+    // drive execution. Without this, saving a toggle writes to the settings
-+    // service but `current()` keeps returning the stale initial config, so
-+    // the save is a no-op. Mirrors the upstream settings-inert fix.
++    // config. Cache that snapshot: settings.describe() rebuilds every profile
++    // bundle, so calling it from every readiness/search probe stalls the Host.
++    // Refresh when this plugin's settings document changes; keep the old
++    // per-call read when the host context cannot emit change events.
 +    if (typeof settings?.describe === "function" && typeof settings?.mutate === "function") {
 +      settingsForms = settings;
-+      // Read the live settings-service values on every resolve so a save
-+      // from the card drives the next search. Exact namespace ids take
-+      // priority over the shape fallback; findPluginRow is shared with the
-+      // HTTP bridge so both resolve the same row.
-+      current = () => {
-+        try {
-+          const row = findPluginRow(settings.describe());
-+          return (row && row.value) ?? config;
-+        } catch {
-+          return config;
-+        }
-+      };
++      if (typeof ctx?.on === "function") {
++        let cachedValue = config;
++        let dirty = true;
++        let refreshing = false;
++        const readRow = () => {
++          try {
++            const row = findPluginRow(settings.describe());
++            cachedValue = (row && row.value) ?? config;
++          } catch {
++            cachedValue = config;
++          }
++          dirty = false;
++        };
++        ctx.on("settings/document-updated", (ns) => {
++          if (ns === "dsh-websearch" || ns === "unified-search") dirty = true;
++        });
++        current = () => {
++          if (dirty && !refreshing) {
++            refreshing = true;
++            try {
++              readRow();
++            } finally {
++              refreshing = false;
++            }
++          }
++          return cachedValue;
++        };
++      } else {
++        current = () => {
++          try {
++            const row = findPluginRow(settings.describe());
++            return (row && row.value) ?? config;
++          } catch {
++            return config;
++          }
++        };
++      }
 +    }
    });
  
++  // The provider's available() and ready() both resolve the same live config
++  // snapshot during one readiness check. Reuse the resolved option closures
++  // until current() returns a new settings object; credential lookups happen
++  // inside those closures when called, so credential changes stay live.
++  let lastLiveConfig;
++  let lastLiveOptions;
++  const liveOptions = () => {
++    const liveConfig = current();
++    if (liveConfig !== lastLiveConfig || lastLiveOptions === undefined) {
++      lastLiveConfig = liveConfig;
++      lastLiveOptions = resolveOptions(ctx, liveConfig);
++    }
++    return lastLiveOptions;
++  };
++
    // v2.7.0 stores: disk cache + append-only search history, both under
-@@ -433,10 +853,9 @@ export function apply(ctx, config) {
+   // DSH_HOME/cache/websearch (created lazily; every fs error is swallowed so
+   // a broken store never breaks a search).
+@@ -424,22 +884,21 @@ export function apply(ctx, config) {
+   const storeDir = resolveStoreDir();
+   const searchCache = createSearchCache({
+     dir: path.join(storeDir, "results"),
+-    ttlMs: () => resolveOptions(ctx, current()).cacheTtlS * 1000,
++    ttlMs: () => liveOptions().cacheTtlS * 1000,
+     maxEntries: CACHE_DEFAULTS.maxEntries,
+   });
+   const historyStore = createHistoryStore({ dir: storeDir, maxEntries: HISTORY_MAX_ENTRIES });
+ 
+   const provider = createUnifiedSearchProvider({
      ctx,
-     resolveOptions: () => resolveOptions(ctx, current()),
+-    resolveOptions: () => resolveOptions(ctx, current()),
++    resolveOptions: liveOptions,
      backends: BACKENDS,
 -    cache: {
 -      get: (key) => searchCache.get(key),
@@ -6577,8 +6654,12 @@ index 549b13b..f956314 100644
 +    cache: searchCache,
      history: {
        record: (entry) => {
-         if (resolveOptions(ctx, current()).historyEnabled !== true) return;
-@@ -447,6 +866,74 @@ export function apply(ctx, config) {
+-        if (resolveOptions(ctx, current()).historyEnabled !== true) return;
++        if (liveOptions().historyEnabled !== true) return;
+         historyStore.record(entry);
+       },
+     },
+@@ -447,6 +906,74 @@ export function apply(ctx, config) {
  
    ctx.web.registerSearchProvider(provider);
  
@@ -6617,7 +6698,7 @@ index 549b13b..f956314 100644
 +    // a restart; the provider itself is stateless.
 +    ctx.web.registerFetchProvider(createEgressFetchProvider({
 +      resolveReader: () => {
-+        const live = resolveOptions(ctx, current());
++        const live = liveOptions();
 +        return { enabled: live.readerFallback === true, baseURL: live.readerBaseURL };
 +      },
 +      // Extraction sources for documents the raw fetch cannot read: PDFs, and
@@ -6625,7 +6706,7 @@ index 549b13b..f956314 100644
 +      // declaration names a fetchTool are consulted, so a search-only server
 +      // keeps working without ever being asked to fetch.
 +      resolveExtractors: () => {
-+        const live = resolveOptions(ctx, current());
++        const live = liveOptions();
 +        // Declared MCP fetch tools first (they are the operator's explicit
 +        // choice), the billed DeepSeek Fetch API last so a free source always
 +        // gets the first attempt.
@@ -6653,7 +6734,7 @@ index 549b13b..f956314 100644
    // Read-only health route: webServer is an optional, late-mounted host
    // service (same pattern as dsh-chat-import's panel routes). Headless / CI
    // profiles never mount it and the callback simply never runs. The route
-@@ -460,26 +947,72 @@ export function apply(ctx, config) {
+@@ -460,26 +987,72 @@ export function apply(ctx, config) {
          return undefined;
        }
      };
@@ -6690,7 +6771,7 @@ index 549b13b..f956314 100644
 +      // routes leak permanently (a later reload then conflicts with them).
 +      const registers = [
 +        () => registerHealthRoute(webCtx.webServer, {
-+          resolveOptions: () => resolveOptions(ctx, current()),
++          resolveOptions: liveOptions,
 +          backends: BACKENDS,
 +          getBackendHealth: getLatestBackendHealth,
 +          getConnection,
@@ -6727,7 +6808,7 @@ index 549b13b..f956314 100644
 +          // Without this the card saves successfully and the backend silently
 +          // never runs.
 +          getDiagnostics: () => {
-+            const live = resolveOptions(ctx, current());
++            const live = liveOptions();
 +            return {
 +              customBackends: live.customBackendErrors ?? [],
 +              domains: live.domainFilterError ?? null,
@@ -8332,10 +8413,10 @@ index 0000000..15755f4
 +}
 diff --git a/lib/research-skill.js b/lib/research-skill.js
 new file mode 100644
-index 0000000..a684487
+index 0000000..3d62946
 --- /dev/null
 +++ b/lib/research-skill.js
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,100 @@
 +// research-skill.js — the on-demand deep-research playbook shipped as a skill.
 +//
 +// The always-on prompt section stays short and points here; this body is what
@@ -8430,6 +8511,7 @@ index 0000000..a684487
 +  if (typeof skills?.register !== "function") return undefined;
 +  return skills.register({
 +    name: RESEARCH_SKILL_NAME,
++    source: "runtime",
 +    description: RESEARCH_SKILL_DESCRIPTION,
 +    whenToUse: RESEARCH_SKILL_WHEN_TO_USE,
 +    content: DEEP_RESEARCH_SKILL,
@@ -9820,6 +9902,123 @@ index 867902a..936ef64 100644
  }
  
  async function drain(response) {
+diff --git a/lib/util/endpoint-dns.js b/lib/util/endpoint-dns.js
+new file mode 100644
+index 0000000..a4de4bb
+--- /dev/null
++++ b/lib/util/endpoint-dns.js
+@@ -0,0 +1,111 @@
++/**
++ * Runtime DNS guard for config-declared custom MCP endpoints.
++ *
++ * The static endpoint check rejects IP literals and private hostnames, but a
++ * public-looking name such as localtest.me can still resolve to loopback. A
++ * check at request time resolves the name and refuses any private address.
++ * Resolution failures stay fail-open: deployments that rely on a proxy for DNS
++ * must not be blocked when the local resolver cannot answer, and the transport
++ * still fails on its own when the endpoint is unreachable.
++ *
++ * @module lib/util/endpoint-dns
++ */
++
++import { BlockList, isIP } from "node:net";
++import { lookup } from "node:dns/promises";
++
++const BLOCKED = new BlockList();
++for (const [network, prefix] of [
++  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
++  ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24],
++  ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24],
++  ["224.0.0.0", 4], ["240.0.0.0", 4], ["255.255.255.255", 32],
++]) {
++  BLOCKED.addSubnet(network, prefix, "ipv4");
++}
++for (const [network, prefix] of [
++  ["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8],
++  ["2001:db8::", 32], ["64:ff9b::", 96], ["2002::", 16],
++]) {
++  BLOCKED.addSubnet(network, prefix, "ipv6");
++}
++
++const LOOKUP_TIMEOUT_MS = 1500;
++
++/**
++ * Whether an IP address belongs to a loopback, private, link-local, CGNAT,
++ * documentation, multicast, or reserved range. IPv4-mapped IPv6 is handled by
++ * the block list's own mapping.
++ *
++ * @param {string} address - IPv4 or IPv6 literal.
++ * @returns {boolean}
++ */
++export function isPrivateAddress(address) {
++  if (typeof address !== "string") return false;
++  const family = isIP(address);
++  if (family === 4) return BLOCKED.check(address, "ipv4");
++  if (family === 6) return BLOCKED.check(address, "ipv6");
++  return false;
++}
++
++/** Default resolver: all addresses for a hostname. */
++function defaultResolveHost(host) {
++  return lookup(host, { all: true });
++}
++
++/** Bound the resolver so a stalled DNS server cannot hold a search open. */
++function withTimeout(promise, timeoutMs) {
++  let timer;
++  return Promise.race([
++    Promise.resolve(promise).finally(() => clearTimeout(timer)),
++    new Promise((resolve) => {
++      timer = setTimeout(() => resolve([]), timeoutMs);
++      if (typeof timer.unref === "function") timer.unref();
++    }),
++  ]);
++}
++
++/**
++ * Reject a custom endpoint whose hostname resolves to a private or local
++ * address. Static validation stays in `invalidEndpointReason`; this check only
++ * adds the DNS answer. A resolver error, an empty answer, or a timeout returns
++ * undefined (fail-open).
++ *
++ * @param {string} endpoint - candidate endpoint URL.
++ * @param {{ resolveHost?: (host: string) => Promise<Array<{ address: string, family?: number }> | { address: string, family?: number }>, timeoutMs?: number }} [options]
++ * @returns {Promise<string|undefined>} a reason, or undefined when allowed.
++ */
++export async function endpointDnsReason(endpoint, options = {}) {
++  let parsed;
++  try {
++    parsed = new URL(String(endpoint));
++  } catch {
++    return undefined;
++  }
++  const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.+$/, "");
++  if (host === "") return undefined;
++  if (host === "localhost" || host.endsWith(".localhost")) {
++    return "endpoint host is local (loopback)";
++  }
++  if (isIP(host) !== 0) {
++    return isPrivateAddress(host) ? "endpoint host is a private or local address" : undefined;
++  }
++  const resolveHost = typeof options.resolveHost === "function" ? options.resolveHost : defaultResolveHost;
++  const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
++    ? options.timeoutMs
++    : LOOKUP_TIMEOUT_MS;
++  let records;
++  try {
++    records = await withTimeout(resolveHost(host), timeoutMs);
++  } catch {
++    return undefined;
++  }
++  const list = Array.isArray(records) ? records : records !== null && typeof records === "object" ? [records] : [];
++  for (const record of list) {
++    const address = typeof record === "string" ? record : record?.address;
++    if (isPrivateAddress(address)) {
++      return "endpoint host resolves to a private or local address";
++    }
++  }
++  return undefined;
++}
 diff --git a/lib/util/failure-label.js b/lib/util/failure-label.js
 new file mode 100644
 index 0000000..9e4e890

@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 2.45.12 - 2026-12-22
 
+- **[Fix] 深度调研技能加载**：`websearch-deep-research` 注册时补齐 `source: "runtime"`，
+  修复 DSH 0.3.0-rc.3 能发现技能却无法读取正文的错误。
 - **[Fix] settings.describe() 热路径**：`current()` 缓存本插件的设置快照，只在
   `settings/document-updated` 报告本插件命名空间变化时失效刷新；旧的宿主上下文不支持事件时
   保留逐次读取。`resolveOptions` 结果按设置快照复用，`available()` / `ready()` 不再重复解析。
@@ -11,6 +13,7 @@
   写入被宿主拒绝时回滚并重新读取，较旧的成功响应不会覆盖较新的点击。补充并发与失败回滚回归测试。
 - **[Fix] 设置页提示文案错位**：多查询融合、深度覆盖、reader 兜底与 DeepSeek 官方 API 的说明
   段落与对应控件放入同一网格单元，避免在 `wsc-grid` 自动排布时漂移到相邻列或下一行。
+- 用例 660 → **667**。
 
 ## 2.45.11 - 2026-12-16
 
