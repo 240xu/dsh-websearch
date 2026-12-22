@@ -6,7 +6,7 @@
   `settings/document-updated` 报告本插件命名空间变化时失效刷新；旧的宿主上下文不支持事件时
   保留逐次读取。`resolveOptions` 结果按设置快照复用，`available()` / `ready()` 不再重复解析。
   避免 readiness 与 prompt 组装每次触发宿主重载全部 profile bundle，修复 NodeJS 诊断页等
-  响应被主线程阻塞的问题。用例 661 → **663**。
+  响应被主线程阻塞的问题。
 
 ## 2.45.11 - 2026-12-16
 
