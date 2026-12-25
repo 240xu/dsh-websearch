@@ -477,9 +477,9 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 
 - Config 整棵树标记 `meta.volatile`，0.2.0 SettingsForms 才能生成完整表单；表单文案来自每个字段的 `meta.description`。
 - `engines.node >= 20.3`（`AbortSignal.any` 需求，Node 18/20.0–20.2 首次搜索即 `TypeError`）。
-- 存储路径遵循宿主 home 解析优先级：显式 configured home > 非空（trim 后）`DSH_HOME` > `os.homedir()/.dsh`。
-  空白/纯空白覆盖视为未设置，支持 `~` / `~/` / `~\` 前缀按系统 home 展开，结果归一化为绝对路径；不读取
-  `process.env.HOME`（Windows 上 HOME 通常未设，会静默变成相对路径）。
+- 存储路径遵循宿主 home 解析优先级：非空（trim 后）`DSH_HOME` > `os.homedir()/.dsh`（导出的解析器也为嵌入方与
+  测试提供显式 configured home 参数）。空白/纯空白覆盖视为未设置，支持 `~` / `~/` / `~\` 前缀按系统 home 展开，
+  结果归一化为绝对路径；不读取 `process.env.HOME`（Windows 上 HOME 通常未设，会静默变成相对路径）。
 
 ### 已验证 DSH 宿主与能力矩阵
 
@@ -490,7 +490,7 @@ peerDependencies 保持 `*` 不收紧）。
 |---|---|---|---|---|
 | DSH 0.2.x（`installSection` 设置服务） | 旧版设置安装 | 注册 `unified` provider | 旧版 section 安装与实时配置源 | 缺少凭证、MCP、skills、systemPrompt、webServer 或 fetch seam 时仅局部降级 |
 | DSH 0.2.x（`describe`/`mutate` 设置服务） | 受围栏保护的 HTTP 设置桥 | 注册 `unified` provider | 缓存 `describe()` 快照，并在 `settings/document-updated` 时刷新 | 缺少凭证、MCP manager、skills、system prompt、webServer 或 `registerFetchProvider` 不会阻止搜索或路由注册 |
-| DSH 0.3.x（含 `0.3.0-rc.3`） | 同上服务面，客户端 `connection` 变为可选 | 注册 `unified` provider | 受围栏保护的 HTTP 设置桥；slot 存在时渲染 `settings.section` / `settings.section.icon` | 缺少 `connection`、`settingsScope`、locale、slot 或凭证面时只降级对应区域；`remote.credentials` 仍为 0.2.x 声明 |
+| DSH 0.3.x（含 `0.3.0-rc.3`） | 同上服务面，客户端 `connection` 变为可选 | 注册 `unified` provider | 受围栏保护的 HTTP 设置桥；slot 存在时渲染 `settings.section` / `settings.section.icon` | 缺少 `connection`、`settingsScope`、locale 或 slot 时只降级对应区域；存在 remote 面但凭证方法缺失时按控件降级。客户端仍为 0.2.x 声明 `remote.credentials`，因此完全缺少该 namespace 的宿主无法激活设置卡片 |
 
 ## 选可用的后端
 

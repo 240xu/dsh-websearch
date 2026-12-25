@@ -522,10 +522,11 @@ Read-only, and not a Config field.)
 - The whole Config tree is marked `meta.volatile`, which is what lets 0.2.0 SettingsForms generate the complete form;
   the form copy comes from each field's `meta.description`.
 - `engines.node >= 20.3` (needs `AbortSignal.any`; Node 18 and 20.0–20.2 throw a `TypeError` on the first search).
-- Store paths follow the host home-path precedence: explicit configured home > non-blank (trimmed) `DSH_HOME` >
-  `os.homedir()/.dsh`. Blank or whitespace-only overrides are ignored, supported `~` / `~/` / `~\` prefixes expand
-  against the OS home, and the result is normalized to an absolute path; `process.env.HOME` is not consulted (on
-  Windows `HOME` is usually unset and the path would silently become relative).
+- Store paths follow the host home-path precedence: non-blank (trimmed) `DSH_HOME` > `os.homedir()/.dsh` (the exported
+  resolver also accepts an explicit configured home for embedders and tests). Blank or whitespace-only overrides are
+  ignored, supported `~` / `~/` / `~\` prefixes expand against the OS home, and the result is normalized to an absolute
+  path; `process.env.HOME` is not consulted (on Windows `HOME` is usually unset and the path would silently become
+  relative).
 
 ### Verified DSH host / capability matrix
 
@@ -536,7 +537,7 @@ prerelease line; peer dependencies stay `*`).
 |---|---|---|---|---|
 | DSH 0.2.x (`installSection` settings service) | legacy settings install | `unified` provider registered | legacy section install and live config source | absent credentials, MCP, skills, prompt, web server or fetch seam degrade locally |
 | DSH 0.2.x (`describe`/`mutate` settings service) | fenced HTTP settings bridge | `unified` provider registered | cached `describe()` snapshot refreshed on `settings/document-updated` | missing credentials, MCP manager, skills, system prompt, webServer or `registerFetchProvider` never blocks search or routes |
-| DSH 0.3.x including `0.3.0-rc.3` | same server seams plus optional client `connection` | `unified` provider registered | fenced HTTP bridge; card renders with `settings.section` / `settings.section.icon` when slots exist | absent `connection`, `settingsScope`, locale, slots or credentials face degrade only that area; `remote.credentials` stays declared for 0.2.x |
+| DSH 0.3.x including `0.3.0-rc.3` | same server seams plus optional client `connection` | `unified` provider registered | fenced HTTP bridge; card renders with `settings.section` / `settings.section.icon` when slots exist | absent `connection`, `settingsScope`, locale or slots degrade only that area; credential methods inside a present remote face degrade per control. The client still declares `remote.credentials` for 0.2.x, so a host without that namespace cannot activate the card |
 
 ## Choosing backends that work from your egress
 
