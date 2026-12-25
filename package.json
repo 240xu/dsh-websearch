@@ -76,6 +76,9 @@
   "scripts": {
     "test": "node --test tests/*.test.js",
     "perf:smoke": "node scripts/perf-smoke.mjs",
-    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include='lib/**' --test-coverage-exclude='lib/client.js' --test-coverage-lines=90 --test-coverage-branches=77 --test-coverage-functions=82 tests/*.test.js"
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include='lib/**' --test-coverage-exclude='lib/client.js' --test-coverage-lines=90 --test-coverage-branches=77 --test-coverage-functions=82 tests/*.test.js",
+    "test:offline": "node scripts/run-offline-tests.mjs",
+    "test:offline:guard": "node scripts/run-offline-tests.mjs --selftest-only",
+    "test:offline:pack": "node scripts/check-package-offline.mjs"
   }
 }

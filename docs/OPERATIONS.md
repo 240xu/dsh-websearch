@@ -22,12 +22,24 @@ The version must match the README install pins, CHANGELOG heading,
 ```bash
 node --test tests/*.test.js                    # all green, ten consecutive runs before a release
 npm run test:coverage                          # thresholds 90/77/82, exit 0
+npm run test:offline                           # network-isolated full gate + guard self-test + offline pack check
+npm run test:offline:guard                     # guard negative/positive self-test only
+npm run test:offline:pack                      # npm pack --offline, tarball allowlist, Node entry imports
 bash g5/refresh.sh                             # both patches 48/48 files byte-identical
 node --test tests/docs-consistency.test.js     # version/count/table gates
 npm run perf:smoke                             # offline local hot-path validation (not a release gate; see PERFORMANCE.md)
 ```
 
 Run the ten repetitions only for a release, not for every commit.
+
+`test:offline` runs with an isolated temporary `DSH_HOME`/`TMPDIR`, clears proxy
+variables, and preloads `scripts/offline-network-guard.mjs` through
+`NODE_OPTIONS` so spawned test children inherit it. Loopback hosts (`127.0.0.0/8`,
+`::1`, `localhost`, `*.localhost`) and Unix sockets are allowed; every other
+`net`/`tls`/`http`/`https`/`fetch`/`WebSocket`/`dns` call is refused with
+`ERR_OFFLINE_NETWORK_BLOCKED` before a socket or resolver is touched.
+`DSH_OFFLINE_GUARD=0` disables the guard for debugging; blocked API calls are
+summarized at the end of the run.
 
 ## 3. Package and integrity
 

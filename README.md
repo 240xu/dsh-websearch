@@ -676,6 +676,8 @@ node --test tests/*.test.js        # unit + contract + routes + gates
 node --test tests/up-health.test.mjs
 npm run test:coverage              # coverage floors (measured for lib/)
 npm run perf:smoke                 # offline local hot-path timings + structural checks
+npm run test:offline               # network-isolated full gate + guard self-test + offline pack check
+npm run test:offline:pack          # npm pack --offline, tarball allowlist, Node entry imports
 ```
 
 Each version's case count and result are recorded in `CHANGELOG.md` and `docs/releases/<version>.md` (the version match
@@ -683,7 +685,10 @@ is checked by `tests/docs-consistency.test.js`); this README no longer hardcodes
 always goes stale.
 
 Every test is **offline**: a local fake server or a stubbed fetch, no key, no network, and no contact with the host
-process.
+process. `npm run test:offline` enforces that claim: it isolates `DSH_HOME`/`TMPDIR`, clears proxy variables, and
+preloads `scripts/offline-network-guard.mjs` through `NODE_OPTIONS` so child test processes inherit it; loopback and
+Unix sockets stay allowed while every other `net`/`tls`/`http`/`https`/`fetch`/`dns` call fails with
+`ERR_OFFLINE_NETWORK_BLOCKED` before a socket or resolver is touched. Set `DSH_OFFLINE_GUARD=0` only for debugging.
 
 `npm run perf:smoke` is a separate offline performance validation (fixed seed, temporary `DSH_HOME`, injected fake
 backends); its metrics, exclusions, and baseline are documented in
