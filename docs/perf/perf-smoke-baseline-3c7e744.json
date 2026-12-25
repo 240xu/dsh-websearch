@@ -1,0 +1,362 @@
+{
+  "schema": "dsh-websearch/perf-smoke@1",
+  "ok": true,
+  "generatedAt": "2026-12-25T15:19:43.547Z",
+  "environment": {
+    "packageVersion": "2.46.1",
+    "revision": "3c7e744",
+    "node": "v24.22.3",
+    "platform": "linux",
+    "arch": "x64",
+    "cpuCount": 8,
+    "cpuModel": "Intel(R) Core(TM) i5-8365U CPU @ 1.60GHz",
+    "seed": 20261225,
+    "sampleCount": 5
+  },
+  "settings": {
+    "describeCalls": {
+      "afterFirstReady": 1,
+      "after5000AvailableReads": 1,
+      "after3000ReadyReads": 1,
+      "afterUnrelatedSettingsEvent": 1,
+      "afterOwnSettingsUpdate": 2,
+      "afterPostInvalidationReads": 2
+    },
+    "available1000": {
+      "samples": 5,
+      "iterationsPerSample": 1000,
+      "totalIterations": 5000,
+      "rawSamplesMs": [
+        0.876,
+        0.427,
+        0.246,
+        0.203,
+        1.556
+      ],
+      "totalMs": 3.309,
+      "meanMs": 0.6618,
+      "medianMs": 0.4274,
+      "minMs": 0.2032,
+      "maxMs": 1.5562,
+      "meanPerOpMs": 0.000662
+    },
+    "ready1000": {
+      "samples": 3,
+      "iterationsPerSample": 1000,
+      "totalIterations": 3000,
+      "rawSamplesMs": [
+        1.121,
+        1.143,
+        0.955
+      ],
+      "totalMs": 3.219,
+      "meanMs": 1.073,
+      "medianMs": 1.121,
+      "minMs": 0.9554,
+      "maxMs": 1.1426,
+      "meanPerOpMs": 0.001073
+    },
+    "resolveOptions1000": {
+      "samples": 3,
+      "iterationsPerSample": 1000,
+      "totalIterations": 3000,
+      "rawSamplesMs": [
+        72.22,
+        54.995,
+        66.523
+      ],
+      "totalMs": 193.738,
+      "meanMs": 64.5795,
+      "medianMs": 66.5226,
+      "minMs": 54.9954,
+      "maxMs": 72.2204,
+      "meanPerOpMs": 0.064579
+    },
+    "checks": {
+      "snapshotCached": true,
+      "unrelatedInvalidationIgnored": true,
+      "ownInvalidationApplied": true,
+      "resolveOptionsReusable": true
+    }
+  },
+  "cache": {
+    "workload": {
+      "writes": 20,
+      "maxEntries": 8,
+      "defaultCap": 200,
+      "ttlMs": 60000,
+      "hitReadsPerSample": 500,
+      "expiredReadsPerSample": 500
+    },
+    "write20UnderCap": {
+      "samples": 5,
+      "iterationsPerSample": 20,
+      "totalIterations": 100,
+      "rawSamplesMs": [
+        2.25,
+        1.598,
+        2.179,
+        1.992,
+        1.558
+      ],
+      "totalMs": 9.577,
+      "meanMs": 1.9154,
+      "medianMs": 1.9922,
+      "minMs": 1.5578,
+      "maxMs": 2.2502,
+      "meanPerOpMs": 0.095769
+    },
+    "entriesAfterWriteUnderCap": {
+      "samples": [
+        20,
+        20,
+        20,
+        20,
+        20
+      ],
+      "min": 20,
+      "max": 20
+    },
+    "entriesAfterWrite": {
+      "samples": [
+        8,
+        8,
+        8,
+        8,
+        8
+      ],
+      "min": 8,
+      "max": 8
+    },
+    "write20": {
+      "samples": 5,
+      "iterationsPerSample": 20,
+      "totalIterations": 100,
+      "rawSamplesMs": [
+        2.763,
+        1.972,
+        2.973,
+        2.206,
+        2.501
+      ],
+      "totalMs": 12.415,
+      "meanMs": 2.483,
+      "medianMs": 2.5012,
+      "minMs": 1.9715,
+      "maxMs": 2.973,
+      "meanPerOpMs": 0.12415
+    },
+    "hit500": {
+      "samples": 5,
+      "iterationsPerSample": 500,
+      "totalIterations": 2500,
+      "rawSamplesMs": [
+        10.494,
+        5.916,
+        7.506,
+        4.843,
+        5.487
+      ],
+      "totalMs": 34.246,
+      "meanMs": 6.8492,
+      "medianMs": 5.9164,
+      "minMs": 4.8427,
+      "maxMs": 10.494,
+      "meanPerOpMs": 0.013698
+    },
+    "expiredMiss500": {
+      "samples": 5,
+      "iterationsPerSample": 500,
+      "totalIterations": 2500,
+      "rawSamplesMs": [
+        5.39,
+        5.293,
+        6.609,
+        4.706,
+        4.562
+      ],
+      "totalMs": 26.56,
+      "meanMs": 5.312,
+      "medianMs": 5.2926,
+      "minMs": 4.562,
+      "maxMs": 6.6089,
+      "meanPerOpMs": 0.010624
+    },
+    "checks": {
+      "withinCap": true,
+      "evictedOldest": true,
+      "hitReturnsValue": true,
+      "expiredMisses": true
+    }
+  },
+  "history": {
+    "workload": {
+      "entries": 50,
+      "recordSamples": 3,
+      "listCallsPerSample": 50,
+      "lockCyclesPerSample": 100
+    },
+    "record50": {
+      "samples": 3,
+      "iterationsPerSample": 50,
+      "totalIterations": 150,
+      "rawSamplesMs": [
+        12.093,
+        11.629,
+        13.54
+      ],
+      "totalMs": 37.262,
+      "meanMs": 12.4208,
+      "medianMs": 12.0928,
+      "minMs": 11.6292,
+      "maxMs": 13.5404,
+      "meanPerOpMs": 0.248417
+    },
+    "list50x50": {
+      "samples": 5,
+      "iterationsPerSample": 50,
+      "totalIterations": 250,
+      "rawSamplesMs": [
+        2.799,
+        2.272,
+        2.148,
+        2.022,
+        2.526
+      ],
+      "totalMs": 11.767,
+      "meanMs": 2.3534,
+      "medianMs": 2.2717,
+      "minMs": 2.0218,
+      "maxMs": 2.7995,
+      "meanPerOpMs": 0.047068
+    },
+    "migrate50": {
+      "samples": 5,
+      "iterationsPerSample": 1,
+      "totalIterations": 5,
+      "rawSamplesMs": [
+        0.741,
+        0.383,
+        0.347,
+        0.729,
+        0.302
+      ],
+      "totalMs": 2.502,
+      "meanMs": 0.5005,
+      "medianMs": 0.3825,
+      "minMs": 0.3023,
+      "maxMs": 0.741,
+      "meanPerOpMs": 0.500472
+    },
+    "lockCycle100": {
+      "samples": 5,
+      "iterationsPerSample": 100,
+      "totalIterations": 500,
+      "rawSamplesMs": [
+        10.345,
+        13.603,
+        10.707,
+        9.84,
+        8.833
+      ],
+      "totalMs": 53.328,
+      "meanMs": 10.6656,
+      "medianMs": 10.3448,
+      "minMs": 8.8326,
+      "maxMs": 13.6029,
+      "meanPerOpMs": 0.106656
+    },
+    "checks": {
+      "writesReadBack": true,
+      "cappedAt50": true,
+      "newestFirst": true,
+      "migrationPreservesEntries": true,
+      "lockAcquireRelease": true
+    }
+  },
+  "provider": {
+    "workload": {
+      "backends": 16,
+      "maxResults": 8,
+      "concurrency": 6,
+      "samples": 12,
+      "query": "rust ownership rules"
+    },
+    "fanoutDedupe": {
+      "samples": 12,
+      "iterationsPerSample": 1,
+      "totalIterations": 12,
+      "rawSamplesMs": [
+        1.898,
+        2.521,
+        1.55,
+        2.367,
+        2.096,
+        1.612,
+        1.761,
+        1.449,
+        1.533,
+        1.293,
+        2.339,
+        1.545
+      ],
+      "totalMs": 21.963,
+      "meanMs": 1.8302,
+      "medianMs": 1.6864,
+      "minMs": 1.2928,
+      "maxMs": 2.5207,
+      "meanPerOpMs": 1.830235
+    },
+    "fanoutDedupeRerank": {
+      "samples": 12,
+      "iterationsPerSample": 1,
+      "totalIterations": 12,
+      "rawSamplesMs": [
+        1.913,
+        2.141,
+        2.559,
+        1.524,
+        1.327,
+        1.165,
+        1.102,
+        1.012,
+        1.981,
+        1.54,
+        1.565,
+        1.508
+      ],
+      "totalMs": 19.337,
+      "meanMs": 1.6114,
+      "medianMs": 1.5316,
+      "minMs": 1.0123,
+      "maxMs": 2.5593,
+      "meanPerOpMs": 1.611383
+    },
+    "checks": {
+      "allBackendsCalled": true,
+      "dedupedUrlsUnique": true,
+      "resultCapRespected": true,
+      "rerankChangesOrder": true,
+      "noNetwork": true
+    }
+  },
+  "client": {
+    "clientBundle": {
+      "bytes": 135738,
+      "gzipBytes": 35624,
+      "lines": 2309,
+      "maxBytes": 524288
+    },
+    "card": {
+      "cssBytes": 15105,
+      "backendRows": 16,
+      "serverBackendCount": 16,
+      "hasCardRootSelector": true
+    },
+    "checks": {
+      "bundleUnderCap": true,
+      "cardRowsMatchRegistry": true,
+      "stylesheetPresent": true
+    }
+  }
+}

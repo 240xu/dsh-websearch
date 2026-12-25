@@ -624,12 +624,16 @@ tests/
 node --test tests/*.test.js        # 单元 + 契约 + 路由 + 门禁
 node --test tests/up-health.test.mjs
 npm run test:coverage              # 覆盖率下限（lib/ 实测值）
+npm run perf:smoke                 # 离线本地热路径计时 + 结构性检查
 ```
 
 每个版本的用例数与结果记录在 `CHANGELOG.md` 与 `docs/releases/<version>.md`（由 `tests/docs-consistency.test.js` 校验版本一致），
 README 不再写死计数——写死的数字一定会过期。
 
 所有测试都是**离线**的：本地 fake server / stub fetch，不需要 Key、不需要网络、不接触宿主进程。
+
+`npm run perf:smoke` 是独立的离线性能验证（固定种子、临时 `DSH_HOME`、注入 fake 后端）；指标含义、排除项与基线见
+[docs/PERFORMANCE.md](https://github.com/240xu/dsh-websearch/blob/main/docs/PERFORMANCE.md)。
 
 ### 仅测试用的依赖
 

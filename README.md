@@ -675,6 +675,7 @@ tests/
 node --test tests/*.test.js        # unit + contract + routes + gates
 node --test tests/up-health.test.mjs
 npm run test:coverage              # coverage floors (measured for lib/)
+npm run perf:smoke                 # offline local hot-path timings + structural checks
 ```
 
 Each version's case count and result are recorded in `CHANGELOG.md` and `docs/releases/<version>.md` (the version match
@@ -683,6 +684,10 @@ always goes stale.
 
 Every test is **offline**: a local fake server or a stubbed fetch, no key, no network, and no contact with the host
 process.
+
+`npm run perf:smoke` is a separate offline performance validation (fixed seed, temporary `DSH_HOME`, injected fake
+backends); its metrics, exclusions, and baseline are documented in
+[docs/PERFORMANCE.md](https://github.com/240xu/dsh-websearch/blob/main/docs/PERFORMANCE.md).
 
 ### Test-only dependencies
 

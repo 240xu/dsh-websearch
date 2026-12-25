@@ -24,6 +24,7 @@ node --test tests/*.test.js                    # all green, ten consecutive runs
 npm run test:coverage                          # thresholds 90/77/82, exit 0
 bash g5/refresh.sh                             # both patches 48/48 files byte-identical
 node --test tests/docs-consistency.test.js     # version/count/table gates
+npm run perf:smoke                             # offline local hot-path validation (not a release gate; see PERFORMANCE.md)
 ```
 
 Run the ten repetitions only for a release, not for every commit.
