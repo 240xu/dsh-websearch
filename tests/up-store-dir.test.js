@@ -3,6 +3,7 @@
 // a relative ".dsh/cache/websearch" that silently disables cache/history.
 import assert from "node:assert/strict";
 import { resolveStoreDir } from "../lib/index.js";
+import { resolveStorePaths } from "../lib/store-paths.js";
 
 // 1. DSH_HOME always wins, verbatim.
 {
@@ -31,4 +32,28 @@ import { resolveStoreDir } from "../lib/index.js";
   assert.ok(!real.startsWith(".dsh"), "never a relative path");
 }
 
-console.log("store-dir.test.js: all 3 test groups passed");
+// 4. compatibility export stays the cache root; blank overrides, whitespace,
+//    tilde and normalization follow the shared resolver.
+{
+  assert.equal(
+    resolveStoreDir({ DSH_HOME: "   " }, "/fallback"),
+    "/fallback/.dsh/cache/websearch",
+    "a whitespace-only DSH_HOME must not become a relative or cwd store",
+  );
+  assert.equal(
+    resolveStoreDir({ DSH_HOME: "  /data/dsh/  " }, "/fallback"),
+    "/data/dsh/cache/websearch",
+    "DSH_HOME is trimmed and normalized",
+  );
+  assert.equal(
+    resolveStoreDir({ DSH_HOME: "~/custom-dsh" }, "/fallback"),
+    "/fallback/custom-dsh/cache/websearch",
+  );
+  assert.equal(
+    resolveStoreDir({ DSH_HOME: "/data/dsh" }, "/fallback"),
+    resolveStorePaths({ DSH_HOME: "/data/dsh" }, "/fallback").cacheRoot,
+    "resolveStoreDir remains the legacy cache root",
+  );
+}
+
+console.log("store-dir.test.js: all 4 test groups passed");

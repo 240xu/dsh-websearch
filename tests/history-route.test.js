@@ -17,6 +17,7 @@ import {
   toBackendObservability,
   HISTORY_MAX_ENTRIES,
 } from "../lib/history.js";
+import { resolveStorePaths } from "../lib/store-paths.js";
 
 const dirs = [];
 afterEach(() => {
@@ -24,9 +25,19 @@ afterEach(() => {
 });
 
 function store(options = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "dsh-history-"));
-  dirs.push(dir);
-  return { dir, store: createHistoryStore({ dir, ...options }) };
+  const home = mkdtempSync(join(tmpdir(), "dsh-history-"));
+  dirs.push(home);
+  const paths = resolveStorePaths({ DSH_HOME: home }, home);
+  return {
+    home,
+    paths,
+    dir: paths.historyDir,
+    store: createHistoryStore({
+      dir: paths.historyDir,
+      legacyFile: join(paths.cacheRoot, "history.json"),
+      ...options,
+    }),
+  };
 }
 
 function req({ method = "GET", host = "127.0.0.1:3080", headers = {} } = {}) {

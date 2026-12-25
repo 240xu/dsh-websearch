@@ -21,6 +21,7 @@ import { readFileSync } from "node:fs";
 import { createSearchCache } from "../lib/cache.js";
 import { createHistoryStore } from "../lib/history.js";
 import { resolveOptions } from "../lib/index.js";
+import { resolveStorePaths } from "../lib/store-paths.js";
 
 const CTX = { get: () => undefined };
 const realNow = Date.now;
@@ -133,16 +134,20 @@ test("cacheTtl: 0 stops the result cache, not the search history", async () => {
   // "No-store" is a promise about cached results. The history file is a separate
   // diagnostic store with its own switch (`historyEnabled`), so the two must be
   // asserted separately instead of being implied from one another.
-  const dir = mkdtempSync(path.join(tmpdir(), "wsc-hist-"));
-  const cache = createSearchCache({ dir: path.join(dir, "cache"), ttlMs: 0, maxEntries: 10 });
-  const history = createHistoryStore({ dir: path.join(dir, "history") });
+  const home = mkdtempSync(path.join(tmpdir(), "wsc-hist-"));
+  const paths = resolveStorePaths({ DSH_HOME: home }, home);
+  const cache = createSearchCache({ dir: paths.cacheDir, ttlMs: 0, maxEntries: 10 });
+  const history = createHistoryStore({
+    dir: paths.historyDir,
+    legacyFile: path.join(paths.cacheRoot, "history.json"),
+  });
   const { provider, calls } = providerWith(cache, { cacheTtlS: 0, historyEnabled: true }, history);
   await at(0, () => search(provider, "rust ownership rules"));
   await at(1000, () => search(provider, "rust ownership rules"));
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(calls(), 2, "the result cache is bypassed");
-  assert.equal(existsSync(path.join(dir, "cache")), false, "and writes nothing");
-  const recorded = readFileSync(path.join(dir, "history", "history.json"), "utf8");
+  assert.equal(existsSync(paths.cacheRoot), false, "and writes nothing under the cache root");
+  const recorded = readFileSync(paths.historyFile, "utf8");
   assert.equal(recorded.match(/rust ownership rules/g).length, 2, "history still records each search");
 });
 

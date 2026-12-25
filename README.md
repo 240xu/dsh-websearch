@@ -336,11 +336,12 @@ per account, so calls queue under that window rather than fail a search.
 
 - **Cache**: key = normalised query + filters + effective maxResults + ordered backend set + every result-shaping
   switch + tier/domain filters/host bound + each backend's baseURL/model/searchDepth; a hit inside the TTL issues no
-  backend request at all. Stored in `$DSH_HOME/cache/websearch/results/`, one JSON file per entry, written atomically
+  backend request at all. Stored in `<home>/cache/websearch/results/` (default `~/.dsh/cache/websearch/results/` when
+  `DSH_HOME` is unset), one JSON file per entry, written atomically
   with tmp + rename, capped at 200 entries evicted by oldest mtime, directory 0700 / files 0600, and every fs error is
   swallowed (a broken cache must not break search). The key carries `CACHE_SEMANTICS_VERSION`, so changing result
   semantics bumps it and old entries miss automatically. Clear with
-  `rm -rf $DSH_HOME/cache/websearch/results`.
+  `rm -rf <home>/cache/websearch/results`.
 - **Breaker**: the classic state machine deliberately omits half-open — expiry of the cooldown means Closed (the next
   real search is the probe), and a failure immediately reopens the window. **Fail-open fallback**: if every candidate
   backend is cooling, all of them are allowed through and the fan-out runs as usual — the breaker can only make a
@@ -348,9 +349,15 @@ per account, so calls queue under that window rather than fail a search.
   permission rejection (waiting is useless, a key is required).
 - **History**: `GET /api/websearch/history` → `{ ok, entries: [{query,time,resultCount,backendsOk,backendsTotal}], backends: [...] }`;
   `POST /api/websearch/history/clear` → `{ ok, cleared: true }`. Only that metadata is stored (no IP, no cookie, no
-  result URLs), it stays on this machine, and writes use tmp + rename; `clear()` and append share one serialised write
-  chain. Both routes sit behind the trust fence (loopback Host + same-site browser context; a headless read-only GET
-  is allowed).
+  result URLs), it stays on this machine, and it lives separately from the rebuildable cache at
+  `<home>/storages/websearch/history.json` (default `~/.dsh/storages/websearch/history.json` when `DSH_HOME` is unset;
+  directory 0700 / file 0600, written atomically with tmp + rename). Appends,
+  clears and migration serialize through one in-process write chain and a cross-process `mkdir` lock directory with a
+  wait timeout and stale-lock recovery; `clear()` removes both new and legacy files. On first use, an existing legacy
+  `<home>/cache/websearch/history.json` migrates atomically into the durable location (same-filesystem rename, or a
+  verified temp-file copy); a failed migration keeps the old file and every store failure stays best-effort and is
+  reported to the host logger without breaking search. Both routes sit behind the trust fence (loopback Host +
+  same-site browser context; a headless read-only GET is allowed).
 
 ### Research depth
 
@@ -515,8 +522,10 @@ Read-only, and not a Config field.)
 - The whole Config tree is marked `meta.volatile`, which is what lets 0.2.0 SettingsForms generate the complete form;
   the form copy comes from each field's `meta.description`.
 - `engines.node >= 20.3` (needs `AbortSignal.any`; Node 18 and 20.0–20.2 throw a `TypeError` on the first search).
-- The cache and history directories fall back to `os.homedir()` rather than `process.env.HOME` (on Windows `HOME` is
-  usually unset and the path would silently become relative).
+- Store paths follow the host home-path precedence: explicit configured home > non-blank (trimmed) `DSH_HOME` >
+  `os.homedir()/.dsh`. Blank or whitespace-only overrides are ignored, supported `~` / `~/` / `~\` prefixes expand
+  against the OS home, and the result is normalized to an absolute path; `process.env.HOME` is not consulted (on
+  Windows `HOME` is usually unset and the path would silently become relative).
 
 ## Choosing backends that work from your egress
 
@@ -598,6 +607,7 @@ lib/
   inspect-api.js           # POST /api/unified-search/mcp-inspect: tool list + derived field mapping
   health.js                # read-only GET /api/unified-search/health (no probing, no credentials)
   history.js               # append-only ring + GET /api/websearch/history + POST /api/websearch/history/clear
+  store-paths.js           # host-compatible DSH home and cache/history path resolution
   trust.js                 # request trust fence (host admission when present, structural replica otherwise)
   cache.js                 # disk cache (keying, TTL, ring, atomic write)
   breaker.js               # per-backend circuit breaker (pure functions)

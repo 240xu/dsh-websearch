@@ -293,16 +293,21 @@ bundle patch 把 `searchProvider` 钉成 `unified`，所以官方的 `deepseek-o
 | `historyEnabled` | true | 搜索历史开关（环形 50 条、新在前） |
 
 - **缓存**：键 = 整形后查询 + filters + 生效 maxResults + 有序后端集合 + 所有结果整形开关 + 档位/域名过滤/宿主上限 +
-  后端 baseURL/model/searchDepth；TTL 内命中不发任何后端请求。存储 `$DSH_HOME/cache/websearch/results/`，单条目一个 JSON 文件，
+  后端 baseURL/model/searchDepth；TTL 内命中不发任何后端请求。存储 `<home>/cache/websearch/results/`（未设
+  `DSH_HOME` 时为 `~/.dsh/cache/websearch/results/`），单条目一个 JSON 文件，
   tmp+rename 原子写，上限 200 条按 mtime 最旧淘汰，目录 0700 / 文件 0600，任何 fs 错误都被吞掉（缓存坏了不影响搜索）。
-  键带 `CACHE_SEMANTICS_VERSION`，修改结果语义时升版让旧条目自动 miss。清理：`rm -rf $DSH_HOME/cache/websearch/results`。
+  键带 `CACHE_SEMANTICS_VERSION`，修改结果语义时升版让旧条目自动 miss。清理：`rm -rf <home>/cache/websearch/results`。
 - **熔断**：经典状态机刻意省略半开态——冷却到期即视为 Closed（下一次真实搜索就是探测），失败则立即重新开窗；
   **fail-open 兜底**：若所有候选后端都在冷却，则全部放行照常扇出——熔断器只会让搜索更快，不会让它更差。
   分类区分 quota/限流（可等待）与 keyless 权限拒绝（等待无用，必须加 Key）。
 - **历史**：`GET /api/websearch/history` → `{ ok, entries: [{query,time,resultCount,backendsOk,backendsTotal}], backends: [...] }`；
   `POST /api/websearch/history/clear` → `{ ok, cleared: true }`。只存上述元数据（无 IP、无 cookie、无结果 URL），
-  本机存储不出网，写前 tmp+rename 原子替换，`clear()` 与 append 共用同一条串行写链。两条路由都在信任围栏之后
-  （回环 Host + 同站浏览器上下文；无头 curl 的只读 GET 放行）。
+  本机存储不出网，与可重建的缓存分开存放在 `<home>/storages/websearch/history.json`（未设 `DSH_HOME` 时为
+  `~/.dsh/storages/websearch/history.json`；目录 0700 / 文件 0600，tmp+rename 原子替换）。追加、清空与迁移经同一
+  进程内串行写链和跨进程 `mkdir` 锁目录（带等待超时与陈旧锁回收）互斥；
+  `clear()` 同时删除新位置与旧位置文件。首次使用时，旧位置 `<home>/cache/websearch/history.json` 会原子迁移到持久位置
+  （同文件系统优先 rename，否则写临时文件并校验后替换）；迁移失败保留旧文件，所有存储失败都尽力而为并上报宿主日志，
+  不影响搜索。两条路由都在信任围栏之后（回环 Host + 同站浏览器上下文；无头 curl 的只读 GET 放行）。
 
 ### 研究深度
 
@@ -472,7 +477,9 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 
 - Config 整棵树标记 `meta.volatile`，0.2.0 SettingsForms 才能生成完整表单；表单文案来自每个字段的 `meta.description`。
 - `engines.node >= 20.3`（`AbortSignal.any` 需求，Node 18/20.0–20.2 首次搜索即 `TypeError`）。
-- 缓存/历史目录用 `os.homedir()` 兜底而非 `process.env.HOME`（Windows 上 HOME 通常未设，会静默变成相对路径）。
+- 存储路径遵循宿主 home 解析优先级：显式 configured home > 非空（trim 后）`DSH_HOME` > `os.homedir()/.dsh`。
+  空白/纯空白覆盖视为未设置，支持 `~` / `~/` / `~\` 前缀按系统 home 展开，结果归一化为绝对路径；不读取
+  `process.env.HOME`（Windows 上 HOME 通常未设，会静默变成相对路径）。
 
 ## 选可用的后端
 
@@ -549,6 +556,7 @@ lib/
   inspect-api.js  # POST /api/unified-search/mcp-inspect：工具列表 + 推导字段映射
   health.js  # 只读 GET /api/unified-search/health（不探测、不碰凭证）
   history.js  # 只追加的环形 + GET /api/websearch/history + POST /api/websearch/history/clear
+  store-paths.js  # 宿主兼容的 DSH home 与缓存/历史路径解析
   trust.js  # 请求信任围栏（有宿主准入就用它，否则用结构复刻）
   cache.js  # 磁盘缓存（键、TTL、环形、原子写）
   breaker.js  # 每后端熔断器（纯函数）
