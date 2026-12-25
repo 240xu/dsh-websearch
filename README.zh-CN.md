@@ -481,6 +481,17 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
   空白/纯空白覆盖视为未设置，支持 `~` / `~/` / `~\` 前缀按系统 home 展开，结果归一化为绝对路径；不读取
   `process.env.HOME`（Windows 上 HOME 通常未设，会静默变成相对路径）。
 
+### 已验证 DSH 宿主与能力矩阵
+
+声明范围：`engines.dsh = >=0.2.0 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0`（覆盖 0.2.x、0.3.x 稳定版与 0.3.0 预发布线；
+peerDependencies 保持 `*` 不收紧）。
+
+| 宿主 | 已验证宿主面 | 核心搜索 | 设置 | 可选服务 |
+|---|---|---|---|---|
+| DSH 0.2.x（`installSection` 设置服务） | 旧版设置安装 | 注册 `unified` provider | 旧版 section 安装与实时配置源 | 缺少凭证、MCP、skills、systemPrompt、webServer 或 fetch seam 时仅局部降级 |
+| DSH 0.2.x（`describe`/`mutate` 设置服务） | 受围栏保护的 HTTP 设置桥 | 注册 `unified` provider | 缓存 `describe()` 快照，并在 `settings/document-updated` 时刷新 | 缺少凭证、MCP manager、skills、system prompt、webServer 或 `registerFetchProvider` 不会阻止搜索或路由注册 |
+| DSH 0.3.x（含 `0.3.0-rc.3`） | 同上服务面，客户端 `connection` 变为可选 | 注册 `unified` provider | 受围栏保护的 HTTP 设置桥；slot 存在时渲染 `settings.section` / `settings.section.icon` | 缺少 `connection`、`settingsScope`、locale、slot 或凭证面时只降级对应区域；`remote.credentials` 仍为 0.2.x 声明 |
+
 ## 选可用的后端
 
 聚合器的价值取决于「至少一个后端真的能返回」。**同一个后端在不同出口下结果完全不同**，而默认开启的四个免 Key 后端

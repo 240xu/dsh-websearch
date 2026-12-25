@@ -183,8 +183,8 @@ test("client.js issue #8: credential save path is actually usable on DSH 0.2.x",
 
   // 1. Namespace declared in inject (matches the official settings-models plugin).
   assert.ok(
-    src.includes('const inject = ["slots", "locale", "connection", "remote", "remote.credentials"];'),
-    "inject must declare remote.credentials (issue #8 root cause)",
+    src.includes('const inject = ["slots", "locale", "remote", "remote.credentials"];'),
+    "inject must declare remote.credentials and must not require connection",
   );
 
   // 2. Both read and write guard the property access (no naked throw).
