@@ -17,7 +17,7 @@ import { join } from "node:path";
 
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), "websearch-host-compat-"));
 
-const { apply, resolveOptions } = await import("../lib/index.js");
+const { apply, resolveOptions, resolveHostMcpServer } = await import("../lib/index.js");
 
 const CONFIG = { enableExa: true, enableParallel: true, numResults: 5 };
 
@@ -220,10 +220,13 @@ test("credential lookups fall back to the launch environment when optional servi
 });
 
 test("an unreadable MCP connector service degrades custom server-backend declarations", async () => {
+  const warnings = [];
   let provider;
+  const secret = "sk-live-MCP_SECRET_1234567890";
   const ctx = baseCtx({
+    logger: { warn: (line) => warnings.push(String(line)) },
     get(name) {
-      if (name === "mcpManager") throw new Error('cannot get property "mcpManager" without inject');
+      if (name === "mcpManager") throw new Error(`${secret} cannot get property "mcpManager" without inject`);
       return undefined;
     },
     web: {
@@ -237,6 +240,9 @@ test("an unreadable MCP connector service degrades custom server-backend declara
   assert.equal(await provider.ready(), true);
   const options = resolveOptions(ctx, config);
   assert.ok(options.customBackendErrors.some((error) => /not readable from this plugin/.test(error)));
+  assert.ok(warnings.some((line) => line.includes("[websearch:dsh-compat]") && line.includes("mcpManager")),
+    `expected an mcpManager diagnostic, got ${JSON.stringify(warnings)}`);
+  assert.ok(!warnings.join("\n").includes(secret), "raw host error text must never be logged");
 });
 
 test("throwing optional settings/skills/systemPrompt services do not block search or route registration", () => {
@@ -408,6 +414,258 @@ test("resolveOptions is reused while the live settings snapshot is unchanged", a
   await provider.ready();
   provider.available();
   assert.equal(configReads, afterFirst, "resolveOptions must be reused until the settings snapshot changes");
+});
+
+test("optional capability callback failures are logged without leaking error text", () => {
+  const warnings = [];
+  const secret = "sk-live-OPTIONAL_SECRET_1234567890";
+  const ctx = baseCtx({
+    logger: { warn: (line) => warnings.push(String(line)) },
+    inject(deps, callback) {
+      if (deps.includes("skills")) {
+        callback({ skills: { register() { throw new Error(`${secret} skill registry rejected`); } } });
+      }
+      if (deps.includes("systemPrompt")) {
+        callback({
+          systemPrompt: {
+            section() { throw new Error(`${secret} prompt registry rejected`); },
+            getSectionOrder: () => 2000,
+          },
+        });
+      }
+      return () => {};
+    },
+  });
+  assert.doesNotThrow(() => apply(ctx, {}));
+  assert.ok(warnings.some((line) => line.includes("[websearch:dsh-compat]") && line.includes("skills")),
+    `expected a skills diagnostic, got ${JSON.stringify(warnings)}`);
+  assert.ok(warnings.some((line) => line.includes("systemPrompt")),
+    `expected a systemPrompt diagnostic, got ${JSON.stringify(warnings)}`);
+  assert.ok(!warnings.join("\n").includes(secret), "raw error text must never be logged");
+});
+
+test("fetch seam failures are logged to ctx.logger.warn without leaking error text", () => {
+  for (const mode of ["throws", "getter"]) {
+    const warnings = [];
+    const ws = webServer();
+    const secret = `sk-live-FETCH_SECRET_${mode}_1234567890`;
+    let provider;
+    const web = { registerSearchProvider: (registered) => { provider = registered; } };
+    if (mode === "throws") {
+      web.registerFetchProvider = () => { throw new Error(`${secret} fetch seam rejected`); };
+    } else {
+      Object.defineProperty(web, "registerFetchProvider", {
+        get() { throw new Error(`${secret} fetch seam unavailable`); },
+      });
+    }
+    const ctx = baseCtx({
+      logger: { warn: (line) => warnings.push(String(line)) },
+      inject(deps, callback) {
+        if (deps.includes("webServer")) callback({ webServer: ws, effect: ctx.effect });
+        return () => {};
+      },
+      web,
+    });
+    assert.doesNotThrow(() => apply(ctx, CONFIG), mode);
+    assert.ok(provider, `${mode}: search provider registered`);
+    assert.equal(ws.routes.size, 5, `${mode}: settings routes still registered`);
+    assert.ok(warnings.some((line) => line.includes("[websearch:dsh-compat]") && line.includes("registerFetchProvider")),
+      `${mode}: expected a fetch-seam diagnostic, got ${JSON.stringify(warnings)}`);
+    assert.ok(!warnings.join("\n").includes(secret), `${mode}: raw error text must never be logged`);
+  }
+});
+
+test("credential failures log through ctx.get('logger') and never echo credential values", async () => {
+  const ENV = "DSH_LOG_COMPAT_BRAVE";
+  const previous = process.env[ENV];
+  process.env[ENV] = "env-secret-value-1234567890";
+  try {
+    const warnings = [];
+    const secret = "sk-live-CRED_SECRET_1234567890";
+    const logger = { warn: (line) => warnings.push(String(line)) };
+    const ctx = {
+      get(name) {
+        if (name === "logger") return logger;
+        if (name === "credentials") {
+          return { resolve: async () => { throw new Error(`${secret} store unreadable`); } };
+        }
+        return undefined;
+      },
+    };
+    const options = resolveOptions(ctx, { enableBrave: true, braveApiKeyEnv: ENV });
+    assert.equal(await options.backends.brave.resolveApiKey(), "env-secret-value-1234567890");
+    assert.ok(warnings.some((line) => line.includes("[websearch:dsh-compat]") && line.includes("credentials")),
+      `expected a credentials diagnostic via ctx.get(logger), got ${JSON.stringify(warnings)}`);
+    assert.ok(!warnings.join("\n").includes(secret), "raw error text must never be logged");
+    assert.ok(!warnings.join("\n").includes("env-secret-value-1234567890"),
+      "resolved credential values must never be logged");
+
+    const lookupWarnings = [];
+    const throwingCtx = {
+      logger: { warn: (line) => lookupWarnings.push(String(line)) },
+      get() { throw new Error(`${secret} cannot get property without inject`); },
+    };
+    const fallback = resolveOptions(throwingCtx, { enableBrave: true, braveApiKeyEnv: ENV });
+    assert.equal(await fallback.backends.brave.resolveApiKey(), "env-secret-value-1234567890");
+    assert.ok(lookupWarnings.some((line) => line.includes("credentials")),
+      `expected a credentials lookup diagnostic, got ${JSON.stringify(lookupWarnings)}`);
+    assert.ok(lookupWarnings.some((line) => line.includes("launchEnvironment")),
+      `expected a launchEnvironment diagnostic, got ${JSON.stringify(lookupWarnings)}`);
+    assert.ok(!lookupWarnings.join("\n").includes(secret), "raw error text must never be logged");
+  } finally {
+    if (previous === undefined) delete process.env[ENV];
+    else process.env[ENV] = previous;
+  }
+});
+
+test("settings and prompt fallback failures are reported to ctx.logger.warn", async () => {
+  const warnings = [];
+  const secret = "sk-live-SETTINGS_SECRET_1234567890";
+  let section;
+  let provider;
+  const settings = {
+    installSection() { throw new Error(`${secret} legacy hook rejected`); },
+    describe() { throw new Error(`${secret} describe unavailable`); },
+    mutate: async () => {},
+  };
+  const ctx = baseCtx({
+    logger: { warn: (line) => warnings.push(String(line)) },
+    on() { throw new Error(`${secret} events unavailable`); },
+    inject(deps, callback) {
+      if (deps.includes("settings")) callback({ settings });
+      if (deps.includes("systemPrompt")) {
+        callback({
+          systemPrompt: {
+            section: (registered) => { section = registered; return () => {}; },
+            getSectionOrder() { throw new Error(`${secret} unknown order`); },
+          },
+        });
+      }
+      return () => {};
+    },
+    web: {
+      registerSearchProvider: (registered) => { provider = registered; },
+      registerFetchProvider() {},
+    },
+  });
+  assert.doesNotThrow(() => apply(ctx, {}));
+  assert.ok(provider);
+  assert.equal(provider.available(), true, "fallback config keeps the provider usable");
+  assert.ok(section);
+  assert.equal(section.order, 2050);
+  for (const phase of ["settings.installSection", "settings.describe", "settings/document-updated", "systemPrompt.getSectionOrder"]) {
+    assert.ok(warnings.some((line) => line.includes(phase)),
+      `expected ${phase} diagnostic, got ${JSON.stringify(warnings)}`);
+  }
+  assert.ok(!warnings.join("\n").includes(secret), "raw error text must never be logged");
+});
+
+test("a failing route connection lookup is diagnosed once without breaking the settings route", async () => {
+  const warnings = [];
+  const ws = webServer();
+  const settings = {
+    writable: true,
+    describe: () => [{ ns: "dsh-websearch", value: { numResults: 7 }, base: {}, user: {}, revision: 1 }],
+    mutate: async () => {},
+  };
+  const ctx = baseCtx({
+    logger: { warn: (line) => warnings.push(String(line)) },
+    get() { throw new Error("sk-live-CONN_SECRET_1234567890 connection isolated"); },
+    inject(deps, callback) {
+      if (deps.includes("settings")) callback({ settings });
+      if (deps.includes("webServer")) callback({ webServer: ws, effect: (fn) => fn() });
+      return () => {};
+    },
+  });
+  apply(ctx, {});
+  const route = ws.routes.get("/api/unified-search/settings");
+  assert.ok(route);
+  const first = await getSettings(route.handler);
+  const second = await getSettings(route.handler);
+  assert.equal(first.code, 200, "the structural fence keeps the route usable");
+  assert.equal(second.code, 200);
+  assert.equal(warnings.filter((line) => line.includes("connection")).length, 1, "one diagnostic per apply");
+  assert.ok(!warnings.join("\n").includes("sk-live-CONN_SECRET"), "raw error text must never be logged");
+});
+
+test("the MCP connector list hint failure stays diagnostic-only", () => {
+  const warnings = [];
+  const secret = "sk-live-MCP_HINT_SECRET_1234567890";
+  const ctx = baseCtx({
+    logger: { warn: (line) => warnings.push(String(line)) },
+    get(name) {
+      if (name !== "mcpManager") return undefined;
+      return {
+        config: { servers: { get: () => ({ other: { transport: "streamable-http", url: "https://mcp.example.com/mcp" } }) } },
+        list() { throw new Error(`${secret} list broken`); },
+      };
+    },
+  });
+  const outcome = resolveHostMcpServer(ctx, "missing");
+  assert.equal(outcome.ok, false);
+  assert.match(String(outcome.error), /configured: other/);
+  assert.ok(warnings.some((line) => line.includes("[websearch:dsh-compat]") && line.includes("mcpManager")),
+    `expected an mcpManager diagnostic, got ${JSON.stringify(warnings)}`);
+  assert.ok(!warnings.join("\n").includes(secret), "raw error text must never be logged");
+});
+
+test("a missing or throwing logger never breaks the main flow and falls back to console.warn", async () => {
+  const originalWarn = console.warn;
+  const consoleLines = [];
+  console.warn = (line) => { consoleLines.push(String(line)); };
+  const ENV = "DSH_LOG_COMPAT_FALLBACK";
+  const previous = process.env[ENV];
+  process.env[ENV] = "env-fallback-secret-value";
+  try {
+    const secret = "sk-live-LOGGER_SECRET_1234567890";
+    const brokenLogger = {
+      logger: { warn() { throw new Error(`${secret} logger broken`); } },
+      get(name) {
+        if (name === "credentials") {
+          return { resolve: async () => { throw new Error(`${secret} store unreadable`); } };
+        }
+        return undefined;
+      },
+    };
+    const options = resolveOptions(brokenLogger, { enableBrave: true, braveApiKeyEnv: ENV });
+    assert.equal(await options.backends.brave.resolveApiKey(), "env-fallback-secret-value");
+    assert.ok(consoleLines.some((line) => line.includes("[websearch:dsh-compat]") && line.includes("credentials")),
+      `expected a console fallback diagnostic, got ${JSON.stringify(consoleLines)}`);
+    assert.ok(!consoleLines.join("\n").includes(secret), "raw error text must never be logged");
+    assert.ok(!consoleLines.join("\n").includes("env-fallback-secret-value"),
+      "resolved credential values must never be logged");
+
+    const plainCtx = {
+      get(name) {
+        if (name === "credentials") {
+          return { resolve: async () => { throw new Error(`${secret} store unreadable`); } };
+        }
+        return undefined;
+      },
+    };
+    const plain = resolveOptions(plainCtx, { enableBrave: true, braveApiKeyEnv: ENV });
+    assert.equal(await plain.backends.brave.resolveApiKey(), "env-fallback-secret-value");
+
+    const ws = webServer();
+    let provider;
+    assert.doesNotThrow(() => apply(baseCtx({
+      logger: { warn() { throw new Error("logger broken"); } },
+      inject(deps, callback) {
+        if (deps.includes("webServer")) callback({ webServer: ws, effect: (fn) => fn() });
+        return () => {};
+      },
+      web: {
+        registerSearchProvider: (registered) => { provider = registered; },
+        registerFetchProvider: () => { throw new Error(`${secret} fetch rejected`); },
+      },
+    }), {}));
+    assert.ok(provider);
+    assert.equal(ws.routes.size, 5);
+  } finally {
+    console.warn = originalWarn;
+    if (previous === undefined) delete process.env[ENV];
+    else process.env[ENV] = previous;
+  }
 });
 
 test("package.json declares engines.dsh, keeps peers open, and scopes coverage to lib", () => {
