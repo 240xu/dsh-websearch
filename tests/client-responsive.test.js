@@ -125,6 +125,121 @@ function declarationsOf(rule) {
   return rule.declarations.split(";").map((part) => part.trim()).filter(Boolean);
 }
 
+/** Split a comma-separated selector list without breaking :has()/attribute commas. */
+function splitSelectorList(selectors) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < selectors.length; index += 1) {
+    const char = selectors[index];
+    if (char === "(" || char === "[") depth += 1;
+    else if (char === ")" || char === "]") depth -= 1;
+    else if (char === "," && depth === 0) {
+      parts.push(selectors.slice(start, index).trim());
+      start = index + 1;
+    }
+  }
+  parts.push(selectors.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+/** Compare two [id, class, element] specificity tuples. */
+function compareSpecificity(left, right) {
+  for (let index = 0; index < 3; index += 1) {
+    if (left[index] !== right[index]) return left[index] - right[index];
+  }
+  return 0;
+}
+
+/** Compute [id, class, element] specificity for one complex selector. */
+function specificity(selector) {
+  let ids = 0;
+  let classes = 0;
+  let elements = 0;
+  let index = 0;
+  const readIdentifier = () => {
+    while (index < selector.length && /[a-zA-Z0-9_-]/.test(selector[index])) index += 1;
+  };
+  const readBalanced = (open, close) => {
+    let depth = 0;
+    const start = index;
+    while (index < selector.length) {
+      if (selector[index] === open) depth += 1;
+      else if (selector[index] === close) {
+        depth -= 1;
+        if (depth === 0) {
+          index += 1;
+          return selector.slice(start + 1, index - 1);
+        }
+      }
+      index += 1;
+    }
+    return selector.slice(start + 1);
+  };
+  while (index < selector.length) {
+    const char = selector[index];
+    if (/\s|>|\+|~/.test(char) || char === "*") {
+      index += 1;
+      continue;
+    }
+    if (char === "#") {
+      ids += 1;
+      index += 1;
+      readIdentifier();
+      continue;
+    }
+    if (char === ".") {
+      classes += 1;
+      index += 1;
+      readIdentifier();
+      continue;
+    }
+    if (char === "[") {
+      classes += 1;
+      readBalanced("[", "]");
+      continue;
+    }
+    if (char === ":") {
+      if (selector[index + 1] === ":") {
+        elements += 1;
+        index += 2;
+        readIdentifier();
+        if (selector[index] === "(") readBalanced("(", ")");
+        continue;
+      }
+      index += 1;
+      const nameStart = index;
+      readIdentifier();
+      const name = selector.slice(nameStart, index);
+      if (selector[index] === "(") {
+        const inner = readBalanced("(", ")");
+        if (name === "where") {
+          // :where() contributes no specificity.
+        } else if (["is", "not", "has", "matches", "any"].includes(name)) {
+          const innerMax = splitSelectorList(inner)
+            .map((item) => specificity(item))
+            .reduce((best, current) => (compareSpecificity(current, best) > 0 ? current : best), [0, 0, 0]);
+          ids += innerMax[0];
+          classes += innerMax[1];
+          elements += innerMax[2];
+        } else {
+          classes += 1;
+        }
+      } else {
+        classes += 1;
+      }
+      continue;
+    }
+    if (/[a-zA-Z]/.test(char)) {
+      elements += 1;
+      readIdentifier();
+      continue;
+    }
+    index += 1;
+  }
+  return [ids, classes, elements];
+}
+
 test("the card is a shrinkable inline-size container with a single-column container fallback", () => {
   const css = captureCss();
   const card = baseRule(css, ".wsc-card").declarations;
@@ -304,6 +419,49 @@ test("forced-colors and increased-contrast modes keep controls visible with syst
   assert.ok(contrast.length > 0, "a prefers-contrast media block exists");
   for (const rule of contrast) {
     assert.doesNotMatch(rule.declarations, /#[0-9a-f]{3,8}\b|\brgba?\(/i);
+  }
+});
+
+test("forced-colors focus outlines outrank the base focus-ring suppression", () => {
+  const css = captureCss();
+  const rules = parseRules(css);
+  const order = new Map(rules.map((rule, index) => [rule, index]));
+  const isForced = (rule) => rule.contexts.some((context) => /^@media\s*\(forced-colors:\s*active\)/.test(context));
+  const forced = rules.filter(isForced);
+  assert.ok(forced.length > 0, "a forced-colors media block exists");
+  const requiredTargets = [
+    ".wsc-toggle:has(input:focus-visible)",
+    ".wsc-toggle input:focus-visible",
+    ".wsc-toggle:focus-within",
+    ".wsc-slider:has(.wsc-sliderInput:focus-visible)",
+    ".wsc-slider:focus-within",
+    ".wsc-btn:focus-visible",
+    ".wsc-link:focus-visible",
+    ".wsc-input:focus-visible",
+    ".wsc-keyInput:focus-visible",
+    ".wsc-sliderLabel:focus-visible",
+  ];
+  for (const target of requiredTargets) {
+    const forcedMatches = forced.filter((rule) =>
+      splitSelectorList(rule.selectors).includes(target)
+      && declarationsOf(rule).some((declaration) => /^outline\s*:\s*2px\s+solid\s+Highlight$/i.test(declaration))
+      && declarationsOf(rule).some((declaration) => /^outline-offset\s*:\s*2px$/i.test(declaration)));
+    assert.ok(forcedMatches.length > 0, `forced-colors must give ${target} an explicit 2px solid Highlight outline`);
+    const baseMatches = rules.filter((rule) => !isForced(rule)
+      && splitSelectorList(rule.selectors).includes(target)
+      && declarationsOf(rule).some((declaration) => /^outline\s*:/i.test(declaration)));
+    for (const baseRule of baseMatches) {
+      const baseSpecificity = specificity(splitSelectorList(baseRule.selectors).find((selector) => selector === target));
+      const wins = forcedMatches.some((forcedRule) => {
+        const forcedSpecificity = specificity(splitSelectorList(forcedRule.selectors).find((selector) => selector === target));
+        const comparison = compareSpecificity(forcedSpecificity, baseSpecificity);
+        return comparison > 0 || (comparison === 0 && order.get(forcedRule) > order.get(baseRule));
+      });
+      assert.ok(
+        wins,
+        `forced-colors outline for ${target} must beat ${baseRule.selectors} by specificity or source order`,
+      );
+    }
   }
 });
 
