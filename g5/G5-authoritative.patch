@@ -2343,10 +2343,10 @@ index 88dc8c3..f8457f7 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..009036c 100644
+index 783cbe6..e89f2ec 100644
 --- a/lib/client.js
 +++ b/lib/client.js
-@@ -8,11 +8,25 @@ window.__ModuleLoader__.load({
+@@ -8,36 +8,95 @@ window.__ModuleLoader__.load({
  		let react = require("react");
  
  		const NS = "websearch.settings";
@@ -2369,11 +2369,18 @@ index 783cbe6..009036c 100644
  		/** Backend metadata: id, default credential env ref, label. */
  		const BACKENDS = [
 -			{ id: "exa", keyEnv: null, label: "Exa (MCP, 免费)" },
-+			{ id: "exa", keyEnv: "EXA_API_KEY", optionalKey: true, label: "Exa (MCP, 免 Key · 可选 Key 提额)" },
- 			{ id: "parallel", keyEnv: null, label: "Parallel (MCP, 免费)" },
- 			{ id: "ddg", keyEnv: null, label: "DuckDuckGo (HTML)" },
- 			{ id: "searxng", keyEnv: "SEARXNG_API_KEY", optionalKey: true, label: "SearXNG (元搜索)" },
-@@ -23,21 +37,66 @@ window.__ModuleLoader__.load({
+-			{ id: "parallel", keyEnv: null, label: "Parallel (MCP, 免费)" },
+-			{ id: "ddg", keyEnv: null, label: "DuckDuckGo (HTML)" },
+-			{ id: "searxng", keyEnv: "SEARXNG_API_KEY", optionalKey: true, label: "SearXNG (元搜索)" },
++			{ id: "exa", keyEnv: "EXA_API_KEY", optionalKey: true, note: "backendExaNote", label: "Exa (MCP, 免 Key · 可选 Key 提额)" },
++			{ id: "parallel", keyEnv: null, note: "backendParallelNote", label: "Parallel (MCP, 免费)" },
++			{ id: "ddg", keyEnv: null, note: "backendDdgNote", label: "DuckDuckGo (HTML)" },
++			{ id: "searxng", keyEnv: "SEARXNG_API_KEY", optionalKey: true, note: "backendSearxngNote", label: "SearXNG (元搜索)" },
+ 			{ id: "brave", keyEnv: "BRAVE_API_KEY", label: "Brave Search" },
+-			{ id: "tavily", keyEnv: "TAVILY_API_KEY", label: "Tavily (AI)" },
++			{ id: "tavily", keyEnv: "TAVILY_API_KEY", note: "backendTavilyNote", label: "Tavily (AI)" },
+ 			{ id: "serper", keyEnv: "SERPER_API_KEY", label: "Serper.dev" },
+ 			{ id: "mojeek", keyEnv: "MOJEEK_API_KEY", label: "Mojeek" },
  			{ id: "deepseek", keyEnv: "DEEPSEEK_API_KEY", label: "DeepSeek" },
  			{ id: "anthropic", keyEnv: "ANTHROPIC_API_KEY", label: "Anthropic" },
  			{ id: "openai", keyEnv: "OPENAI_API_KEY", label: "OpenAI" },
@@ -2383,8 +2390,8 @@ index 783cbe6..009036c 100644
 +			// use" would imply zero cost / zero limits, while the hosted keyless
 +			// tier is rate limited and its exact ceiling is not published. They
 +			// still accept an optional key (OPTIONAL_KEYS) to raise limits.
-+			{ id: "firecrawl", keyEnv: "FIRECRAWL_API_KEY", optionalKey: true, metered: true, label: "Firecrawl (免 Key · 有额度 · 默认关)" },
-+			{ id: "tinyfish", keyEnv: "TINYFISH_API_KEY", optionalKey: true, metered: true, label: "TinyFish (免 Key · 30/分·50/日 · 默认关)" },
++			{ id: "firecrawl", keyEnv: "FIRECRAWL_API_KEY", optionalKey: true, metered: true, note: "backendFirecrawlNote", label: "Firecrawl (免 Key · 有额度 · 默认关)" },
++			{ id: "tinyfish", keyEnv: "TINYFISH_API_KEY", optionalKey: true, metered: true, note: "backendTinyfishNote", label: "TinyFish (免 Key · 30/分·50/日 · 默认关)" },
 +			{ id: "perplexity", keyEnv: "PERPLEXITY_API_KEY", label: "Perplexity Search" },
  		];
 -		const GLOBAL_FIELDS = ["numResults", "concurrency", "backendTimeoutMs"];
@@ -2443,7 +2450,7 @@ index 783cbe6..009036c 100644
  			brave: "https://api-dashboard.search.brave.com/app/keys",
  			tavily: "https://app.tavily.com/home",
  			serper: "https://serper.dev/api-key",
-@@ -45,18 +104,41 @@ window.__ModuleLoader__.load({
+@@ -45,18 +104,50 @@ window.__ModuleLoader__.load({
  			deepseek: "https://platform.deepseek.com/api_keys",
  			anthropic: "https://console.anthropic.com/settings/keys",
  			openai: "https://platform.openai.com/api-keys",
@@ -2452,26 +2459,36 @@ index 783cbe6..009036c 100644
  		};
  
  		const zh = {
-+			backendExa: "Exa (MCP, 免费)",
-+			backendParallel: "Parallel (MCP, 免费)",
-+			backendDdg: "DuckDuckGo (HTML)",
-+			backendSearxng: "SearXNG (元搜索)",
++			backendExa: "Exa",
++			backendExaNote: "MCP · 免费",
++			backendParallel: "Parallel",
++			backendParallelNote: "MCP · 免费",
++			backendDdg: "DDG",
++			backendDdgNote: "DuckDuckGo · HTML",
++			backendSearxng: "SearXNG",
++			backendSearxngNote: "元搜索",
 +			backendBrave: "Brave Search",
-+			backendTavily: "Tavily (AI)",
++			backendTavily: "Tavily",
++			backendTavilyNote: "AI",
 +			backendSerper: "Serper.dev",
 +			backendMojeek: "Mojeek",
 +			backendDeepseek: "DeepSeek",
 +			backendAnthropic: "Anthropic",
 +			backendOpenai: "OpenAI",
 +			backendArk: "火山方舟 Ark",
-+			backendFirecrawl: "Firecrawl (免 Key · 有额度 · 默认关)",
-+			backendTinyfish: "TinyFish (免 Key · 30/分·50/日 · 默认关)",
++			backendFirecrawl: "Firecrawl",
++			backendFirecrawlNote: "免 Key · 有额度 · 默认关",
++			backendTinyfish: "TinyFish",
++			backendTinyfishNote: "免 Key · 30/分 · 50/日 · 默认关",
 +			backendPerplexity: "Perplexity Search",
  			nav: "搜索",
- 			groupFree: "免密钥（开箱即用）",
+-			groupFree: "免密钥（开箱即用）",
++			groupFree: "免密钥",
++			groupFreeNote: "开箱即用",
  			groupKeyed: "需要 API Key",
 +			// metered/opt-in section copy (zh).
-+			groupMetered: "计量型（免 Key 但有额度，默认关）",
++			groupMetered: "计量型",
++			groupMeteredNote: "免 Key · 默认关",
 +			meteredHint: "官方 hosted keyless tier 按 IP/日限额并可能返回 429；启用前请确认额度。填可选 Key 可提升限额。",
  			statusEnabled: "已启用后端",
  			statusKeys: "已配置密钥",
@@ -2486,7 +2503,7 @@ index 783cbe6..009036c 100644
  			save: "保存",
  			discard: "放弃修改",
  			dirty: "有未保存修改",
-@@ -67,12 +149,31 @@ window.__ModuleLoader__.load({
+@@ -67,12 +158,31 @@ window.__ModuleLoader__.load({
  			overridden: "已自定义",
  			keyLabel: "{id} API Key",
  			getKey: "获取 Key ↗",
@@ -2520,7 +2537,7 @@ index 783cbe6..009036c 100644
  			shapingTitle: "结果策略",
  			recencyLabel: "时间范围",
  			langLabel: "搜索语言",
-@@ -90,22 +191,102 @@ window.__ModuleLoader__.load({
+@@ -90,22 +200,111 @@ window.__ModuleLoader__.load({
  			dedupTitle: "链接 + 标题（合并转载）",
  			langPlaceholder: "如 en、zh-CN，留空为默认",
  						envProvided: "环境变量提供",			readOnly: "只读，无需填写",			conflict: "设置已在其他端被修改，请重试",			keyFailed: "该 Key 保存失败",
@@ -2593,25 +2610,35 @@ index 783cbe6..009036c 100644
 +			optionalTitle: "可选 Key（私有实例 / 提升计量型额度）",
  		};
  		const en = {
-+			backendExa: "Exa (MCP, free)",
-+			backendParallel: "Parallel (MCP, free)",
-+			backendDdg: "DuckDuckGo (HTML)",
-+			backendSearxng: "SearXNG (meta-search)",
++			backendExa: "Exa",
++			backendExaNote: "MCP · free",
++			backendParallel: "Parallel",
++			backendParallelNote: "MCP · free",
++			backendDdg: "DDG",
++			backendDdgNote: "DuckDuckGo · HTML",
++			backendSearxng: "SearXNG",
++			backendSearxngNote: "meta-search",
 +			backendBrave: "Brave Search",
-+			backendTavily: "Tavily (AI)",
++			backendTavily: "Tavily",
++			backendTavilyNote: "AI",
 +			backendSerper: "Serper.dev",
 +			backendMojeek: "Mojeek",
 +			backendDeepseek: "DeepSeek",
 +			backendAnthropic: "Anthropic",
 +			backendOpenai: "OpenAI",
 +			backendArk: "Volcengine Ark",
-+			backendFirecrawl: "Firecrawl (keyless, metered, off by default)",
-+			backendTinyfish: "TinyFish (keyless, 30/min · 50/day, off by default)",
++			backendFirecrawl: "Firecrawl",
++			backendFirecrawlNote: "keyless, metered, off by default",
++			backendTinyfish: "TinyFish",
++			backendTinyfishNote: "keyless, 30/min · 50/day, off by default",
  			nav: "Web Search",
- 			groupFree: "Keyless (ready to use)",
+-			groupFree: "Keyless (ready to use)",
++			groupFree: "Keyless",
++			groupFreeNote: "ready to use",
  			groupKeyed: "Requires API key",
 +			// metered/opt-in section copy (en).
-+			groupMetered: "Metered (keyless but rate limited, off by default)",
++			groupMetered: "Metered",
++			groupMeteredNote: "keyless · off by default",
 +			meteredHint: "The hosted keyless tier is limited per IP/day and may return 429; check quotas before enabling. An optional API key raises the limits.",
  			statusEnabled: "Backends enabled",
  			statusKeys: "Keys configured",
@@ -2626,7 +2653,7 @@ index 783cbe6..009036c 100644
  			save: "Save",
  			discard: "Discard",
  			dirty: "Unsaved changes",
-@@ -116,12 +297,32 @@ window.__ModuleLoader__.load({
+@@ -116,12 +315,32 @@ window.__ModuleLoader__.load({
  			overridden: "customized",
  			keyLabel: "{id} API Key",
  			getKey: "Get key ↗",
@@ -2661,7 +2688,7 @@ index 783cbe6..009036c 100644
  			shapingTitle: "Result shaping",
  			recencyLabel: "Recency",
  			langLabel: "Language",
-@@ -142,15 +343,191 @@ window.__ModuleLoader__.load({
+@@ -142,15 +361,202 @@ window.__ModuleLoader__.load({
  			readOnly: "read-only, nothing to fill",
  			conflict: "Changed elsewhere - please retry",
  			keyFailed: "failed to save this key",
@@ -2743,12 +2770,22 @@ index 783cbe6..009036c 100644
 +.wsc-card{display:flex;flex-direction:column;gap:8px;min-width:0;max-width:100%;box-sizing:border-box;container-type:inline-size;container-name:wsc-card;overflow-wrap:anywhere;word-break:break-word}
 +.wsc-group{display:flex;flex-direction:column;gap:8px;min-width:0}
 +.wsc-sectionTitle{margin:20px 0 0;font-size:14px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary)}
++.wsc-sectionHead{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin-top:20px}
++.wsc-sectionHead .wsc-sectionTitle{margin-top:0}
++.wsc-headingNote{font-size:12px;line-height:20px;font-weight:400;color:var(--dsw-alias-label-secondary)}
 +.wsc-fieldset{display:flex;flex-direction:column;gap:8px;min-width:0;border:0;margin:0;padding:0}
 +.wsc-field{display:flex;flex-direction:column;gap:4px;min-width:0}
 +.wsc-toggleWrap{display:flex;flex-direction:column;gap:4px}
 +.wsc-toggles{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:6px;min-width:0}
++.wsc-togglesFree,.wsc-togglesMetered{gap:4px}
++.wsc-togglesFree{grid-template-columns:repeat(4,minmax(0,1fr))}
++.wsc-togglesMetered{grid-template-columns:repeat(2,minmax(0,1fr))}
 +.wsc-toggle{display:flex;align-items:center;gap:8px;padding:7px 10px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);cursor:pointer;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);background:0 0;min-width:0;transition:background-color .16s,border-color .16s}
 +.wsc-toggleBare{padding:0;border:0;border-radius:var(--dsw-radius-sm)}
++.wsc-togglesFree .wsc-toggle,.wsc-togglesMetered .wsc-toggle{padding:6px 6px;gap:4px;font-size:12px;line-height:18px;border-radius:var(--dsw-radius-sm)}
++.wsc-togglesFree .wsc-toggle input,.wsc-togglesMetered .wsc-toggle input{flex:0 0 auto;margin:0;width:14px;height:14px}
++.wsc-togglesFree .wsc-dot,.wsc-togglesMetered .wsc-dot{display:none}
++.wsc-togglesFree .wsc-toggle > span,.wsc-togglesMetered .wsc-toggle > span{min-width:0;overflow-wrap:anywhere;word-break:break-word}
 +@media (hover:hover){.wsc-toggle:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 +.wsc-toggle input{accent-color:var(--dsw-alias-brand-primary)}
 +.wsc-toggle:has(input:focus-visible){outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
@@ -2822,7 +2859,8 @@ index 783cbe6..009036c 100644
 +.wsc-sliderInput:disabled{cursor:default}
 +.wsc-slider:has(.wsc-sliderInput:focus-visible){outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px;border-radius:var(--dsw-radius-md)}
 +.wsc-slider:has(.wsc-sliderInput:disabled){opacity:.5}
-+@container wsc-card (max-width: 420px){.wsc-toggles,.wsc-grid{grid-template-columns:minmax(0,1fr)}}
++@container wsc-card (max-width: 420px){.wsc-grid{grid-template-columns:minmax(0,1fr)}.wsc-togglesFree .wsc-toggle,.wsc-togglesMetered .wsc-toggle{padding:5px 4px;gap:3px;font-size:11px}.wsc-togglesFree .wsc-toggle input,.wsc-togglesMetered .wsc-toggle input{width:13px;height:13px}}
++@container wsc-card (max-width: 340px){.wsc-togglesFree{grid-template-columns:repeat(2,minmax(0,1fr))}.wsc-togglesFree .wsc-toggle,.wsc-togglesMetered .wsc-toggle{padding:6px 6px;gap:4px;font-size:12px}}
 +@media (pointer: coarse){
 +.wsc-toggle{box-sizing:border-box;min-height:44px}
 +.wsc-btn{height:auto;min-height:44px;padding:0 16px}
@@ -2856,7 +2894,7 @@ index 783cbe6..009036c 100644
  		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=\"dsh-websearch/card\"]") === null) {
  			const tag = document.createElement("style");
  			tag.dataset.plugin = "@240xu/dsh-websearch";
-@@ -188,17 +565,71 @@ window.__ModuleLoader__.load({
+@@ -188,17 +594,71 @@ window.__ModuleLoader__.load({
  					user: undefined,
  					revision: undefined,
  					mode: "routes",
@@ -2932,7 +2970,7 @@ index 783cbe6..009036c 100644
  					return;
  				}
  				this.store.set({
-@@ -208,21 +639,34 @@ window.__ModuleLoader__.load({
+@@ -208,21 +668,34 @@ window.__ModuleLoader__.load({
  					base: payload.base,
  					user: payload.user,
  					revision: payload.revision,
@@ -2972,7 +3010,7 @@ index 783cbe6..009036c 100644
  				const expectedRevision = this.store.getSnapshot().revision;
  				const response = await fetch("/api/unified-search/settings", {
  					method: "POST",
-@@ -236,17 +680,27 @@ window.__ModuleLoader__.load({
+@@ -236,17 +709,27 @@ window.__ModuleLoader__.load({
  				if (!response.ok || payload === undefined || payload.ok !== true) {
  					throw new Error(payload !== undefined && payload.error !== undefined ? String(payload.error) : "settings request failed (" + response.status + ")");
  				}
@@ -3000,7 +3038,7 @@ index 783cbe6..009036c 100644
  		class UnifiedSearchCardController {
  			constructor(scope, connection, remote) {
  				this.scope = scope;
-@@ -258,11 +712,36 @@ window.__ModuleLoader__.load({
+@@ -258,11 +741,36 @@ window.__ModuleLoader__.load({
  				this.saving = false;
  				this.failed = false;
  				this.conflict = false;
@@ -3038,7 +3076,7 @@ index 783cbe6..009036c 100644
  			}
  
  			sectionValue(field) {
-@@ -276,15 +755,40 @@ window.__ModuleLoader__.load({
+@@ -276,15 +784,40 @@ window.__ModuleLoader__.load({
  				return { text: staged.clear ? "" : staged.text, overridden: !staged.clear };
  			}
  
@@ -3080,7 +3118,7 @@ index 783cbe6..009036c 100644
  					savedAt: this.savedAt,
  					stagedText: (field) => {
  						const s = this.staged.get(field);
-@@ -292,59 +796,272 @@ window.__ModuleLoader__.load({
+@@ -292,59 +825,272 @@ window.__ModuleLoader__.load({
  					},
  					conflict: this.conflict,
  					failedKeys: [...this.failedKeys].map(([ref, reason]) => ({ ref, reason })),
@@ -3378,7 +3416,7 @@ index 783cbe6..009036c 100644
  					return;
  				}
  				throw new Error("credentials service unavailable");
-@@ -354,73 +1071,200 @@ window.__ModuleLoader__.load({
+@@ -354,73 +1100,200 @@ window.__ModuleLoader__.load({
  				for (const b of BACKENDS) if (b.keyEnv) this.readCredential(b.keyEnv);
  			}
  
@@ -3596,7 +3634,7 @@ index 783cbe6..009036c 100644
  			inject() {
  				// Slot contract: hooks.{name} must be an observable store; the renderer
  				// converts it into props.use{Name} (observableHook). Actions go top-level.
-@@ -431,12 +1275,16 @@ window.__ModuleLoader__.load({
+@@ -431,12 +1304,16 @@ window.__ModuleLoader__.load({
  					reset: (f) => this.reset(f),
  					editKey: (r, t) => this.editKey(r, t),
  					save: () => this.save(),
@@ -3615,7 +3653,7 @@ index 783cbe6..009036c 100644
  		function ToggleRow(props) {
  			const b = props.backend;
  			// The Host serves schema-resolved values, so defaults arrive materialized;
-@@ -444,25 +1292,109 @@ window.__ModuleLoader__.load({
+@@ -444,25 +1321,109 @@ window.__ModuleLoader__.load({
  			const checked = props.value === true;
  			// Status dot: green keyless-or-keyed, amber enabled-but-key-missing.
  			const needsKey = !!b.keyEnv && !b.optionalKey && !props.keyConfigured;
@@ -3625,7 +3663,7 @@ index 783cbe6..009036c 100644
 +			const errorId = "wsc-toggle-error-" + b.id;
 +			const describedBy = [props.describedBy, props.toggleError ? errorId : undefined].filter(Boolean).join(" ") || undefined;
 +			return react_jsx_runtime.jsxs("div", { className: "wsc-toggleWrap", children: [
-+				react_jsx_runtime.jsxs("label", { className: "wsc-toggle", children: [
++				react_jsx_runtime.jsxs("label", { className: "wsc-toggle", title: b.note ? props.t(b.note) : undefined, children: [
 +					react_jsx_runtime.jsx("input", {
 +						id: "wsc-backendGroup-" + b.id,
 +						type: "checkbox",
@@ -3681,7 +3719,7 @@ index 783cbe6..009036c 100644
 +			const needsKey = !status.unknown && !configured;
 +			const dotClass = "wsc-dot " + (status.unknown ? "wsc-dotOff" : needsKey ? (checked ? "wsc-dotWarn" : "wsc-dotOff") : "wsc-dotOn");
 +			return react_jsx_runtime.jsxs("div", { className: "wsc-keyCard", children: [
-+				react_jsx_runtime.jsxs("label", { className: "wsc-toggle wsc-toggleBare", children: [
++				react_jsx_runtime.jsxs("label", { className: "wsc-toggle wsc-toggleBare", title: b.note ? props.t(b.note) : undefined, children: [
 +					react_jsx_runtime.jsx("input", { id: "wsc-backend-" + b.id, name: "enable-" + b.id, type: "checkbox", checked, disabled: props.disabled === true, "aria-describedby": [props.describedBy, props.toggleError ? "wsc-toggle-error-" + b.id : undefined].filter(Boolean).join(" ") || undefined, onChange: (e) => props.onToggle(e.target.checked) }),
 +					react_jsx_runtime.jsx("span", { className: dotClass, "aria-hidden": "true" }),
 +					react_jsx_runtime.jsx("span", { children: props.t("backend" + b.id.charAt(0).toUpperCase() + b.id.slice(1)) }),
@@ -3734,7 +3772,7 @@ index 783cbe6..009036c 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,181 +1404,743 @@ window.__ModuleLoader__.load({
+@@ -472,181 +1433,749 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -3936,8 +3974,11 @@ index 783cbe6..009036c 100644
 +			const toggleValue = (id) => overridden ? overrideIds.includes(id) : state.value[toggleField(id)];
 +			return react_jsx_runtime.jsxs(react_jsx_runtime.Fragment, { children: [
 +				react_jsx_runtime.jsxs("section", { className: "wsc-group", "aria-labelledby": "wsc-heading-free", children: [
-+					react_jsx_runtime.jsx("h4", { id: "wsc-heading-free", className: "wsc-sectionTitle", children: t("groupFree") }),
-+					react_jsx_runtime.jsx("div", { className: "wsc-toggles", children: KEYLESS.map((b) =>
++					react_jsx_runtime.jsxs("div", { className: "wsc-sectionHead", children: [
++						react_jsx_runtime.jsx("h4", { id: "wsc-heading-free", className: "wsc-sectionTitle", children: t("groupFree") }),
++						react_jsx_runtime.jsx("span", { className: "wsc-headingNote", children: t("groupFreeNote") }),
++					] }),
++					react_jsx_runtime.jsx("div", { className: "wsc-toggles wsc-togglesFree", children: KEYLESS.map((b) =>
 +						react_jsx_runtime.jsx(ToggleRow, {
 +							backend: b,
 +							value: toggleValue(b.id),
@@ -3969,9 +4010,12 @@ index 783cbe6..009036c 100644
 +					) }),
 +				] }),
 +				METERED.length > 0 && react_jsx_runtime.jsxs("section", { className: "wsc-group", "aria-labelledby": "wsc-heading-metered", children: [
-+					react_jsx_runtime.jsx("h4", { id: "wsc-heading-metered", className: "wsc-sectionTitle", children: t("groupMetered") }),
++					react_jsx_runtime.jsxs("div", { className: "wsc-sectionHead", children: [
++						react_jsx_runtime.jsx("h4", { id: "wsc-heading-metered", className: "wsc-sectionTitle", children: t("groupMetered") }),
++						react_jsx_runtime.jsx("span", { className: "wsc-headingNote", children: t("groupMeteredNote") }),
++					] }),
 +					react_jsx_runtime.jsx("p", { className: "wsc-hint", children: t("meteredHint") }),
-+					react_jsx_runtime.jsx("div", { className: "wsc-toggles", children: METERED.map((b) =>
++					react_jsx_runtime.jsx("div", { className: "wsc-toggles wsc-togglesMetered", children: METERED.map((b) =>
 +						react_jsx_runtime.jsx(ToggleRow, {
 +							backend: b,
 +							value: toggleValue(b.id),
@@ -4093,14 +4137,14 @@ index 783cbe6..009036c 100644
 +					react_jsx_runtime.jsxs("div", { className: "wsc-field", children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("numResultsLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-numResults", "name": "numResults", "aria-label": t("numResultsLabel"), "aria-describedby": official ? "wsc-intervention-hint" : undefined, "aria-invalid": state.failedFields.includes("numResults") || undefined, disabled: officialLocked("numResults"), value: state.stagedText("numResults") ?? String(state.value.numResults ?? ""), onChange: (e) => card.edit("numResults", e.target.value), inputMode: "numeric" }),
-+					] }),
-+					react_jsx_runtime.jsxs("div", { className: "wsc-field", children: [
-+						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("concurrencyLabel") }) }),
-+						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-concurrency", "name": "concurrency", "aria-label": t("concurrencyLabel"), "aria-invalid": state.failedFields.includes("concurrency") || undefined, value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: (e) => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
  					] }),
 -					react_jsx_runtime.jsxs("div", { children: [
 -						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: "concurrency" }) }),
 -						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: e => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
++					react_jsx_runtime.jsxs("div", { className: "wsc-field", children: [
++						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("concurrencyLabel") }) }),
++						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-concurrency", "name": "concurrency", "aria-label": t("concurrencyLabel"), "aria-invalid": state.failedFields.includes("concurrency") || undefined, value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: (e) => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
++					] }),
 +					react_jsx_runtime.jsxs("div", { className: "wsc-field", children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("timeoutLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-backendTimeoutMs", "name": "backendTimeoutMs", "aria-label": t("timeoutLabel"), "aria-invalid": state.failedFields.includes("backendTimeoutMs") || undefined, value: state.stagedText("backendTimeoutMs") ?? String(state.value.backendTimeoutMs ?? ""), onChange: (e) => card.edit("backendTimeoutMs", e.target.value), inputMode: "numeric" }),
@@ -4249,19 +4293,15 @@ index 783cbe6..009036c 100644
 +					react_jsx_runtime.jsx("circle", {
 +						cx: 6.9, cy: 6.9, r: 4.15,
 +						stroke: "currentColor", strokeWidth,
-+					}),
-+					react_jsx_runtime.jsx("path", {
-+						d: "M10.05 10.05L13.3 13.3",
-+						stroke: "currentColor", strokeWidth, strokeLinecap: "round",
  					}),
 -					react_jsx_runtime.jsx(SelectField, {
 -						label: props.t("rerankLabel"),
 -						value: selVal("rerank", "false"),
 -						options: boolOptions,
 -						onChange: (v) => card.edit("rerank", v),
-+					react_jsx_runtime.jsx("rect", {
-+						x: 4.9, y: 5.1, width: 4, height: 0.9, rx: 0.45,
-+						fill: "currentColor", opacity: barOpacity, stroke: "none",
++					react_jsx_runtime.jsx("path", {
++						d: "M10.05 10.05L13.3 13.3",
++						stroke: "currentColor", strokeWidth, strokeLinecap: "round",
  					}),
 -					react_jsx_runtime.jsx(SelectField, {
 -						label: props.t("safeSearchLabel"),
@@ -4269,7 +4309,7 @@ index 783cbe6..009036c 100644
 -						options: boolOptions,
 -						onChange: (v) => card.edit("safeSearch", v),
 +					react_jsx_runtime.jsx("rect", {
-+						x: 4.9, y: 6.6, width: 2.9, height: 0.9, rx: 0.45,
++						x: 4.9, y: 5.1, width: 4, height: 0.9, rx: 0.45,
 +						fill: "currentColor", opacity: barOpacity, stroke: "none",
  					}),
 -					react_jsx_runtime.jsx(SelectField, {
@@ -4278,9 +4318,13 @@ index 783cbe6..009036c 100644
 -						options: boolOptions,
 -						onChange: (v) => card.edit("resultTelemetry", v),
 +					react_jsx_runtime.jsx("rect", {
++						x: 4.9, y: 6.6, width: 2.9, height: 0.9, rx: 0.45,
++						fill: "currentColor", opacity: barOpacity, stroke: "none",
+ 					}),
++					react_jsx_runtime.jsx("rect", {
 +						x: 4.9, y: 8.1, width: 1.9, height: 0.9, rx: 0.45,
 +						fill: "currentColor", opacity: active ? 0.72 : 0.55, stroke: "none",
- 					}),
++					}),
 +				],
 +			});
 +		}
@@ -4611,7 +4655,7 @@ index 783cbe6..009036c 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -658,41 +2152,86 @@ window.__ModuleLoader__.load({
+@@ -658,41 +2187,86 @@ window.__ModuleLoader__.load({
  		 */
  		function selectBridge(ctx) {
  			try {
@@ -4716,7 +4760,7 @@ index 783cbe6..009036c 100644
  			controller.refreshAllCredentials();
  
  			// Interop: devkit (and any third-party plugin) dispatches the window
-@@ -705,22 +2244,25 @@ window.__ModuleLoader__.load({
+@@ -705,22 +2279,25 @@ window.__ModuleLoader__.load({
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });
