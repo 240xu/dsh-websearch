@@ -502,7 +502,7 @@ test("metered backends render in their own group and never in the keyless group"
   assert.ok(meteredHeader >= 0, "the metered group keeps its own header");
   const freeHeader = seen.findIndex((n) => n.props?.className === "wsc-sectionTitle" && String(n.props?.children) === "groupFree");
   assert.ok(freeHeader >= 0, "the keyless group keeps its header");
-  const grids = seen.filter((n) => n.props?.className === "wsc-toggles");
+  const grids = seen.filter((n) => String(n.props?.className ?? "").split(/\s+/).includes("wsc-toggles"));
   assert.ok(grids.length >= 2, "each group renders its own toggle grid");
   // Count the toggles INSIDE the first (keyless) grid. METERED must not leak
   // into it: keyless is exa/parallel/ddg/searxng, so four rows and no metered
