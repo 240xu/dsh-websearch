@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.46.0 - 2026-12-25
+
+设置页 UI/UX、阴影层级、存储位置、DSH 宿主兼容与多端适配优化。
+
+- **[Fix] 设置页视觉与阴影层级**：分组表面、钥匙卡、自定义后端编辑区与粘性操作栏使用 DSH
+  elevation 令牌（带旧主题回退），移除内联视觉样式与低对比度文本透明度；新增主题/阴影回归测试。
+- **[Feat] 设置页可访问性**：主要分组改为带标题关联的语义 section，补齐控件可访问名称、
+  `aria-invalid`/`aria-describedby` 关联与焦点可见 outline；保存中按钮使用 `aria-disabled`
+  保住焦点，状态区通过 live region 播报；Keyed 后端开关失败可正确展示与关联。
+- **[Feat] 多端与响应式**：卡片使用容器查询与安全网格，窄屏/320px 不横向溢出；长文本、
+  下拉框、粘性操作栏安全换行并支持底部安全区；触屏目标增大、悬停按设备门控；补齐减少动效、
+  高对比度/forced-colors、`color-mix()` 与 `:has()` 回退。
+- **[Fix] 存储位置与数据生命周期**：缓存保留在 `<DSH_HOME>/cache/websearch/results`，
+  搜索历史迁移到持久目录 `<DSH_HOME>/storages/websearch/history.json`；按宿主规则解析
+  `DSH_HOME`（空白忽略、trim、`~` 展开、绝对路径），首次使用自动原子迁移旧历史；历史锁使用
+  owner 令牌保护并支持陈旧锁回收，`list()` 迁移不阻塞事件循环；迁移/读取失败不遮蔽旧历史，
+  失败诊断不回显查询文本。
+- **[Feat] DSH 宿主兼容**：可选服务（settings/skills/systemPrompt/webServer/credentials/
+  mcpManager/fetch seam）按能力探测局部降级并输出脱敏诊断；客户端移除硬 `connection` inject，
+  保留 `remote.credentials` 与旧 connection 凭证回退；新增 `engines.dsh` 声明和 0.2.x/0.3.x
+  能力矩阵测试；`test:coverage` 改为只统计插件 `lib/**`。
+- 用例 667 → **756**。
+
 ## 2.45.12 - 2026-12-22
 
 - **[Fix] 深度调研技能加载**：`websearch-deep-research` 注册时补齐 `source: "runtime"`，
