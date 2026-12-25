@@ -30,6 +30,7 @@ import { resolveStorePaths } from "../lib/store-paths.js";
 
 const dirs = [];
 const LOCK_DIR_NAME = historyModule.HISTORY_LOCK_NAME ?? ".history.lock";
+const OWNER_FILE_NAME = historyModule.HISTORY_LOCK_OWNER_FILE ?? "owner";
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -360,4 +361,147 @@ test("clear waits for the history lock and removes both files inside the lock", 
   assert.equal(existsSync(paths.historyFile), false);
   assert.equal(existsSync(legacyFile), false);
   assert.deepEqual(store.list(), []);
+});
+
+test("list returns legacy entries immediately when another holder has the migration lock", () => {
+  const { paths, legacyFile } = freshHome();
+  writeLegacy(paths, ENTRIES);
+  const errors = [];
+  const store = createHistoryStore({
+    dir: paths.historyDir,
+    legacyFile,
+    lockTimeoutMs: 1000,
+    lockRetryMs: 5,
+    lockStaleMs: 60_000,
+    onError: (phase, err) => errors.push({ phase, err }),
+  });
+  const lockDir = path.join(paths.historyDir, LOCK_DIR_NAME);
+  mkdirSync(paths.historyDir, { recursive: true, mode: 0o700 });
+  mkdirSync(lockDir, { mode: 0o700 });
+  writeFileSync(path.join(lockDir, OWNER_FILE_NAME), "999999:other-process", { encoding: "utf8", mode: 0o600 });
+  const started = Date.now();
+  const listed = store.list();
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 500, `list() must not wait on the migration lock (took ${elapsed}ms)`);
+  assert.deepEqual(listed.map((e) => e.query), ["newest", "older"]);
+  assert.deepEqual(errors, [], "a busy migration lock is not an error for a read");
+  assert.equal(existsSync(paths.historyFile), false, "migration stays deferred while the lock is held");
+  assert.equal(existsSync(legacyFile), true, "the legacy file remains readable");
+  assert.equal(existsSync(lockDir), true, "the other holder's lock stays intact");
+});
+
+test("history lock uses a unique pid+nonce owner token and removes only its own lock", () => {
+  const { paths } = freshHome();
+  mkdirSync(paths.historyDir, { recursive: true, mode: 0o700 });
+  const lockDir = path.join(paths.historyDir, LOCK_DIR_NAME);
+  const lock = historyModule.createHistoryLock(lockDir, { timeoutMs: 200, staleMs: 1000, retryMs: 5 });
+  assert.equal(typeof lock?.tryAcquire, "function");
+  const first = lock.tryAcquire();
+  assert.ok(typeof first === "string" && first.startsWith(`${process.pid}:`), "token includes the pid");
+  assert.ok(first.length > String(process.pid).length + 1, "token includes a nonce");
+  const ownerFile = path.join(lockDir, OWNER_FILE_NAME);
+  assert.equal(readFileSync(ownerFile, "utf8"), first);
+  assert.equal(lock.tryAcquire(), undefined, "a held lock is not reacquired");
+  lock.release(first);
+  assert.equal(existsSync(lockDir), false);
+  const second = lock.tryAcquire();
+  assert.notEqual(second, first, "each acquisition uses a fresh nonce");
+  lock.release(second);
+});
+
+test("a stale owner's release does not delete a newer owner's lock", async () => {
+  const { paths } = freshHome();
+  mkdirSync(paths.historyDir, { recursive: true, mode: 0o700 });
+  const lockDir = path.join(paths.historyDir, LOCK_DIR_NAME);
+  const lockA = historyModule.createHistoryLock(lockDir, { timeoutMs: 300, staleMs: 50, retryMs: 5 });
+  const lockB = historyModule.createHistoryLock(lockDir, { timeoutMs: 300, staleMs: 50, retryMs: 5 });
+  const tokenA = lockA.tryAcquire();
+  assert.ok(tokenA);
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(lockDir, old, old);
+  const tokenB = await lockB.acquire();
+  assert.ok(tokenB && tokenB !== tokenA);
+  lockA.release(tokenA);
+  const ownerFile = path.join(lockDir, OWNER_FILE_NAME);
+  assert.equal(existsSync(lockDir), true, "the old owner must not remove the new lock");
+  assert.equal(readFileSync(ownerFile, "utf8"), tokenB);
+  lockB.release(tokenB);
+  assert.equal(existsSync(lockDir), false);
+});
+
+test("stale reclaim restores a fresh lock moved aside during the race", () => {
+  const { paths } = freshHome();
+  mkdirSync(paths.historyDir, { recursive: true, mode: 0o700 });
+  const lockDir = path.join(paths.historyDir, LOCK_DIR_NAME);
+  const lock = historyModule.createHistoryLock(lockDir, { timeoutMs: 200, staleMs: 100, retryMs: 5 });
+  assert.ok(lock.tryAcquire());
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(lockDir, old, old);
+  let swapped = false;
+  const racer = historyModule.createHistoryLock(lockDir, {
+    timeoutMs: 200,
+    staleMs: 100,
+    retryMs: 5,
+    rename(from, to) {
+      if (!swapped && from === lockDir) {
+        swapped = true;
+        rmSync(lockDir, { recursive: true, force: true });
+        mkdirSync(lockDir, { mode: 0o700 });
+        writeFileSync(path.join(lockDir, OWNER_FILE_NAME), "fresh:owner", { encoding: "utf8", mode: 0o600 });
+      }
+      return renameSync(from, to);
+    },
+  });
+  assert.equal(racer.reclaimStaleLock(), false, "a fresh lock must not be reclaimed");
+  assert.equal(existsSync(lockDir), true, "the fresh holder's lock is restored");
+  assert.equal(readFileSync(path.join(lockDir, OWNER_FILE_NAME), "utf8"), "fresh:owner");
+  const staleAsides = readdirSync(paths.historyDir).filter((name) => name.includes(".stale."));
+  assert.deepEqual(staleAsides, []);
+  rmSync(lockDir, { recursive: true, force: true });
+});
+
+test("record skips writing when legacy migration fails, then recovers once readable", async () => {
+  const { paths, legacyFile } = freshHome();
+  mkdirSync(paths.cacheRoot, { recursive: true, mode: 0o700 });
+  writeFileSync(legacyFile, "SECRET-QUERY", { encoding: "utf8", mode: 0o600 });
+  const errors = [];
+  const store = createHistoryStore({
+    dir: paths.historyDir,
+    legacyFile,
+    onError: (phase, err) => errors.push({ phase, err }),
+  });
+  await store.record({ query: "blocked", time: 1, resultCount: 0, backendsOk: 0, backendsTotal: 1 });
+  assert.equal(existsSync(paths.historyFile), false, "record must not create a shadowing new file");
+  assert.equal(existsSync(legacyFile), true, "the legacy file stays intact");
+  assert.deepEqual(store.list(), []);
+  assert.ok(errors.some((e) => e.phase === "migration"), "the migration failure is reported");
+  assert.ok(errors.some((e) => e.phase === "write"), "the skipped record is reported");
+  assert.equal(
+    JSON.stringify(errors.map((e) => String(e.err?.message ?? e.err))).includes("SECRET-QUERY"),
+    false,
+    "diagnostics must not echo stored query text",
+  );
+
+  writeFileSync(legacyFile, JSON.stringify(ENTRIES, null, 2), { encoding: "utf8", mode: 0o600 });
+  await store.record({ query: "after", time: 300, resultCount: 0, backendsOk: 0, backendsTotal: 1 });
+  assert.equal(existsSync(paths.historyFile), true, "a readable legacy file migrates on the next record");
+  assert.equal(existsSync(legacyFile), false);
+  assert.deepEqual(store.list().map((e) => e.query), ["after", "newest", "older"]);
+});
+
+test("record skips writing when the existing history file cannot be read", async () => {
+  const { paths, legacyFile } = freshHome();
+  mkdirSync(paths.historyDir, { recursive: true, mode: 0o700 });
+  writeFileSync(paths.historyFile, "CORRUPT-HISTORY", { encoding: "utf8", mode: 0o600 });
+  const errors = [];
+  const store = createHistoryStore({
+    dir: paths.historyDir,
+    legacyFile,
+    onError: (phase, err) => errors.push({ phase, err }),
+  });
+  await store.record({ query: "blocked", time: 1, resultCount: 0, backendsOk: 0, backendsTotal: 1 });
+  assert.equal(readFileSync(paths.historyFile, "utf8"), "CORRUPT-HISTORY", "existing data is preserved");
+  assert.deepEqual(store.list(), []);
+  assert.ok(errors.some((e) => e.phase === "read"), "the read failure is reported");
+  assert.ok(errors.some((e) => e.phase === "write"), "the skipped record is reported");
 });
