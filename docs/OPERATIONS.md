@@ -7,15 +7,21 @@ profile, and treat a service restart as exceptional.
 
 ## 1. Preflight
 
+Run from the release checkout; the first command moves to the repository root
+(never reuse an old publish worktree):
+
 ```bash
-cd /home/ova/dsh/.artifacts/websearch-research/publish-work/wt-round-8
+cd "$(git rev-parse --show-toplevel)"
 git status --porcelain                 # must be empty
-git describe --tags --exact-match HEAD # v<version>
+git rev-parse HEAD                     # record this commit; tag the same commit in §5
+git describe --tags --exact-match HEAD # v<version> when HEAD is already tagged
 node -p "require('./package.json').version"
 ```
 
 The version must match the README install pins, CHANGELOG heading,
-`docs/releases/<version>.md`, and the newer release's AGENTS line.
+`docs/releases/<version>.md`, and the newer release's AGENTS line. Confirm the
+recorded HEAD is the commit you publish and tag, and that the checkout is the
+current release tree.
 
 ## 2. Local gates
 
@@ -25,7 +31,7 @@ npm run test:coverage                          # thresholds 90/77/82, exit 0
 npm run test:offline                           # network-isolated full gate + guard self-test + offline pack check
 npm run test:offline:guard                     # guard negative/positive self-test only
 npm run test:offline:pack                      # npm pack --offline, tarball allowlist, Node entry imports
-bash g5/refresh.sh                             # both patches 48/48 files byte-identical
+bash g5/refresh.sh                             # both patches byte-identical (each label N/N, exit 0)
 node --test tests/docs-consistency.test.js     # version/count/table gates
 npm run perf:smoke                             # offline local hot-path validation (not a release gate; see PERFORMANCE.md)
 ```
@@ -108,8 +114,10 @@ dsh plugin --profile web add @240xu/dsh-websearch@<ver> --registry=https://regis
 
 Verify the dependency, `node_modules` version, and the `dsh.profile.bundles`
 row. Server-side code and routes hot-reload in place; the client bundle is only
-picked up after a browser refresh. Server-side changes require a restart only
-when a runtime module must be re-created and hot reload cannot be proven.
+picked up after a browser refresh. A restart is needed only when the host does
+not hot-reload plugin routes or the profile composition changed; a server-side
+change requires a restart when a runtime module must be re-created and hot
+reload cannot be proven.
 
 ## 7. Verify the live deployment
 
@@ -122,6 +130,9 @@ composed config, route auth (`401` without a browser cookie), untrusted-Host
 `403`, a single Cordis copy, and that npm `latest` matches. A `[warn]` for
 "plugin files are newer than the process" means the process predates the
 install; refresh the browser and confirm the card before deciding on a restart.
+`config: enableDdg: false` / `config: enableSearxng: false` warnings are
+deployment choices, not release failures: compare them with the profile's
+actual configuration instead of changing the profile from this runbook.
 
 Manual checks after the script:
 
@@ -160,9 +171,9 @@ Rollback is also hot; no restart. Do not hand-apply the legacy G5 patches.
 ## 10. Release checklist
 
 - [ ] version bumped in package.json, both READMEs, CHANGELOG, release note
-- [ ] 660+ tests green, ten consecutive runs
+- [ ] all tests green, ten consecutive runs
 - [ ] coverage gate exit 0
-- [ ] both compatibility patches byte-identical (50/50 and 49/49 for 2.45.11; recount with `g5/refresh.sh`)
+- [ ] both compatibility patches byte-identical (confirm with `bash g5/refresh.sh`; each label must report N/N and exit 0)
 - [ ] docs gate green (including the backend-count heading)
 - [ ] tarball size/integrity recorded and bytes compared after publish
 - [ ] GitHub `main`, tag, `Latest` release, asset

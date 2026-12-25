@@ -31,7 +31,7 @@ To add a language, copy `README.md` to `README.<bcp47-tag>.md` and add one link 
 | `tavily` | `TAVILY_API_KEY` | `https://api.tavily.com/search` | REST JSON, AI-focused, `answer` + `results[]`, deep search | built for agents |
 | `serper` | `SERPER_API_KEY` | `https://google.serper.dev/search` | REST JSON, scrapes Google `organic[]`, 2500/mo free | strongest recall, Google-backed |
 | `mojeek` | `MOJEEK_API_KEY` | `https://api.mojeek.com/search` | REST JSON, independent index, 1000/day free; the key rides in the `api_key` query parameter (Mojeek documents no Authorization header) | no tracking, English-heavy; the request log records the endpoint, never the query |
-| `deepseek` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com/anthropic/v1/messages` | Anthropic Messages API + native `web_search_20250305` server tool, model `deepseek-chat` | official vendor search |
+| `deepseek` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com/anthropic/v1/messages` | Anthropic Messages API + native `web_search_20250305` server tool, model `deepseek-v4-flash` | official vendor search |
 | `anthropic` | `ANTHROPIC_API_KEY` | `https://api.anthropic.com/v1/messages` | Anthropic Messages + `web_search_20250305`, model `claude-sonnet-4-6` | Claude Citations |
 | `openai` | `OPENAI_API_KEY` | `https://api.openai.com/v1/responses` | Responses API native `web_search` tool, parse `url_citation` annotations | Codex-style grounding |
 | `ark` | `ARK_API_KEY` | `https://ark.cn-beijing.volces.com/api/v3/responses` | same as above: Responses API native `web_search` (Volcengine Ark) | needs an inference endpoint id (`ep-...`) |
@@ -51,7 +51,8 @@ actually observed from this host is measured in [Choosing backends](#choosing-ba
 
 ```bash
 dsh plugin --profile web add @240xu/dsh-websearch@2.46.1   # pick your version / profile
-# then restart the DSH process (neither the JS modules nor the client bundle is hot-replaced)
+# normally no restart: the running host hot-reloads plugin routes; refresh the browser for the new client bundle.
+# restart only if the host does not hot-reload plugin routes or the profile composition changed.
 ```
 
 **Confirm the version really exists on npm first** — right after a publish the CDN and the mirror lag behind:
@@ -110,7 +111,8 @@ Both appear in the provider dropdown under "Settings → Plugins → Web Search 
 ```bash
 dsh plugin --profile web remove @240xu/dsh-websearch
 dsh plugin --profile web add @240xu/dsh-websearch@<new version>
-# restart DSH
+# refresh the browser for the new client bundle; restart only if the host does not hot-reload plugins
+# or the profile composition changed
 ```
 
 **Verify**:
@@ -207,11 +209,13 @@ profile (see the profile-only table below).
 
 ## Settings
 
-The plugin registers a `unified-search` namespace with the DSH settings panel (Settings → "Web Search" in the left
-rail, a top-level section). **The panel edits 28 fields**; the other **48** split into two groups: 28 are driven by the
+The plugin registers a settings section through the `settings.section` slot (Settings → "Web Search" in the left
+rail, a top-level section). Current hosts key the plugin's settings row by the profile entry id `dsh-websearch`;
+`unified-search` is the legacy namespace/plugin name retained for older hosts, and the HTTP routes stay under
+`/api/unified-search/*`. **The panel edits 28 fields**; the other **48** split into two groups: 28 are driven by the
 panel's per-backend matrix (toggle / credential ref / endpoint / model family) and 20 are profile-only (table at the
 end of this section). The tables below are the full reference for all 76 Config fields; every one carries a
-`description`.
+schema `description` (exposed as `meta.description`).
 
 ### Core
 
@@ -519,8 +523,10 @@ Read-only, and not a Config field.)
 
 ### Platform compatibility
 
-- The whole Config tree is marked `meta.volatile`, which is what lets 0.2.0 SettingsForms generate the complete form;
-  the form copy comes from each field's `meta.description`.
+- Config is marked `meta.volatile` and every field carries a schema `description` (exposed as `meta.description`), so
+  the official DSH 0.2.x `SettingsForms` line can generate a complete schema-driven form. The bundled browser card
+  does not render from `meta.description`: it registers its own `settings.section` slot with localized copy, and on
+  current hosts reads and writes the settings row through `/api/unified-search/settings`.
 - `engines.node >= 20.3` (needs `AbortSignal.any`; Node 18 and 20.0–20.2 throw a `TypeError` on the first search).
 - Store paths follow the host home-path precedence: non-blank (trimmed) `DSH_HOME` > `os.homedir()/.dsh` (the exported
   resolver also accepts an explicit configured home for embedders and tests). Blank or whitespace-only overrides are
@@ -538,6 +544,14 @@ prerelease line; peer dependencies stay `*`).
 | DSH 0.2.x (`installSection` settings service) | legacy settings install | `unified` provider registered | legacy section install and live config source | absent credentials, MCP, skills, prompt, web server or fetch seam degrade locally |
 | DSH 0.2.x (`describe`/`mutate` settings service) | fenced HTTP settings bridge | `unified` provider registered | cached `describe()` snapshot refreshed on `settings/document-updated` | missing credentials, MCP manager, skills, system prompt, webServer or `registerFetchProvider` never blocks search or routes |
 | DSH 0.3.x including `0.3.0-rc.3` | same server seams plus optional client `connection` | `unified` provider registered | fenced HTTP bridge; card renders with `settings.section` / `settings.section.icon` when slots exist | absent `connection`, `settingsScope`, locale or slots degrade only that area; credential methods inside a present remote face degrade per control. The client still declares `remote.credentials` for 0.2.x, so a host without that namespace cannot activate the card |
+
+### Known compatibility and validation limits
+
+- The verified host matrix above is the supported surface; DSH versions outside `engines.dsh`, hosts without
+  `remote.credentials`, and hosts without the client `settings.section` slot are not covered.
+- Live backend reachability depends on egress and is a dated observation, not an offline gate. Release and deployment
+  steps are in [docs/OPERATIONS.md](https://github.com/240xu/dsh-websearch/blob/main/docs/OPERATIONS.md); performance
+  validation is in [docs/PERFORMANCE.md](https://github.com/240xu/dsh-websearch/blob/main/docs/PERFORMANCE.md).
 
 ## Choosing backends that work from your egress
 
@@ -672,11 +686,12 @@ tests/
 ## Test
 
 ```bash
-node --test tests/*.test.js        # unit + contract + routes + gates
-node --test tests/up-health.test.mjs
+npm test                           # offline tests/*.test.js only (same as node --test tests/*.test.js)
+node --test tests/up-health.test.mjs  # legacy plain-assert health test (outside the glob)
+bash tests/run-upstream-network.sh # explicit run of tests/*.network.js with proxy env cleared
 npm run test:coverage              # coverage floors (measured for lib/)
-npm run perf:smoke                 # offline local hot-path timings + structural checks
-npm run test:offline               # network-isolated full gate + guard self-test + offline pack check
+npm run perf:smoke                 # separate offline performance validation
+npm run test:offline               # network-isolated gate over tests/*.test.js
 npm run test:offline:pack          # npm pack --offline, tarball allowlist, Node entry imports
 ```
 
@@ -684,11 +699,14 @@ Each version's case count and result are recorded in `CHANGELOG.md` and `docs/re
 is checked by `tests/docs-consistency.test.js`); this README no longer hardcodes a count, because a hardcoded number
 always goes stale.
 
-Every test is **offline**: a local fake server or a stubbed fetch, no key, no network, and no contact with the host
-process. `npm run test:offline` enforces that claim: it isolates `DSH_HOME`/`TMPDIR`, clears proxy variables, and
-preloads `scripts/offline-network-guard.mjs` through `NODE_OPTIONS` so child test processes inherit it; loopback and
-Unix sockets stay allowed while every other `net`/`tls`/`http`/`https`/`fetch`/`dns` call fails with
-`ERR_OFFLINE_NETWORK_BLOCKED` before a socket or resolver is touched. Set `DSH_OFFLINE_GUARD=0` only for debugging.
+`npm test` runs only the offline `tests/*.test.js` files: each uses a local fake server or a stubbed fetch, needs no
+key, and does not contact the host process. `tests/*.network.js` and the plain-assert `tests/up-health.test.mjs` are
+outside that glob and run only when invoked explicitly; `tests/run-upstream-network.sh` clears proxy variables so the
+fetch stubs see the calls. `npm run test:offline` is the network-isolation gate for `tests/*.test.js`: it isolates
+`DSH_HOME`/`TMPDIR`, clears proxy variables, and preloads `scripts/offline-network-guard.mjs` through `NODE_OPTIONS`
+so child test processes inherit it; loopback and Unix sockets stay allowed while every other
+`net`/`tls`/`http`/`https`/`fetch`/`dns` call fails with `ERR_OFFLINE_NETWORK_BLOCKED` before a socket or resolver is
+touched. Set `DSH_OFFLINE_GUARD=0` only for debugging.
 
 `npm run perf:smoke` is a separate offline performance validation (fixed seed, temporary `DSH_HOME`, injected fake
 backends); its metrics, exclusions, and baseline are documented in

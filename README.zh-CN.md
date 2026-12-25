@@ -5,15 +5,15 @@
 [![npm version](https://img.shields.io/npm/v/@240xu/dsh-websearch.svg)](https://www.npmjs.com/package/@240xu/dsh-websearch)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-> Aggregated web search provider for [DeepSeek Harness](https://github.com/deepseek-ai/dsh) — one plugin id `unified` that fans out to sixteen backends concurrently, merges + URL-dedups results, and stays usable even when some backends go down.
+> Unified web search **and** fetch provider for [DeepSeek Harness](https://github.com/deepseek-ai/dsh) — one plugin id `unified` that fans out to sixteen backends concurrently, merges + URL-dedups results, and stays usable even when some backends go down.
 
-A pure-Cordis drop-in: registers one provider id at `ctx.web`; with `searchProvider: unified` pinned (see Install), the `dsh-web` selection rule never has to choose between it and the host's DeepSeek search providers. Zero-config search out of the box (Exa + Parallel + DuckDuckGo + SearXNG are keyless); API-key backends (DeepSeek / Anthropic / OpenAI / Ark / Brave / Tavily / Serper / Mojeek / Perplexity) auto-activate once their key is supplied via the credentials service or env.
+A pure-Cordis drop-in: registers two independent providers on `ctx.web` — `unified` for search (`web_search` fans out to every enabled backend, merges, de-dups, optionally reranks) and `unified-fetch` for fetch (`web_fetch` runs through the plugin's egress transport). With `searchProvider: unified` pinned (see Install), the `dsh-web` selection rule never has to choose between it and the host's DeepSeek search providers. Fetch never imports a search backend, so a search-only backend is always fine; a backend joins fetch only by declaring a fetch tool. Zero-config search out of the box (Exa + Parallel + DuckDuckGo + SearXNG are keyless); API-key backends (DeepSeek / Anthropic / OpenAI / Ark / Brave / Tavily / Serper / Mojeek / Perplexity) auto-activate once their key is supplied via the credentials service or env.
 
 ---
 
-DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：向 `ctx.web` 注册**唯一**的聚合搜索 provider `unified`，内置十六后端并发 fan-out，合并 + URL 去重后返回——即使部分后端宕机仍可用。
+DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：向 `ctx.web` 注册**两个独立 provider**——搜索用 `unified`（内置十六后端并发 fan-out，合并 + URL 去重后返回，即使部分后端宕机仍可用），抓取用 `unified-fetch`（`web_fetch` 走本插件的出网通道，即代理 / TLS forwarder）。
 
-纯 Cordis 直插：只注册一个 provider，所以 `dsh-web` 的选择规则永远不会触发 `WEB_PROVIDER_AMBIGUOUS`。**零配置即可搜索**——Exa + Parallel + DuckDuckGo + SearXNG 四者皆无 key、开箱即用；DeepSeek / Anthropic / OpenAI / 火山方舟 Ark / Brave / Tavily / Serper / Mojeek / Perplexity 在提供 API key 后自动激活。
+纯 Cordis 直插：`unified` 由 `searchProvider: unified` 钉住（见「安装」），因此 `dsh-web` 的选择规则不会在本插件与宿主 DeepSeek 搜索 provider 之间犹豫；fetch 从不 import 搜索后端，只有搜索能力的后端始终可用，后端只有声明 fetch 工具才会加入抓取（见下文自定义 MCP 后端）。**零配置即可搜索**——Exa + Parallel + DuckDuckGo + SearXNG 四者皆无 key、开箱即用；DeepSeek / Anthropic / OpenAI / 火山方舟 Ark / Brave / Tavily / Serper / Mojeek / Perplexity 在提供 API key 后自动激活。
 
 ## 后端与端点
 
@@ -27,7 +27,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 | `tavily` | `TAVILY_API_KEY` | `https://api.tavily.com/search` | REST JSON，面向 AI，`answer` + `results[]`，支持深度搜索 | 为 agent 设计 |
 | `serper` | `SERPER_API_KEY` | `https://google.serper.dev/search` | REST JSON，抓 Google `organic[]`，免费 2500/月 | 召回最强，底层是 Google |
 | `mojeek` | `MOJEEK_API_KEY` | `https://api.mojeek.com/search` | REST JSON，独立索引，免费 1000/天；Key 走 `api_key` **查询参数**（Mojeek 未定义 Authorization 头） | 无追踪，英文为主；请求日志只记端点、不记 query |
-| `deepseek` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com/anthropic/v1/messages` | Anthropic Messages API + 原生 `web_search_20250305` 服务端工具，模型 `deepseek-chat` | 厂商官方搜索 |
+| `deepseek` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com/anthropic/v1/messages` | Anthropic Messages API + 原生 `web_search_20250305` 服务端工具，模型 `deepseek-v4-flash` | 厂商官方搜索 |
 | `anthropic` | `ANTHROPIC_API_KEY` | `https://api.anthropic.com/v1/messages` | Anthropic Messages + `web_search_20250305`，模型 `claude-sonnet-4-6` | Claude Citations |
 | `openai` | `OPENAI_API_KEY` | `https://api.openai.com/v1/responses` | Responses API 原生 `web_search` 工具，解析 `url_citation` 注解 | Codex 式溯源 |
 | `ark` | `ARK_API_KEY` | `https://ark.cn-beijing.volces.com/api/v3/responses` | 同上：Responses API 原生 `web_search`（火山方舟） | 需要推理接入点 id（`ep-...`） |
@@ -46,7 +46,8 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 
 ```bash
 dsh plugin --profile web add @240xu/dsh-websearch@2.46.1   # 换成你要的版本 / profile
-# 然后重启 DSH 进程（JS 模块与 client bundle 都不会被热替换）
+# 通常无需重启：运行中的宿主会热重载插件路由；浏览器刷新后获取新的 client bundle。
+# 仅当宿主不热重载插件路由或 profile 组合发生变化时才重启。
 ```
 
 **装之前先确认这个版本真的已经在 npm 上了**——刚发布时 CDN 和镜像可能还没到位：
@@ -96,7 +97,7 @@ dsh plugin --profile web add @240xu/dsh-websearch@2.46.1 --registry=https://regi
 ```bash
 dsh plugin --profile web remove @240xu/dsh-websearch
 dsh plugin --profile web add @240xu/dsh-websearch@<新版本>
-# 重启 DSH
+# 刷新浏览器获取新的 client bundle；仅当宿主不热重载插件或 profile 组合发生变化时才重启
 ```
 
 **验收**：
@@ -187,9 +188,10 @@ ls -d ~/.dsh/profiles/web/node_modules/@deepseek-ai/* 2>/dev/null | xargs -n1 ba
 
 ## 配置
 
-插件向 DSH 设置面板注册 `unified-search` namespace（Settings → 左侧栏「搜索 / Web Search」，顶级分区）。
-**面板可编辑 28 个字段**；其余 **48 个字段**按用途分两类：28 个由面板的每后端矩阵驱动（开关 / 凭证引用 / 端点 / 模型家族），
-20 个是 profile-only（见文末表格）。下面的表格就是全部 76 个 Config 字段的参照，每个字段都有 `description`。
+插件通过 `settings.section` slot 注册设置分区（Settings → 左侧栏「搜索 / Web Search」，顶级分区）。当前宿主以 profile
+entry id `dsh-websearch` 作为插件设置行的 key；`unified-search` 是旧宿主沿用的兼容 namespace/插件名，HTTP 路由仍在
+`/api/unified-search/*`。**面板可编辑 28 个字段**；其余 **48 个字段**按用途分两类：28 个由面板的每后端矩阵驱动（开关 / 凭证引用 / 端点 / 模型家族），
+20 个是 profile-only（见文末表格）。下面的表格就是全部 76 个 Config 字段的参照，每个字段都有 schema `description`（即 `meta.description`）。
 
 ### 核心
 
@@ -321,7 +323,7 @@ bundle patch 把 `searchProvider` 钉成 `unified`，所以官方的 `deepseek-o
 **per-backend 超时上限**：`ddg` / `searxng` 专属上限 `min(8s, backendTimeoutMs)`——不可达后端不再拖住整个扇出尾。
 SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 页（第 2 页 429/5xx 回退第 1 页并冷却 60s；多实例 failover 始终只取第 1 页）。
 
-### 每后端矩阵（15 个后端）
+### 每后端矩阵（16 个后端）
 
 | 后端 | 开关（默认开） | 凭证引用 | 端点覆盖（profile-only） | 模型（profile-only） |
 |---|---|---|---|---|
@@ -475,7 +477,9 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 
 ### 平台兼容
 
-- Config 整棵树标记 `meta.volatile`，0.2.0 SettingsForms 才能生成完整表单；表单文案来自每个字段的 `meta.description`。
+- Config 整棵树标记 `meta.volatile`，每个字段都带 schema `description`（暴露为 `meta.description`），因此官方 DSH
+  0.2.x `SettingsForms` 线可以据此生成完整表单。内置的浏览器卡片不读取 `meta.description`：它通过自己的
+  `settings.section` slot 渲染本地化文案，并在当前宿主上经 `/api/unified-search/settings` 读写设置行。
 - `engines.node >= 20.3`（`AbortSignal.any` 需求，Node 18/20.0–20.2 首次搜索即 `TypeError`）。
 - 存储路径遵循宿主 home 解析优先级：非空（trim 后）`DSH_HOME` > `os.homedir()/.dsh`（导出的解析器也为嵌入方与
   测试提供显式 configured home 参数）。空白/纯空白覆盖视为未设置，支持 `~` / `~/` / `~\` 前缀按系统 home 展开，
@@ -491,6 +495,14 @@ peerDependencies 保持 `*` 不收紧）。
 | DSH 0.2.x（`installSection` 设置服务） | 旧版设置安装 | 注册 `unified` provider | 旧版 section 安装与实时配置源 | 缺少凭证、MCP、skills、systemPrompt、webServer 或 fetch seam 时仅局部降级 |
 | DSH 0.2.x（`describe`/`mutate` 设置服务） | 受围栏保护的 HTTP 设置桥 | 注册 `unified` provider | 缓存 `describe()` 快照，并在 `settings/document-updated` 时刷新 | 缺少凭证、MCP manager、skills、system prompt、webServer 或 `registerFetchProvider` 不会阻止搜索或路由注册 |
 | DSH 0.3.x（含 `0.3.0-rc.3`） | 同上服务面，客户端 `connection` 变为可选 | 注册 `unified` provider | 受围栏保护的 HTTP 设置桥；slot 存在时渲染 `settings.section` / `settings.section.icon` | 缺少 `connection`、`settingsScope`、locale 或 slot 时只降级对应区域；存在 remote 面但凭证方法缺失时按控件降级。客户端仍为 0.2.x 声明 `remote.credentials`，因此完全缺少该 namespace 的宿主无法激活设置卡片 |
+
+### 已知兼容与验证限制
+
+- 上面已验证的宿主矩阵就是支持的边界；超出 `engines.dsh` 的 DSH 版本、缺少 `remote.credentials` 的宿主，以及没有客户端
+  `settings.section` slot 的宿主不在覆盖范围内。
+- 后端实时可达性取决于出口，是一次有日期的实测，不是离线门禁。发布与部署步骤见
+  [docs/OPERATIONS.md](https://github.com/240xu/dsh-websearch/blob/main/docs/OPERATIONS.md)，性能验证见
+  [docs/PERFORMANCE.md](https://github.com/240xu/dsh-websearch/blob/main/docs/PERFORMANCE.md)。
 
 ## 选可用的后端
 
@@ -621,19 +633,22 @@ tests/
 ## 测试
 
 ```bash
-node --test tests/*.test.js        # 单元 + 契约 + 路由 + 门禁
-node --test tests/up-health.test.mjs
+npm test                           # 仅运行离线的 tests/*.test.js（等同 node --test tests/*.test.js）
+node --test tests/up-health.test.mjs  # 旧的纯 assert 健康测试（不在 glob 内）
+bash tests/run-upstream-network.sh # 显式运行 tests/*.network.js（先清空代理环境变量）
 npm run test:coverage              # 覆盖率下限（lib/ 实测值）
-npm run perf:smoke                 # 离线本地热路径计时 + 结构性检查
-npm run test:offline               # 断网完整门禁 + 守卫自检 + 离线打包检查
+npm run perf:smoke                 # 独立的离线性能验证
+npm run test:offline               # 针对 tests/*.test.js 的断网隔离门禁
 npm run test:offline:pack          # npm pack --offline、tarball 白名单、Node 入口导入检查
 ```
 
 每个版本的用例数与结果记录在 `CHANGELOG.md` 与 `docs/releases/<version>.md`（由 `tests/docs-consistency.test.js` 校验版本一致），
 README 不再写死计数——写死的数字一定会过期。
 
-所有测试都是**离线**的：本地 fake server / stub fetch，不需要 Key、不需要网络、不接触宿主进程。
-`npm run test:offline` 会验证这一承诺：隔离 `DSH_HOME`/`TMPDIR`、清空代理变量，并通过 `NODE_OPTIONS` 预加载
+`npm test` 只运行离线的 `tests/*.test.js`：每个用例使用本地 fake server 或 stub fetch，不需要 Key，也不接触宿主进程。
+`tests/*.network.js` 与纯 assert 的 `tests/up-health.test.mjs` 不在该 glob 内，只在显式调用时运行；
+`tests/run-upstream-network.sh` 会先清空代理环境变量，让 fetch stub 能收到调用。`npm run test:offline` 是针对
+`tests/*.test.js` 的网络隔离门禁：隔离 `DSH_HOME`/`TMPDIR`、清空代理变量，并通过 `NODE_OPTIONS` 预加载
 `scripts/offline-network-guard.mjs`（子进程测试会继承）；回环地址与 Unix socket 仍然允许，其余
 `net`/`tls`/`http`/`https`/`fetch`/`dns` 调用会在建立 socket 或解析前以 `ERR_OFFLINE_NETWORK_BLOCKED` 拒绝。
 仅在调试时设置 `DSH_OFFLINE_GUARD=0` 关闭守卫。
