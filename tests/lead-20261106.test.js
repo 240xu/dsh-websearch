@@ -194,7 +194,7 @@ test("client.js issue #8: credential save path is actually usable on DSH 0.2.x",
 
   // 3. `set()` envelope is checked, so a rejected write is not shown as saved.
   assert.match(src, /res\.ok === false/);
-  assert.match(src, /throw new Error\(res\.error\?\.message \?\? "credential write rejected"\)/);
+  assert.match(src, /if \(rejected\) throw structuredFailure\(res, "write-rejected"\)/);
 
   // 4. package.json dsh.client.inject is a PACKAGE-level list; adding the
   //    service key there would be wrong. Assert we did not.

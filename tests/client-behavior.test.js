@@ -434,8 +434,16 @@ test("a key re-typed while its save is in flight keeps the newer draft", async (
 });
 
 test("a key draft that was not re-edited is dropped after a successful save", async () => {
+  let configured = false;
   const { props, store } = bootCard({
-    connection: { api: { credentials: { set: async () => ({ ok: true }) } } },
+    connection: {
+      api: {
+        credentials: {
+          describe: async () => ({ result: { ok: true, value: { credentials: { BRAVE_API_KEY: { configured, writable: true } } } } }),
+          set: async () => { configured = true; return { ok: true }; },
+        },
+      },
+    },
   });
   props.editKey("BRAVE_API_KEY", "sk-once");
   await props.save();
@@ -537,7 +545,7 @@ test("a rejected credential write is reported, not silently accepted", async () 
   const failure = (snap.failedKeys ?? []).find((f) => f && f.ref === "BRAVE_API_KEY");
   assert.ok(failure, "an ok:false envelope is a failure");
   assert.notEqual(snap.keyState["BRAVE_API_KEY"]?.configured, true, "the key must not be marked configured");
-  assert.equal(failure.reason, "write rejected", "the reason is the fixed fallback, not the host text");
+  assert.equal(failure.reason, "write-rejected", "the reason is the fixed stable fallback, not the host text");
 });
 
 test("the keyed card forwards key edits to the controller action", async () => {
@@ -1032,16 +1040,19 @@ test("the card CSS uses only theme tokens the DSH design system defines", async 
 test("a credential read that started before a successful key save cannot unpaint it", async () => {
   let releaseRead;
   const gated = new Promise((resolve) => { releaseRead = resolve; });
-  let describeCalls = 0;
+  let braveReads = 0;
   const { props, store } = bootCard({
     settings: { ok: true, writable: true, value: { numResults: 8, enableBrave: true }, base: {}, user: {}, revision: 0 },
     remote: {
       credentials: {
         describe: async ([ref]) => {
-          describeCalls += 1;
-          if (ref === "BRAVE_API_KEY" && describeCalls > 0) {
-            const configured = await gated;
-            return { ok: true, value: { credentials: { [ref]: { configured, writable: true } } } };
+          if (ref === "BRAVE_API_KEY") {
+            braveReads += 1;
+            if (braveReads === 1) {
+              const configured = await gated;
+              return { ok: true, value: { credentials: { [ref]: { configured, writable: true } } } };
+            }
+            return { ok: true, value: { credentials: { [ref]: { configured: true, writable: true } } } };
           }
           return { ok: true, value: { credentials: { [ref]: { configured: false, writable: true } } } };
         },
@@ -1539,11 +1550,19 @@ test("a slow failed toggle cannot repaint after a newer success", async () => {
 });
 
 test("a failed credential read stays unknown and a later save clears it", async () => {
+  let written = false;
   const remote = {
     $on: () => () => {},
     credentials: {
-      describe: async () => ({ ok: false, error: { message: "nope" } }),
-      set: async () => ({ ok: true }),
+      describe: async (refs) => {
+        const list = Array.isArray(refs) ? refs : [refs];
+        if (!written) return { ok: false, error: { message: "nope" } };
+        return {
+          ok: true,
+          value: Object.fromEntries(list.map((ref) => [ref, { configured: ref === "BRAVE_API_KEY", writable: true }])),
+        };
+      },
+      set: async () => { written = true; return { ok: true }; },
     },
   };
   const { props, store, component } = bootCard({ remote });

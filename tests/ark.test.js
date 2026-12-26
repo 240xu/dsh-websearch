@@ -298,7 +298,7 @@ test("the Settings card declares Ark's key field and console link", () => {
   // this pins the two per-backend lookups a count cannot: the credential ref
   // the card reads/writes and the console shortcut.
   const src = readFileSync(new URL("../lib/client.js", HERE), "utf8");
-  assert.match(src, /\{ id: "ark", keyEnv: "ARK_API_KEY", label: "[^"]+" \}/u);
+  assert.match(src, /\{ id: "ark", keyEnv: "ARK_API_KEY" \}/u);
   assert.match(src, /ark: "https:\/\/console\.volcengine\.com\/ark\/region:ark\+cn-beijing\/apiKey"/u);
   assert.equal((src.match(/^\s*backendArk:/gmu) ?? []).length, 2, "backendArk must be defined in zh and en");
 });
