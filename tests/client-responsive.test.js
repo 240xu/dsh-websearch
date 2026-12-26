@@ -7,12 +7,15 @@
 //
 // Run: node --test tests/client-responsive.test.js
 
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { captureGlobals, withGlobal } from "./lib/client-fixtures.js";
 
 const CLIENT = new URL("../lib/client.js", import.meta.url);
 const PACKAGE = new URL("../package.json", import.meta.url);
+const globals = captureGlobals("document");
+afterEach(() => globals.restore());
 
 /** Boot the module factory with a stubbed window and the two react faces. */
 function loadModule() {
@@ -48,16 +51,13 @@ function loadModule() {
 /** Load the module once with a document stub and return the injected CSS. */
 function captureCss() {
   const styles = [];
-  globalThis.document = {
+  withGlobal("document", {
     querySelector: () => null,
     createElement: () => ({ dataset: {}, textContent: "" }),
     head: { appendChild: (tag) => styles.push(tag) },
-  };
-  try {
+  }, () => {
     loadModule();
-  } finally {
-    delete globalThis.document;
-  }
+  });
   return styles[0]?.textContent ?? "";
 }
 

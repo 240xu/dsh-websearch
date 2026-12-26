@@ -70,8 +70,6 @@ test("legacy history under cache/websearch migrates atomically into storages/web
   assert.equal(existsSync(legacyFile), false, "the legacy file is removed after migration");
   assert.equal(existsSync(paths.historyFile), true);
   assert.deepEqual(JSON.parse(readFileSync(paths.historyFile, "utf8")), ENTRIES);
-  assert.equal(statSync(paths.historyFile).mode & 0o077, 0, "history file is owner-only");
-  assert.equal(statSync(paths.historyDir).mode & 0o077, 0, "history directory is owner-only");
   assert.deepEqual(listed.map((e) => e.query), ["newest", "older"]);
 });
 
@@ -177,8 +175,30 @@ test("migration falls back to a verified temp+rename copy when direct rename fai
   assert.equal(migrated, true);
   assert.equal(existsSync(legacyFile), false);
   assert.deepEqual(JSON.parse(readFileSync(paths.historyFile, "utf8")), ENTRIES);
-  assert.equal(statSync(paths.historyFile).mode & 0o077, 0);
-  assert.equal(statSync(paths.historyDir).mode & 0o077, 0);
+});
+
+test("migrated history file and directory are owner-only on POSIX", {
+  skip: process.platform === "win32" ? "Windows does not enforce POSIX file mode bits" : false,
+}, () => {
+  for (const useFallback of [false, true]) {
+    const { paths, legacyFile } = freshHome();
+    writeLegacy(paths, ENTRIES);
+    if (useFallback) {
+      const rename = (from, to) => {
+        if (from === legacyFile) {
+          const err = new Error("cross-device link");
+          err.code = "EXDEV";
+          throw err;
+        }
+        return renameSync(from, to);
+      };
+      historyModule.migrateLegacyHistory({ legacyFile, historyFile: paths.historyFile, rename });
+    } else {
+      createHistoryStore({ dir: paths.historyDir, legacyFile }).list();
+    }
+    assert.equal(statSync(paths.historyFile).mode & 0o077, 0, "history file is owner-only");
+    assert.equal(statSync(paths.historyDir).mode & 0o077, 0, "history directory is owner-only");
+  }
 });
 
 test("a failed fallback copy preserves the old file and leaves no temp file", () => {
@@ -226,41 +246,80 @@ test("two child processes writing concurrently do not lose entries", async () =>
   const scriptPath = path.join(home, "writer.mjs");
   writeFileSync(scriptPath, `
 import { createHistoryStore } from ${JSON.stringify(historyUrl)};
-import { existsSync, writeFileSync } from "node:fs";
-const [dir, startFile, readyFile, prefix, count] = process.argv.slice(2);
-writeFileSync(readyFile, "ready");
-const gate = new Int32Array(new SharedArrayBuffer(4));
-while (!existsSync(startFile)) Atomics.wait(gate, 0, 0, 5);
+const [dir, prefix, count] = process.argv.slice(2);
 const store = createHistoryStore({ dir, maxEntries: 200, lockRetryMs: 2 });
+const go = new Promise((resolve) => {
+  process.once("message", (message) => { if (message === "go") resolve(); });
+});
+process.send("ready");
+await go;
 for (let i = 0; i < Number(count); i += 1) {
   await store.record({ query: prefix + i, time: i, resultCount: 0, backendsOk: 0, backendsTotal: 1 });
 }
+process.disconnect();
 `, "utf8");
-  const startFile = path.join(home, "start");
-  const readyA = path.join(home, "ready-a");
-  const readyB = path.join(home, "ready-b");
-  const spawnChild = (ready, prefix) => new Promise((resolve, reject) => {
+
+  const childTimeoutMs = 5000;
+  const spawnWriter = (prefix) => {
     const child = spawn(
       process.execPath,
-      [scriptPath, paths.historyDir, startFile, ready, prefix, "40"],
-      { stdio: ["ignore", "pipe", "pipe"] },
+      [scriptPath, paths.historyDir, prefix, "40"],
+      { stdio: ["ignore", "pipe", "pipe", "ipc"] },
     );
     let stderr = "";
     child.stderr.on("data", (chunk) => { stderr += chunk; });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`writer ${prefix} exited ${code}: ${stderr}`));
+    let resolveReady;
+    let rejectReady;
+    const ready = new Promise((resolve, reject) => {
+      resolveReady = resolve;
+      rejectReady = reject;
+    });
+    const closed = new Promise((resolve) => {
+      child.once("close", (code, signal) => {
+        rejectReady(new Error(`writer ${prefix} exited before ready (code=${code}, signal=${signal}): ${stderr}`));
+        resolve({ code, signal });
+      });
+    });
+    child.once("error", (error) => rejectReady(error));
+    child.once("message", (message) => { if (message === "ready") resolveReady(); });
+    return { child, ready, closed, label: `writer ${prefix}`, stderr: () => stderr };
+  };
+  const waitReady = (writer) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${writer.label} did not report ready within ${childTimeoutMs}ms: ${writer.stderr()}`));
+    }, childTimeoutMs);
+    writer.ready.then(() => {
+      clearTimeout(timer);
+      resolve();
+    }, (error) => {
+      clearTimeout(timer);
+      reject(error);
     });
   });
-  const spawned = [spawnChild(readyA, "a"), spawnChild(readyB, "b")];
-  const deadline = Date.now() + 5000;
-  while (!(existsSync(readyA) && existsSync(readyB))) {
-    if (Date.now() > deadline) throw new Error("writer children did not become ready");
-    await new Promise((r) => setTimeout(r, 5));
+  const waitExit = (writer) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      writer.child.kill("SIGKILL");
+      reject(new Error(`${writer.label} did not exit within ${childTimeoutMs}ms: ${writer.stderr()}`));
+    }, childTimeoutMs);
+    writer.closed.then(({ code, signal }) => {
+      clearTimeout(timer);
+      if (code === 0 && signal === null) resolve();
+      else reject(new Error(`${writer.label} exited code=${code} signal=${signal}: ${writer.stderr()}`));
+    });
+  });
+
+  const writers = [spawnWriter("a"), spawnWriter("b")];
+  try {
+    await Promise.all(writers.map(waitReady));
+    for (const writer of writers) writer.child.send("go");
+    await Promise.all(writers.map(waitExit));
+  } finally {
+    for (const writer of writers) {
+      if (writer.child.exitCode === null && writer.child.signalCode === null) writer.child.kill("SIGKILL");
+    }
+    await Promise.all(writers.map((writer) => writer.closed));
   }
-  writeFileSync(startFile, "go");
-  await Promise.all(spawned);
+
   const store = createHistoryStore({ dir: paths.historyDir, maxEntries: 200 });
   const entries = store.list();
   assert.equal(entries.length, 80);

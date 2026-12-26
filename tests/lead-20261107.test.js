@@ -10,47 +10,54 @@
 // `current = () => config` never read them, so a toggle saved from the UI was
 // a no-op. This pins the fix from PR #7 that we applied locally.
 
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const HERE = new URL(".", import.meta.url);
+const tempDirs = [];
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 test("apply() resolves live settings-service values, not stale initial config", async () => {
-  process.env.DSH_HOME = mkdtempSync(join(tmpdir(), "lead-settings-"));
+  const savedHome = process.env.DSH_HOME;
+  const home = mkdtempSync(join(tmpdir(), "lead-settings-"));
+  process.env.DSH_HOME = home;
+  tempDirs.push(home);
   // egressFetch() honours proxy env; clear it so the fake fetch is what the
   // provider actually calls (otherwise the request goes to the proxy).
   const savedProxy = {};
   for (const k of ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy"]) {
     savedProxy[k] = process.env[k]; delete process.env[k];
   }
-
-  const { apply } = await import("../lib/index.js");
-  const seen = [];
   const realFetch = globalThis.fetch;
-  globalThis.fetch = async (url) => {
-    seen.push(String(url));
-    return new Response(JSON.stringify({ results: [] }), {
-      status: 200, headers: { "content-type": "application/json" },
-    });
-  };
-
-  // The settings service holds a private searxng instance + safeSearch=false.
-  const settings = {
-    describe: () => [{ ns: "unified-search", value: { searxngBaseURL: "http://192.168.1.100:8385", safeSearch: false, enableSearxng: true }, base: {}, user: {} }],
-    mutate: async () => {},
-  };
-  let provider;
-  const ctx = {
-    get: () => undefined,
-    inject: (deps, cb) => { if (deps.includes("settings")) cb({ settings }); },
-    logger: { info() {}, warn() {}, debug() {}, error() {} },
-    web: { registerSearchProvider: (p) => { provider = p; } },
-  };
 
   try {
+    const { apply } = await import("../lib/index.js");
+    const seen = [];
+    globalThis.fetch = async (url) => {
+      seen.push(String(url));
+      return new Response(JSON.stringify({ results: [] }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    };
+
+    // The settings service holds a private searxng instance + safeSearch=false.
+    const settings = {
+      describe: () => [{ ns: "unified-search", value: { searxngBaseURL: "http://192.168.1.100:8385", safeSearch: false, enableSearxng: true }, base: {}, user: {} }],
+      mutate: async () => {},
+    };
+    let provider;
+    const ctx = {
+      get: () => undefined,
+      inject: (deps, cb) => { if (deps.includes("settings")) cb({ settings }); },
+      logger: { info() {}, warn() {}, debug() {}, error() {} },
+      web: { registerSearchProvider: (p) => { provider = p; } },
+    };
+
     // Empty config mimics what a DSH 0.2.x entry actually hands to apply().
     apply(ctx, {});
     assert.ok(provider, "provider must register");
@@ -64,6 +71,8 @@ test("apply() resolves live settings-service values, not stale initial config", 
     for (const [k, v] of Object.entries(savedProxy)) {
       if (v === undefined) delete process.env[k]; else process.env[k] = v;
     }
+    if (savedHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = savedHome;
   }
 });
 
@@ -122,6 +131,7 @@ test("N2: changing a backend's baseURL invalidates the cache", async () => {
   const path = await import("node:path");
   const fs = await import("node:fs");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-n2-"));
+  tempDirs.push(dir);
   const cache = createSearchCache({ dir, ttlMs: 900_000, maxEntries: 10 });
   let calls = 0;
   const backend = {
@@ -166,7 +176,6 @@ test("N2: changing a backend's baseURL invalidates the cache", async () => {
   opts = mkOpts("https://b.example");
   await provider.search(req, new AbortController().signal);
   assert.equal(calls, 2, "a changed backend setting must not be served from the old cache key");
-  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 // #58327 lesson, made a local contract: every non-2xx HTTP failure must go
@@ -201,6 +210,7 @@ test("resultHeader:false suppresses the model-facing header", async () => {
   const fs = await import("node:fs");
   const path = await import("node:path");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-rh-"));
+  tempDirs.push(dir);
   const backend = { id: "b", available: () => true, async search() { return { sources: [{ url: "https://e.com/1", title: "t" }], content: "BODY", truncated: false }; } };
   const mkOpts = (resultHeader) => ({
     enabledBackends: ["b"], numResults: 4, concurrency: 1, backendTimeoutMs: 5000,
@@ -219,5 +229,4 @@ test("resultHeader:false suppresses the model-facing header", async () => {
     assert.equal(content.includes("Web search results"), flag, `resultHeader=${flag} header presence`);
     assert.ok(content.includes("BODY"), "the backend body always survives");
   }
-  fs.rmSync(dir, { recursive: true, force: true });
 });

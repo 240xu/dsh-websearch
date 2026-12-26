@@ -3,13 +3,15 @@
 //
 // Run: node --test tests/client-polish.test.js
 
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { captureGlobals, waitForCredentials, waitForReady, withGlobal } from "./lib/client-fixtures.js";
 
 const CLIENT = new URL("../lib/client.js", import.meta.url);
 const PKG = new URL("../package.json", import.meta.url);
-const wait = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+const globals = captureGlobals("fetch", "document");
+afterEach(() => globals.restore());
 
 function loadModule(windowExtras = {}) {
   const src = readFileSync(CLIENT, "utf8");
@@ -210,16 +212,13 @@ function accessibleName(node, nodes, parents) {
 
 function captureCss() {
   const styles = [];
-  globalThis.document = {
+  withGlobal("document", {
     querySelector: () => null,
     createElement: () => ({ dataset: {}, textContent: "" }),
     head: { appendChild: (tag) => styles.push(tag) },
-  };
-  try {
+  }, () => {
     loadModule();
-  } finally {
-    delete globalThis.document;
-  }
+  });
   return styles[0]?.textContent ?? "";
 }
 
@@ -247,7 +246,7 @@ const EN = grabDictionary(SOURCE, "en");
 test("every backend with a note exposes its note as a referenced sr-only description", async () => {
   for (const [locale, dict] of [["zh", ZH], ["en", EN]]) {
     const { props, component } = bootCard({ localeDict: dict });
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     const { nodes, parents } = render(component, props, makeT(dict));
     const checkboxes = nodes.filter((node) => node.type === "input" && node.props?.type === "checkbox");
     assert.equal(checkboxes.length, 15, `${locale}: all built-in backend switches render`);
@@ -314,7 +313,6 @@ test("open-settings hint and credential failure copy are localized in both local
         },
       },
     });
-    await wait();
     const handlers = listeners.get("dsh-websearch:open-settings") ?? [];
     assert.equal(handlers.length, 1, `${locale}: the open-settings listener is installed`);
     handlers[0]();
@@ -332,7 +330,7 @@ test("open-settings hint and credential failure copy are localized in both local
       },
     };
     const { props, store, component } = bootCard({ remote, localeDict: dict });
-    await wait();
+    await waitForCredentials(store);
     props.editKey("BRAVE_API_KEY", "sk-live-secret");
     await props.save();
     const snap = store.getSnapshot();
@@ -367,7 +365,7 @@ test("a credential save confirms by re-reading instead of optimistically marking
     },
   };
   const { props, store } = bootCard({ remote });
-  await wait();
+  await waitForCredentials(store);
   props.editKey("BRAVE_API_KEY", "sk-new");
   await props.save();
   assert.deepEqual(calls.slice(-2), ["set", "describe"], "the write is followed by a fresh read");
@@ -389,7 +387,7 @@ test("a post-write credential read failure stays unknown and keeps the read-erro
     },
   };
   const { props, store, component } = bootCard({ remote });
-  await wait();
+  await waitForCredentials(store);
   props.editKey("BRAVE_API_KEY", "sk-test");
   await props.save();
   const snap = store.getSnapshot();
@@ -418,7 +416,7 @@ test("a confirmed credential read marks the key configured and clears the read e
     },
   };
   const { props, store } = bootCard({ remote });
-  await wait();
+  await waitForCredentials(store);
   props.editKey("BRAVE_API_KEY", "sk-good");
   await props.save();
   assert.deepEqual(calls.slice(-2), ["set", "describe"], "the write is confirmed by a fresh read");
@@ -453,7 +451,7 @@ test("settings write errors preserve structured code and field without message r
         return { ok: false, status: 400, json: async () => testCase.payload };
       },
     });
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     props.edit(testCase.edit[0], testCase.edit[1]);
     await props.save();
     const snap = store.getSnapshot();
@@ -476,7 +474,7 @@ test("settings conflict classification prefers structured code over message text
         return { ok: false, status: 400, json: async () => ({ ok: false, code: "SETTINGS_CONFLICT", error: "changed" }) };
       },
     });
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     props.edit("numResults", "9");
     await props.save();
     const snap = store.getSnapshot();
@@ -494,7 +492,7 @@ test("settings conflict classification prefers structured code over message text
         };
       },
     });
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     props.edit("numResults", "9");
     await props.save();
     const snap = store.getSnapshot();
@@ -514,7 +512,7 @@ test("field parsing from the message is only the legacy fallback when no structu
       };
     },
   });
-  await wait();
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("cacheTtl", "930");
   await props.save();
   const snap = store.getSnapshot();
@@ -529,7 +527,7 @@ test("legacy settings errors without code or field still map the named field", a
       return { ok: false, status: 400, json: async () => ({ ok: false, error: 'invalid value for "cacheTtl"' }) };
     },
   });
-  await wait();
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("cacheTtl", "930");
   await props.save();
   assert.deepEqual(store.getSnapshot().failedFields, ["cacheTtl"]);
@@ -543,7 +541,7 @@ test("toggle conflict classification uses the structured code, not a message mat
       settings,
       onWrite: () => ({ ok: false, code: "SETTINGS_CONFLICT", error: "changed" }),
     });
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     await props.setToggle("brave", true);
     assert.equal(store.getSnapshot().toggleConflict, true);
   }
@@ -552,7 +550,7 @@ test("toggle conflict classification uses the structured code, not a message mat
       settings,
       onWrite: () => ({ ok: false, code: "SETTINGS_FAILED", error: "prose mentions SETTINGS_CONFLICT" }),
     });
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     await props.setToggle("brave", true);
     assert.equal(store.getSnapshot().toggleFailed, true);
     assert.equal(store.getSnapshot().toggleConflict, false, "a non-conflict code is not overridden by message text");
@@ -575,7 +573,7 @@ test("credential write failures preserve a safe structured code and field", asyn
       },
     };
     const { props, store } = bootCard({ remote });
-    await wait();
+    await waitForCredentials(store);
     props.editKey("BRAVE_API_KEY", "sk-secret");
     await props.save();
     const snap = store.getSnapshot();

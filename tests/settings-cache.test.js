@@ -2,13 +2,20 @@
 // and refreshes it when this plugin's settings document changes. Calling
 // settings.describe() on every readiness probe reloads every profile bundle.
 
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-process.env.DSH_HOME = mkdtempSync(join(tmpdir(), "websearch-settings-cache-"));
+const previousDshHome = process.env.DSH_HOME;
+const dshHome = mkdtempSync(join(tmpdir(), "websearch-settings-cache-"));
+process.env.DSH_HOME = dshHome;
+after(() => {
+  if (previousDshHome === undefined) delete process.env.DSH_HOME;
+  else process.env.DSH_HOME = previousDshHome;
+  rmSync(dshHome, { recursive: true, force: true });
+});
 
 const { apply } = await import("../lib/index.js");
 

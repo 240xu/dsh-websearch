@@ -13,7 +13,7 @@
 
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createUnifiedSearchProvider } from "../lib/provider.js";
@@ -26,7 +26,11 @@ import { resolveStorePaths } from "../lib/store-paths.js";
 const CTX = { get: () => undefined };
 const realNow = Date.now;
 const bases = new Map();
-afterEach(() => { Date.now = realNow; });
+const dirs = [];
+afterEach(() => {
+  Date.now = realNow;
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 /**
  * The real disk cache (it owns the TTL rule) with access recording on top.
@@ -35,6 +39,7 @@ afterEach(() => { Date.now = realNow; });
  */
 function recordingCache(ttlS) {
   const dir = mkdtempSync(path.join(tmpdir(), "wsc-matrix-"));
+  dirs.push(dir);
   const inner = createSearchCache({ dir, ttlMs: () => ttlS * 1000, maxEntries: 20 });
   const reads = [];
   const writes = [];
@@ -135,16 +140,25 @@ test("cacheTtl: 0 stops the result cache, not the search history", async () => {
   // diagnostic store with its own switch (`historyEnabled`), so the two must be
   // asserted separately instead of being implied from one another.
   const home = mkdtempSync(path.join(tmpdir(), "wsc-hist-"));
+  dirs.push(home);
   const paths = resolveStorePaths({ DSH_HOME: home }, home);
   const cache = createSearchCache({ dir: paths.cacheDir, ttlMs: 0, maxEntries: 10 });
-  const history = createHistoryStore({
+  const historyStore = createHistoryStore({
     dir: paths.historyDir,
     legacyFile: path.join(paths.cacheRoot, "history.json"),
   });
+  const pendingWrites = [];
+  const history = {
+    record: (entry) => {
+      const pending = historyStore.record(entry);
+      pendingWrites.push(pending);
+      return pending;
+    },
+  };
   const { provider, calls } = providerWith(cache, { cacheTtlS: 0, historyEnabled: true }, history);
   await at(0, () => search(provider, "rust ownership rules"));
   await at(1000, () => search(provider, "rust ownership rules"));
-  await new Promise((r) => setTimeout(r, 60));
+  await Promise.all(pendingWrites);
   assert.equal(calls(), 2, "the result cache is bypassed");
   assert.equal(existsSync(paths.cacheRoot), false, "and writes nothing under the cache root");
   const recorded = readFileSync(paths.historyFile, "utf8");

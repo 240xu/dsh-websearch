@@ -11,11 +11,14 @@
 //
 // Run: node --test tests/client-behavior.test.js
 
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { captureGlobals, nextTurn, waitForCredentials, waitForReady, waitForSnapshot, withGlobal } from "./lib/client-fixtures.js";
 
 const CLIENT = new URL("../lib/client.js", import.meta.url);
+const globals = captureGlobals("fetch", "document");
+afterEach(() => globals.restore());
 
 /** Boot the module factory with a stubbed window and the two react faces. */
 function loadModule() {
@@ -226,14 +229,12 @@ test("the card renders one row per enabled keyed backend and no optional title w
     remote: { $on: () => () => {} },
   };
   module.apply(ctx);
-  // apply() kicks off bridge.load() without awaiting it; the card renders a
-  // placeholder until that resolves. Settle the microtask queue first.
-  await new Promise((resolve) => setTimeout(resolve, 20));
   const { desc, component } = registrations.find((r) => r && r.component) ?? {};
   assert.ok(component, "apply must register a render component");
   // The host converts hooks.<name> into props.use<Name>; the component calls it
   // during render, so the fake must expose the same shape.
   const injected = desc.inject();
+  await waitForReady(injected.hooks.unifiedSearchCard);
   const hostProps = { ...injected, t: (key) => key };
   hostProps.useUnifiedSearchCard = () => injected.hooks.unifiedSearchCard.getSnapshot();
   const element = component(hostProps);
@@ -275,14 +276,16 @@ test("an edit that arrives while a save is in flight is kept, not discarded as s
   // identity guard were dropped, the newer draft would be deleted as if it had
   // been saved, silently losing the user's last keystrokes.
   let release;
+  let markWriteStarted;
+  const writeStarted = new Promise((resolve) => { markWriteStarted = resolve; });
   const gate = new Promise((resolve) => { release = resolve; });
   const { props, store } = bootCard({
-    onWrite: async () => { await gate; return { ok: true, writable: true, value: { numResults: 3 }, base: {}, user: {}, revision: 2 }; },
+    onWrite: async () => { markWriteStarted(); await gate; return { ok: true, writable: true, value: { numResults: 3 }, base: {}, user: {}, revision: 2 }; },
   });
   props.edit("numResults", "3");
   const saving = props.save();
   // The write is parked inside the host call; change the field again.
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await writeStarted;
   props.edit("numResults", "5");
   release();
   await saving;
@@ -296,16 +299,19 @@ test("a revert typed while a save is in flight survives the save", async () => {
   // While the write is parked the committed value is still 8. Typing 8 back is
   // new intent, not a revert; the old equality shortcut discarded it.
   let release;
+  let markWriteStarted;
+  const writeStarted = new Promise((resolve) => { markWriteStarted = resolve; });
   const gate = new Promise((resolve) => { release = resolve; });
   const { props, store } = bootCard({
     onWrite: async () => {
+      markWriteStarted();
       await gate;
       return { ok: true, writable: true, value: { numResults: 3 }, base: {}, user: {}, revision: 2 };
     },
   });
   props.edit("numResults", "3");
   const saving = props.save();
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await writeStarted;
   props.edit("numResults", "8");
   release();
   await saving;
@@ -344,10 +350,8 @@ test("foreign credential invalidation events do not create a permanent banner", 
     },
   };
   const { store } = bootCard({ remote });
-  await new Promise((resolve) => setTimeout(resolve, 10));
   assert.ok(handlers.length > 0, "the card subscribed to credential invalidations");
-  handlers[0]("OTHER_PLUGIN_KEY");
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await handlers[0]("OTHER_PLUGIN_KEY");
   assert.equal(store.getSnapshot().readErrors.length, 0,
     "a ref this card does not own must be ignored");
 });
@@ -409,20 +413,22 @@ test("a key re-typed while its save is in flight keeps the newer draft", async (
   // the snapshot were taken after the await (or compared by text instead of
   // object identity), the newer draft would be deleted as if it had been saved.
   let release;
+  let markWriteStarted;
+  const writeStarted = new Promise((resolve) => { markWriteStarted = resolve; });
   const gate = new Promise((resolve) => { release = resolve; });
   const written = [];
   const { props, store } = bootCard({
     connection: {
       api: {
         credentials: {
-          set: async ({ ref, value }) => { written.push([ref, value]); await gate; return { ok: true }; },
+          set: async ({ ref, value }) => { written.push([ref, value]); markWriteStarted(); await gate; return { ok: true }; },
         },
       },
     },
   });
   props.editKey("BRAVE_API_KEY", "sk-first");
   const saving = props.save();
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await writeStarted;
   props.editKey("BRAVE_API_KEY", "sk-second");
   release();
   await saving;
@@ -463,9 +469,7 @@ test("a credential read failure is reported as readErrors, not failedKeys", asyn
       },
     },
   });
-  // apply() calls refreshAllCredentials() on mount; give it a tick to land.
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await waitForSnapshot(store, (snapshot) => (snapshot.readErrors ?? []).some((f) => f && f.ref === "BRAVE_API_KEY"));
   const snap = store.getSnapshot();
   const readFailure = (snap.readErrors ?? []).find((f) => f && f.ref === "BRAVE_API_KEY");
   assert.ok(readFailure, "a failed read is reported");
@@ -489,10 +493,9 @@ test("metered backends render in their own group and never in the keyless group"
     remote: { $on: () => () => {} },
   };
   module.apply(ctx);
-  // apply() kicks off bridge.load() without awaiting it; settle before rendering.
-  await new Promise((resolve) => setTimeout(resolve, 20));
   const { desc, component } = registrations.find((r) => r && r.component) ?? {};
   const injected = desc.inject();
+  await waitForReady(injected.hooks.unifiedSearchCard);
   const hostProps = { ...injected, t: (key) => key };
   hostProps.useUnifiedSearchCard = () => injected.hooks.unifiedSearchCard.getSnapshot();
   const seen = [];
@@ -579,9 +582,9 @@ test("the status strip reports enabled and keyed counts", async () => {
     remote: { $on: () => () => {} },
   };
   module.apply(ctx);
-  await new Promise((resolve) => setTimeout(resolve, 20));
   const { desc, component } = registrations.find((r) => r && r.component) ?? {};
   const injected = desc.inject();
+  await waitForReady(injected.hooks.unifiedSearchCard);
   const hostProps = { ...injected, t: (key) => key };
   hostProps.useUnifiedSearchCard = () => injected.hooks.unifiedSearchCard.getSnapshot();
   const seen = [];
@@ -637,9 +640,9 @@ test("a host settingsScope is used instead of the HTTP bridge", async () => {
     remote: { $on: () => () => {} },
   };
   module.apply(ctx);
-  await new Promise((resolve) => setTimeout(resolve, 20));
   const { desc } = registrations.find((r) => r && r.component) ?? {};
   const injected = desc.inject();
+  await waitForReady(injected.hooks.unifiedSearchCard);
   injected.edit("numResults", "3");
   await injected.save();
   assert.equal(fetches, 0, "a bound settingsScope must bypass the HTTP bridge entirely");
@@ -661,8 +664,8 @@ test("the legacy connection credentials API is used when the remote face is abse
       },
     },
   });
-  // apply() calls refreshAllCredentials() on mount; no manual kick needed.
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  // apply() calls refreshAllCredentials() on mount; wait for those reads to settle.
+  await waitForCredentials(store);
   assert.ok(described.length >= 1, "the legacy describe() is called");
   assert.ok(described.every((refs) => refs.length === 1), "one ref per describe call");
   assert.ok(described.some((refs) => refs[0] === "BRAVE_API_KEY"), "BRAVE_API_KEY is among the read refs");
@@ -687,9 +690,9 @@ test("R3-1 the language field stays free text, not a select", async () => {
     remote: { $on: () => () => {} },
   };
   module.apply(ctx);
-  await new Promise((r) => setTimeout(r, 20));
   const { desc, component } = registrations.find((r) => r && r.component) ?? {};
   const injected = desc.inject();
+  await waitForReady(injected.hooks.unifiedSearchCard);
   const hostProps = { ...injected, t: (key) => key };
   hostProps.useUnifiedSearchCard = () => injected.hooks.unifiedSearchCard.getSnapshot();
   const nodes = [];
@@ -721,9 +724,9 @@ test("R3-2 the save button is disabled while the scope is read-only", async () =
     remote: { $on: () => () => {} },
   };
   module.apply(ctx);
-  await new Promise((r) => setTimeout(r, 20));
   const { desc, component } = registrations.find((r) => r && r.component) ?? {};
   const injected = desc.inject();
+  await waitForReady(injected.hooks.unifiedSearchCard);
   injected.edit("numResults", "3");
   const hostProps = { ...injected, t: (key) => key };
   hostProps.useUnifiedSearchCard = () => injected.hooks.unifiedSearchCard.getSnapshot();
@@ -753,9 +756,9 @@ test("R3-3 every key the card renders through t() exists in the dictionaries", a
     remote: { $on: () => () => {} },
   };
   module.apply(ctx);
-  await new Promise((r) => setTimeout(r, 20));
   const { desc, component } = registrations.find((r) => r && r.component) ?? {};
   const injected = desc.inject();
+  await waitForReady(injected.hooks.unifiedSearchCard);
   const used = [];
   const hostProps = { ...injected, t: (key) => { used.push(key); return key; } };
   hostProps.useUnifiedSearchCard = () => injected.hooks.unifiedSearchCard.getSnapshot();
@@ -821,7 +824,7 @@ test("a 404/503 snapshot renders an explicit unavailable state, not a fabricated
     status: 503,
     json: async () => ({ ok: false, writable: false, reason: "settings-unavailable" }),
   }));
-  await new Promise((r) => setTimeout(r, 20));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const snapshot = props.hooks.unifiedSearchCard.getSnapshot();
   assert.equal(snapshot.unavailable, true);
   const nodes = flatten(component, props);
@@ -835,7 +838,7 @@ test("a read-only snapshot disables every control through the form fieldset", as
     status: 200,
     json: async () => ({ ok: true, writable: false, value: { numResults: 8, enableBrave: false }, base: {}, user: {}, revision: 1 }),
   }));
-  await new Promise((r) => setTimeout(r, 20));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const nodes = flatten(component, props);
   const fieldsets = nodes.filter((n) => n.type === "fieldset");
   assert.equal(fieldsets.length, 1);
@@ -856,7 +859,8 @@ test("a stale settings load cannot roll back a newer write", async () => {
   });
   await props.setToggle("enableBrave", true);
   releaseGet({ ok: true, writable: true, value: { numResults: 8, enableBrave: false }, base: {}, user: {}, revision: 0 });
-  await new Promise((r) => setTimeout(r, 20));
+  // Let the released GET promise chain finish so the stale-load guard is exercised.
+  await nextTurn();
   const snapshot = store.getSnapshot();
   assert.equal(snapshot.value.enableBrave, true, "the stale load must not flip the toggle back");
   assert.equal(snapshot.revision, 1, "the stale revision must not be restored");
@@ -880,7 +884,7 @@ test("a backend toggle updates immediately while its write is in flight", async 
       json: async () => ({ ok: true, writable: true, value: { numResults: 8, enableBrave: true }, base: {}, user: {}, revision: 2 }),
     };
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await waitForReady(props.hooks.unifiedSearchCard);
   assert.equal(store.getSnapshot().value.enableBrave, false);
 
   const pending = props.setToggle("brave", true);
@@ -907,7 +911,7 @@ test("a failed toggle reverts the optimistic value and reports the failure", asy
     }
     return { ok: false, status: 500, json: async () => ({ ok: false, error: "write failed" }) };
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const pending = props.setToggle("brave", true);
   assert.equal(store.getSnapshot().value.enableBrave, true, "the click must paint optimistically");
   await pending;
@@ -939,14 +943,13 @@ test("an older success cannot override a newer click's optimistic value", async 
     await secondGate;
     return { ok: true, status: 200, json: async () => ({ ok: true, writable: true, value: { numResults: 8, enableBrave: false }, base: {}, user: {}, revision: 3 }) };
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const first = props.setToggle("brave", true);
   const second = props.setToggle("brave", false);
   assert.equal(store.getSnapshot().value.enableBrave, false, "the latest click owns the visible state");
 
   releaseFirst();
   await first;
-  await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(store.getSnapshot().value.enableBrave, false, "the first response must not paint over the pending second click");
 
   releaseSecond();
@@ -975,7 +978,7 @@ test("a save conflict refreshes the revision so the retry can succeed", async ()
     }
     return { ok: true, status: 200, json: async () => ({ ok: true, writable: true, value: { numResults: 3 }, base: {}, user: {}, revision: 2 }) };
   });
-  await new Promise((r) => setTimeout(r, 20));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("numResults", "3");
   await props.save();
   assert.equal(store.getSnapshot().conflict, true, "the conflict is reported");
@@ -1017,16 +1020,13 @@ test("the card CSS uses only theme tokens the DSH design system defines", async 
     "switch-thumb",
   ]);
   const styles = [];
-  globalThis.document = {
+  withGlobal("document", {
     querySelector: () => null,
     createElement: () => ({ dataset: {}, textContent: "" }),
     head: { appendChild: (tag) => styles.push(tag) },
-  };
-  try {
+  }, () => {
     loadModule();
-  } finally {
-    delete globalThis.document;
-  }
+  });
   const css = styles[0]?.textContent ?? "";
   const tokens = [...new Set(css.match(/--dsw-alias-[a-z0-9-]+/g) ?? [])]
     .map((t) => t.replace("--dsw-alias-", ""));
@@ -1039,6 +1039,8 @@ test("the card CSS uses only theme tokens the DSH design system defines", async 
 
 test("a credential read that started before a successful key save cannot unpaint it", async () => {
   let releaseRead;
+  let markFirstRead;
+  const firstReadStarted = new Promise((resolve) => { markFirstRead = resolve; });
   const gated = new Promise((resolve) => { releaseRead = resolve; });
   let braveReads = 0;
   const { props, store } = bootCard({
@@ -1049,6 +1051,7 @@ test("a credential read that started before a successful key save cannot unpaint
           if (ref === "BRAVE_API_KEY") {
             braveReads += 1;
             if (braveReads === 1) {
+              markFirstRead();
               const configured = await gated;
               return { ok: true, value: { credentials: { [ref]: { configured, writable: true } } } };
             }
@@ -1060,12 +1063,12 @@ test("a credential read that started before a successful key save cannot unpaint
       },
     },
   });
-  await new Promise((r) => setTimeout(r, 10));
+  await firstReadStarted;
   props.editKey("BRAVE_API_KEY", "sk-live-test-key");
   await props.save();
   assert.equal(store.getSnapshot().keyState.BRAVE_API_KEY.configured, true, "the save repaints the badge");
   releaseRead(false);
-  await new Promise((r) => setTimeout(r, 10));
+  await nextTurn();
   assert.equal(store.getSnapshot().keyState.BRAVE_API_KEY.configured, true, "the stale read must not unpaint it");
 });
 
@@ -1078,7 +1081,7 @@ test("one invalid field makes Save all-or-nothing: no partial POST", async () =>
     posts.push(JSON.parse(init.body));
     return { ok: true, status: 200, json: async () => ({ ok: true, writable: true, value: { numResults: 12, cacheTtl: 900 }, base: {}, user: {}, revision: 2 }) };
   });
-  await new Promise((r) => setTimeout(r, 20));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("numResults", "12");
   props.edit("cacheTtl", "45");
   await props.save();
@@ -1093,7 +1096,7 @@ test("cache TTL is disabled and explains itself while the cache is off", async (
     ok: true, status: 200,
     json: async () => ({ ok: true, writable: true, value: { numResults: 8, cacheEnabled: true, cacheTtl: 900 }, base: {}, user: {}, revision: 1 }),
   }));
-  await new Promise((r) => setTimeout(r, 20));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("cacheEnabled", "false");
   const nodes = flatten(component, props);
   const ttl = nodes.find((n) => n.type === "input" && n.props["aria-label"] === "cacheTtlLabel");
@@ -1111,7 +1114,7 @@ test("the save button stays focusable after a successful save", async () => {
     }
     return { ok: true, status: 200, json: async () => ({ ok: true, writable: true, value: { numResults: 4 }, base: {}, user: {}, revision: 2 }) };
   });
-  await new Promise((r) => setTimeout(r, 20));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("numResults", "4");
   await props.save();
   const nodes = flatten(component, props);
@@ -1124,7 +1127,7 @@ test("official intervention disables the controls the provider overrides", async
     ok: true, status: 200,
     json: async () => ({ ok: true, writable: true, value: { numResults: 8, intervention: "balanced" }, base: {}, user: {}, revision: 1 }),
   }));
-  await new Promise((r) => setTimeout(r, 20));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("intervention", "official");
   const nodes = flatten(component, props);
   const byLabel = (label) => nodes.find((n) => (n.type === "input" || n.type === "select") && n.props["aria-label"] === label);
@@ -1144,7 +1147,7 @@ test("switching to official drops overridden drafts instead of saving ignored va
     posts.push(JSON.parse(init.body));
     return { ok: true, status: 200, json: async () => ({ ok: true, writable: true, value: { intervention: "official" }, base: {}, user: {}, revision: 2 }) };
   });
-  await new Promise((r) => setTimeout(r, 20));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("numResults", "40");
   props.edit("rerank", "true");
   props.edit("intervention", "official");
@@ -1166,7 +1169,7 @@ test("staging balanced away from a saved official keeps the results edit", async
     posts.push(JSON.parse(init.body));
     return { ok: true, status: 200, json: async () => ({ ok: true, writable: true, value: { intervention: "balanced", numResults: 40 }, base: {}, user: {}, revision: 2 }) };
   });
-  await new Promise((r) => setTimeout(r, 20));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("intervention", "balanced");
   props.edit("numResults", "40");
   const input = flatten(component, props).find((n) => n.type === "input" && n.props["aria-label"] === "numResultsLabel");
@@ -1186,7 +1189,7 @@ test("an invalid overridden draft cannot block Save after switching to official"
     posts.push(JSON.parse(init.body));
     return { ok: true, status: 200, json: async () => ({ ok: true, writable: true, value: { intervention: "official" }, base: {}, user: {}, revision: 2 }) };
   });
-  await new Promise((r) => setTimeout(r, 20));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("numResults", "150");
   props.edit("intervention", "official");
   await props.save();
@@ -1198,7 +1201,7 @@ test("an invalid overridden draft cannot block Save after switching to official"
 
 test("dropping an invalid overridden draft clears the validation status", async () => {
   const { props, store } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("numResults", "150");
   await props.save();
   assert.equal(store.getSnapshot().failed, true);
@@ -1226,7 +1229,7 @@ function sliderHarness() {
 
 test("intervention slider is discrete and commits only on release", async () => {
   const { props, store, component, lastWrite } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const input = flatten(component, props).find((n) => n.type === "input" && n.props.type === "range");
   assert.ok(input, "the intervention control renders as a range");
   assert.equal(input.props.min, 0);
@@ -1255,7 +1258,7 @@ test("intervention slider is discrete and commits only on release", async () => 
 
 test("clicking a slider label commits that stop", async () => {
   const { props, store, component } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const label = flatten(component, props).find((n) =>
     n.type === "button" && n.props.className === "wsc-sliderLabel" && n.props.children === "interventionOfficialShort"
   );
@@ -1266,7 +1269,7 @@ test("clicking a slider label commits that stop", async () => {
 
 test("intervention slider keeps drafts while dragging through official", async () => {
   const { props, store, component } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const input = flatten(component, props).find((n) => n.type === "input" && n.props.type === "range");
   const { input: fake } = sliderHarness();
   props.edit("numResults", "40");
@@ -1283,20 +1286,18 @@ test("intervention slider keeps drafts while dragging through official", async (
 
 test("intervention slider commits the settled keyboard stop without a drag", async () => {
   const { props, store, component } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const input = flatten(component, props).find((n) => n.type === "input" && n.props.type === "range");
   const { input: fake } = sliderHarness();
   input.props.onKeyUp({ currentTarget: fake(0), key: "ArrowRight" });
-  await new Promise((r) => setTimeout(r, 220));
-  assert.equal(store.getSnapshot().stagedText("intervention"), "official");
+  await waitForSnapshot(store, (snapshot) => snapshot.stagedText("intervention") === "official");
   input.props.onKeyUp({ currentTarget: fake(2), key: "ArrowRight" });
-  await new Promise((r) => setTimeout(r, 220));
-  assert.equal(store.getSnapshot().stagedText("intervention"), "thorough");
+  await waitForSnapshot(store, (snapshot) => snapshot.stagedText("intervention") === "thorough");
 });
 
 test("rapid keyboard stops do not commit through official and drop drafts", async () => {
   const { props, store, component } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const input = flatten(component, props).find((n) => n.type === "input" && n.props.type === "range");
   const { input: fake } = sliderHarness();
   props.edit("numResults", "40");
@@ -1304,14 +1305,13 @@ test("rapid keyboard stops do not commit through official and drop drafts", asyn
   input.props.onKeyUp({ currentTarget: keyboard, key: "ArrowRight" });
   keyboard.value = "2";
   input.props.onKeyUp({ currentTarget: keyboard, key: "ArrowRight" });
-  await new Promise((r) => setTimeout(r, 220));
-  assert.equal(store.getSnapshot().stagedText("intervention"), "thorough");
+  await waitForSnapshot(store, (snapshot) => snapshot.stagedText("intervention") === "thorough");
   assert.equal(store.getSnapshot().stagedText("numResults"), "40", "the intermediate official stop never commits");
 });
 
 test("releasing on the committed stop is a no-op", async () => {
   const { props, store, requests, component } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const input = flatten(component, props).find((n) => n.type === "input" && n.props.type === "range");
   const { input: fake } = sliderHarness();
   input.props.onPointerUp({ currentTarget: fake(1) });
@@ -1322,7 +1322,7 @@ test("releasing on the committed stop is a no-op", async () => {
 
 test("a cancelled pointer gesture restores the committed stop", async () => {
   const { props, store, component } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const input = flatten(component, props).find((n) => n.type === "input" && n.props.type === "range");
   const { parent, input: fake } = sliderHarness();
   const dragged = fake(2);
@@ -1336,7 +1336,7 @@ test("a cancelled pointer gesture restores the committed stop", async () => {
 
 test("thorough forces and locks the rerank control", async () => {
   const { props, store, component } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("rerank", "true");
   props.edit("intervention", "thorough");
   const nodes = flatten(component, props);
@@ -1350,7 +1350,7 @@ test("thorough forces and locks the rerank control", async () => {
 
 test("thorough forces deepCoverage and locks the control, mirroring rerank", async () => {
   const { props, component } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("intervention", "thorough");
   const nodes = flatten(component, props);
   const deep = nodes.find((n) => n.type === "select" && n.props.id === "wsc-deepCoverage");
@@ -1362,7 +1362,7 @@ test("thorough forces deepCoverage and locks the control, mirroring rerank", asy
 
 test("the DeepSeek switch renders the hint its control points at", async () => {
   const { props, component } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const nodes = flatten(component, props);
   const control = nodes.find((n) => n.type === "select" && n.props.id === "wsc-deepseekApiEnabled");
   assert.notEqual(control, undefined);
@@ -1375,7 +1375,7 @@ test("the DeepSeek switch renders the hint its control points at", async () => {
 
 test("advanced field hints stay inside the same grid cell as their controls", async () => {
   const { props, component } = bootCard();
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const hostProps = { ...props, t: (key) => key };
   hostProps.useUnifiedSearchCard = () => props.hooks.unifiedSearchCard.getSnapshot();
   const parents = new Map();
@@ -1417,7 +1417,7 @@ test("official leaves the breaker and history switches operable", async () => {
   // The provider honours both under every tier (resolveOptions only gates
   // multiQuery and deepCoverage), so locking them would strand live settings.
   const { props, component } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("intervention", "official");
   const nodes = flatten(component, props);
   for (const id of ["wsc-breakerEnabled", "wsc-historyEnabled"]) {
@@ -1442,7 +1442,7 @@ test("every t() key the card uses exists in both dictionaries", async () => {
 
 test("reverting an invalid field clears its error instead of leaving Save dead", async () => {
   const { props, store } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("numResults", "999");
   await props.save();
   assert.equal(store.getSnapshot().failed, true);
@@ -1464,7 +1464,7 @@ test("clearing a rejected credential clears its error", async () => {
     },
   };
   const { props, store } = bootCard({ remote });
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.editKey("BRAVE_API_KEY", "sk-test");
   await props.save();
   assert.equal(store.getSnapshot().failed, true);
@@ -1477,7 +1477,7 @@ test("clearing a rejected credential clears its error", async () => {
 
 test("clicking the selected label cancels a drag preview", async () => {
   const { props, store, component } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const nodes = flatten(component, props);
   const input = nodes.find((n) => n.type === "input" && n.props.type === "range");
   const labels = nodes.filter((n) => n.type === "button" && n.props.className === "wsc-sliderLabel");
@@ -1496,7 +1496,7 @@ test("clicking the selected label cancels a drag preview", async () => {
 
 test("a pending keyboard settle cannot commit through a later label click", async () => {
   const { props, store, component } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const nodes = flatten(component, props);
   const input = nodes.find((n) => n.type === "input" && n.props.type === "range");
   const labels = nodes.filter((n) => n.type === "button" && n.props.className === "wsc-sliderLabel");
@@ -1506,6 +1506,8 @@ test("a pending keyboard settle cannot commit through a later label click", asyn
   props.edit("numResults", "40");
   input.props.onKeyUp({ currentTarget: keyboard, key: "ArrowRight" });
   labels[1].props.onClick();
+  // Negative assertion: wait past the product's 160ms keyboard-settle delay to
+  // prove the cancelled timer never commits; no state change is expected.
   await new Promise((r) => setTimeout(r, 220));
   assert.equal(store.getSnapshot().stagedText("intervention"), undefined);
   assert.equal(store.getSnapshot().stagedText("numResults"), "40", "the old settle must not drop drafts");
@@ -1513,7 +1515,7 @@ test("a pending keyboard settle cannot commit through a later label click", asyn
 
 test("dragging after a keyboard settle wins over the old timer", async () => {
   const { props, store, component } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const input = flatten(component, props).find((n) => n.type === "input" && n.props.type === "range");
   const { input: fake } = sliderHarness();
   const keyboard = fake(0);
@@ -1521,6 +1523,8 @@ test("dragging after a keyboard settle wins over the old timer", async () => {
   props.edit("numResults", "40");
   input.props.onKeyUp({ currentTarget: keyboard, key: "ArrowRight" });
   input.props.onChange({ currentTarget: fake(2) });
+  // Negative assertion: wait past the product's 160ms keyboard-settle delay to
+  // prove the cancelled timer never commits; no state change is expected.
   await new Promise((r) => setTimeout(r, 220));
   assert.equal(store.getSnapshot().stagedText("intervention"), undefined, "the old official settle is cancelled");
   assert.equal(store.getSnapshot().stagedText("numResults"), "40");
@@ -1530,19 +1534,28 @@ test("dragging after a keyboard settle wins over the old timer", async () => {
 
 test("a slow failed toggle cannot repaint after a newer success", async () => {
   let writes = 0;
+  let releaseFirst;
+  let markFirstStarted;
+  const firstStarted = new Promise((resolve) => { markFirstStarted = resolve; });
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
   const { props, store } = bootCard({
     settings: { ok: true, writable: true, value: { numResults: 8, enableBrave: false }, base: {}, user: {}, revision: 0 },
     onWrite: async () => {
       writes += 1;
       if (writes === 1) {
-        await new Promise((r) => setTimeout(r, 20));
+        markFirstStarted();
+        await firstGate;
         return { ok: false, code: "SETTINGS_CONFLICT", error: "changed" };
       }
       return { ok: true, writable: true, value: { numResults: 8, enableBrave: true }, base: {}, user: {}, revision: 2 };
     },
   });
-  await new Promise((r) => setTimeout(r, 10));
-  await Promise.all([props.setToggle("enableBrave", true), props.setToggle("enableBrave", true)]);
+  await waitForReady(store);
+  const first = props.setToggle("enableBrave", true);
+  await firstStarted;
+  const second = props.setToggle("enableBrave", true);
+  releaseFirst();
+  await Promise.all([first, second]);
   const snap = store.getSnapshot();
   assert.equal(snap.value.enableBrave, true);
   assert.equal(snap.toggleFailed, false, "the newer success wins");
@@ -1566,7 +1579,7 @@ test("a failed credential read stays unknown and a later save clears it", async 
     },
   };
   const { props, store, component } = bootCard({ remote });
-  await new Promise((r) => setTimeout(r, 20));
+  await waitForCredentials(store);
   const failed = store.getSnapshot();
   assert.equal(failed.keyState.BRAVE_API_KEY.configured, undefined, "a read failure is not 'not configured'");
   assert.ok(failed.readErrors.some((f) => f.ref === "BRAVE_API_KEY"));
@@ -1599,7 +1612,7 @@ test("an explicit enabledBackends override replaces and disables the switches", 
       return { ok: true, writable: true, value: { enableExa: false, enableBrave: true }, base: {}, user: {}, revision: 2 };
     },
   });
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   assert.equal(store.getSnapshot().overrideSource, "user");
   let nodes = flatten(component, props);
   assert.ok(nodes.find((n) => n.props.id === "wsc-override-hint"), "the override banner is visible");
@@ -1609,8 +1622,7 @@ test("an explicit enabledBackends override replaces and disables the switches", 
   assert.equal(toggles.filter((n) => n.props.checked === true).length, 1, "only the override list is enabled");
   const clear = nodes.find((n) => n.type === "button" && n.props.children === "clearOverride");
   assert.ok(clear, "the user override offers a clear action");
-  clear.props.onClick();
-  await new Promise((r) => setTimeout(r, 10));
+  await clear.props.onClick();
   assert.deepEqual(seen.at(-1).ops, [{ op: "unset", path: ["enabledBackends"] }]);
   nodes = flatten(component, props);
   assert.equal(nodes.some((n) => n.props.id === "wsc-override-hint"), false);
@@ -1626,7 +1638,7 @@ test("an override listing the DeepSeek API keeps it counted and locked", async (
       base: {}, user: { enabledBackends: ["deepseekApi"] }, revision: 1,
     },
   });
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const nodes = flatten(component, props);
   assert.ok(nodes.find((n) => n.props?.id === "wsc-override-hint"), "the override banner is visible");
   const select = nodes.find((n) => n.type === "select" && n.props.id === "wsc-deepseekApiEnabled");
@@ -1650,7 +1662,7 @@ test("a mixed override counts the DeepSeek API and a regular backend", async () 
       return { ok: true, writable: true, value: { enableExa: false, deepseekApiEnabled: false }, base: {}, user: {}, revision: 2 };
     },
   });
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   let nodes = flatten(component, props);
   const counts = nodes.filter((n) => n.type === "b").map((n) => String(n.props.children));
   assert.equal(counts[0], "2/16", "both pinned backends count toward the total");
@@ -1661,8 +1673,7 @@ test("a mixed override counts the DeepSeek API and a regular backend", async () 
   assert.equal(String(select.props.value), "true");
   assert.equal(select.props.disabled, true);
   const clear = nodes.find((n) => n.type === "button" && n.props.children === "clearOverride");
-  clear.props.onClick();
-  await new Promise((r) => setTimeout(r, 10));
+  await clear.props.onClick();
   assert.deepEqual(seen.at(-1).ops, [{ op: "unset", path: ["enabledBackends"] }]);
   nodes = flatten(component, props);
   const selectAfter = nodes.find((n) => n.type === "select" && n.props.id === "wsc-deepseekApiEnabled");
@@ -1677,7 +1688,7 @@ test("the enabled counter includes the DeepSeek API and the metered advisory cou
       base: {}, user: {}, revision: 1,
     },
   });
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const nodes = flatten(component, props);
   const counts = nodes.filter((n) => n.type === "b").map((n) => String(n.props.children));
   assert.equal(counts[0], "1/16", "the DeepSeek switch counts as an enabled backend");
@@ -1691,7 +1702,7 @@ test("an empty or unknown enabledBackends list does not disable the switches", a
     const { props, store, component } = bootCard({
       settings: { ok: true, writable: true, value: { enabledBackends: list, enableExa: true }, base: {}, user: { enabledBackends: list }, revision: 1 },
     });
-    await new Promise((r) => setTimeout(r, 10));
+    await waitForReady(props.hooks.unifiedSearchCard);
     assert.equal(store.getSnapshot().overrideSource, "user");
     const nodes = flatten(component, props);
     assert.equal(nodes.some((n) => n.props.id === "wsc-override-hint"), false, "no banner for an ineffective list");
@@ -1703,7 +1714,7 @@ test("a base-level override is fixed and has no clear button", async () => {
   const { props, component } = bootCard({
     settings: { ok: true, writable: true, value: { enabledBackends: ["exa"] }, base: { enabledBackends: ["exa"] }, user: {}, revision: 1 },
   });
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const nodes = flatten(component, props);
   assert.ok(nodes.find((n) => n.props.id === "wsc-override-hint"));
   assert.equal(nodes.some((n) => n.type === "button" && n.props.children === "clearOverride"), false);
@@ -1769,7 +1780,7 @@ test("changing to a tier reports drafts it silently drops", async () => {
   const { props, store } = bootCard({
     settings: { ok: true, writable: true, value: { intervention: "balanced", numResults: 8, resultTelemetry: true }, base: {}, user: {}, revision: 1 },
   });
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("numResults", "40");
   props.edit("resultTelemetry", "false");
   assert.equal(store.getSnapshot().stagedCount, 2);
@@ -1791,7 +1802,7 @@ test("Save with no changes acknowledges instead of doing nothing", async () => {
 
 test("the card never emits a heading-level regression", async () => {
   const { props, component } = bootCard();
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const levels = flatten(component, props).filter((n) => typeof n.type === "string" && /^h[1-6]$/.test(n.type)).map((n) => Number(n.type[1]));
   assert.deepEqual(levels, [...levels].sort((a, b) => a - b));
 });
@@ -1800,7 +1811,7 @@ test("a failed refresh keeps the loaded form and its drafts", async () => {
   const { props, store } = bootCard({
     settings: { ok: true, writable: true, value: { numResults: 8 }, base: {}, user: {}, revision: 1 },
   });
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("numResults", "9");
   globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({ ok: false, reason: "busy" }) });
   await props.retry();
@@ -1842,7 +1853,7 @@ test("the custom-backends editor stages and saves a JSON array", async () => {
   const { props, store, lastWrite } = bootCard({
     settings: { ok: true, writable: true, value: { numResults: 8, customBackends: [] }, base: {}, user: {}, revision: 1 },
   });
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const next = [{ id: "team", label: "Team", endpoint: "https://mcp.example/x", tool: "search", enabled: true }];
   props.edit("customBackends", JSON.stringify(next, null, 2));
   assert.equal(store.getSnapshot().stagedCount, 1);
@@ -1855,7 +1866,7 @@ test("the custom-backends editor rejects invalid JSON without a write", async ()
   const { props, store, requests } = bootCard({
     settings: { ok: true, writable: true, value: { customBackends: [] }, base: {}, user: {}, revision: 1 },
   });
-  await new Promise((r) => setTimeout(r, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const before = requests.length;
   props.edit("customBackends", "{not json");
   await props.save();
@@ -1903,9 +1914,9 @@ test("R4-1 the card renders the custom-backend editor", async () => {
     remote: { $on: () => () => {} },
   };
   module.apply(ctx);
-  await new Promise((r) => setTimeout(r, 20));
   const { desc, component } = registrations.find((r) => r && r.component) ?? {};
   const injected = desc.inject();
+  await waitForReady(injected.hooks.unifiedSearchCard);
   const hostProps = { ...injected, t: (key) => key };
   hostProps.useUnifiedSearchCard = () => injected.hooks.unifiedSearchCard.getSnapshot();
   const nodes = [];
@@ -1942,9 +1953,9 @@ test("R4-2 invalid JSON in the custom-backend editor blocks the save", async () 
     remote: { $on: () => () => {} },
   };
   module.apply(ctx);
-  await new Promise((r) => setTimeout(r, 20));
   const { desc } = registrations.find((r) => r && r.component) ?? {};
   const injected = desc.inject();
+  await waitForReady(injected.hooks.unifiedSearchCard);
   injected.edit("customBackends", "{ not json");
   await injected.save?.();
   assert.equal(posts, 0, "an unparseable array must not be sent");
@@ -1970,9 +1981,9 @@ test("R4-3 provider diagnostics render under the editor", async () => {
     remote: { $on: () => () => {} },
   };
   module.apply(ctx);
-  await new Promise((r) => setTimeout(r, 20));
   const { desc, component } = registrations.find((r) => r && r.component) ?? {};
   const injected = desc.inject();
+  await waitForReady(injected.hooks.unifiedSearchCard);
   const hostProps = { ...injected, t: (key) => key };
   hostProps.useUnifiedSearchCard = () => injected.hooks.unifiedSearchCard.getSnapshot();
   const texts = [];
@@ -2009,7 +2020,7 @@ test("the discover button fills a custom backend from the endpoint, without savi
   });
   // apply() starts bridge.load() without awaiting it; the card renders a
   // placeholder until that resolves.
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const injected = props;
   const hostProps = { ...injected, t: (key) => key };
   hostProps.useUnifiedSearchCard = () => store.getSnapshot();
@@ -2045,6 +2056,8 @@ test("the discover button fills a custom backend from the endpoint, without savi
 
 test("a draft edit made during discovery is not overwritten", async () => {
   let release;
+  let markProbeStarted;
+  const probeStarted = new Promise((resolve) => { markProbeStarted = resolve; });
   const gate = new Promise((resolve) => { release = resolve; });
   const settings = {
     ok: true, writable: true, revision: 3, base: {}, user: {},
@@ -2057,14 +2070,14 @@ test("a draft edit made during discovery is not overwritten", async () => {
   const { props, store, component } = bootCard({
     settings,
     onWrite: ({ url }) => (url.includes("mcp-inspect")
-      ? gate.then(() => ({
+      ? (markProbeStarted(), gate.then(() => ({
         ok: true, endpoint: "https://mcp.example.com/mcp", tool: "search",
         mapping: { resultsPath: "results", urlField: "url", titleField: "title", snippetField: "snippet", dateField: "date" },
         count: 1,
-      }))
+      })))
       : { ok: true }),
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await waitForReady(store);
   const hostProps = { ...props, t: (key) => key };
   hostProps.useUnifiedSearchCard = () => store.getSnapshot();
   const found = [];
@@ -2077,7 +2090,7 @@ test("a draft edit made during discovery is not overwritten", async () => {
   };
   walk(component(hostProps));
   const click = found[0].props.onClick();
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await probeStarted;
   const edited = JSON.stringify([{
     id: "team", label: "Team", endpoint: "https://mcp.example.com/mcp", tool: "search",
     resultsPath: "data.items", urlField: "link", titleField: "name", snippetField: "text", dateField: "date",
@@ -2100,7 +2113,7 @@ test("the discover button stays disabled when every entry is complete", async ()
     },
   };
   const { props, store, component } = bootCard({ settings });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const hostProps = { ...props, t: (key) => key };
   hostProps.useUnifiedSearchCard = () => store.getSnapshot();
   const found = [];

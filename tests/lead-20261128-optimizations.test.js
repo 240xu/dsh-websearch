@@ -83,13 +83,27 @@ test("native egress path enforces the 10 MiB response cap", async () => {
   }
 });
 
-test("cacheTtl 0 is a no-store mode and cache files are owner-only", () => {
+test("cacheTtl 0 is a no-store mode", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "dsh-cache-priv-"));
   try {
     const cache = createSearchCache({ dir, ttlMs: 0, maxEntries: 10 });
     cache.set("k", { sources: [{ url: "https://e/1" }] });
     assert.equal(cache.get("k"), null);
     assert.deepEqual(readdirSync(dir), [], "no-store writes nothing");
+    const stored = createSearchCache({ dir, ttlMs: 900_000, maxEntries: 10 });
+    stored.set("k", { sources: [{ url: "https://e/2" }] });
+    const file = readdirSync(dir).find((n) => n.endsWith(".json"));
+    assert.ok(file, "a normal cache still writes");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("cache directories and files are owner-only on POSIX", {
+  skip: process.platform === "win32" ? "Windows does not enforce POSIX file mode bits" : false,
+}, () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "dsh-cache-mode-"));
+  try {
     const stored = createSearchCache({ dir, ttlMs: 900_000, maxEntries: 10 });
     stored.set("k", { sources: [{ url: "https://e/2" }] });
     const file = readdirSync(dir).find((n) => n.endsWith(".json"));

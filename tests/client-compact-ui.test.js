@@ -3,11 +3,14 @@
 //
 // Run: node --test tests/client-compact-ui.test.js
 
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { captureGlobals, waitForReady, withGlobal } from "./lib/client-fixtures.js";
 
 const CLIENT = new URL("../lib/client.js", import.meta.url);
+const globals = captureGlobals("fetch", "document");
+afterEach(() => globals.restore());
 
 function loadModule() {
   const src = readFileSync(CLIENT, "utf8");
@@ -36,16 +39,13 @@ function loadModule() {
 
 function captureCss() {
   const styles = [];
-  globalThis.document = {
+  withGlobal("document", {
     querySelector: () => null,
     createElement: () => ({ dataset: {}, textContent: "" }),
     head: { appendChild: (tag) => styles.push(tag) },
-  };
-  try {
+  }, () => {
     loadModule();
-  } finally {
-    delete globalThis.document;
-  }
+  });
   return styles[0]?.textContent ?? "";
 }
 
@@ -125,7 +125,7 @@ test("keyless and metered toggles use compact four/two-column grids", () => {
 
 test("keyless and metered grids carry the compact density classes", async () => {
   const { props, component } = bootCard();
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const nodes = flatten(component, props);
   const grids = nodes.filter((node) => classList(node).includes("wsc-toggles"));
   assert.equal(grids.length, 2, "keyless and metered each have a toggle grid");
@@ -135,7 +135,7 @@ test("keyless and metered grids carry the compact density classes", async () => 
 
 test("backend labels are short and parenthetical details become tooltip annotations", async () => {
   const { props, component } = bootCard();
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const nodes = flatten(component, props);
   const labels = nodes.filter((node) => node.type === "label" && classList(node).includes("wsc-toggle"));
   const titles = labels.map((node) => node.props?.title).filter(Boolean);
@@ -158,7 +158,7 @@ test("backend labels are short and parenthetical details become tooltip annotati
 
 test("group headings show the parenthetical detail as a muted same-line note", async () => {
   const { props, component } = bootCard();
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await waitForReady(props.hooks.unifiedSearchCard);
   const nodes = flatten(component, props);
   for (const [headingId, headingKey, noteKey] of [
     ["wsc-heading-free", "groupFree", "groupFreeNote"],

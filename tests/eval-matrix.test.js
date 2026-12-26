@@ -6,13 +6,18 @@
 //
 // Run: node --test tests/eval-matrix.test.js
 
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 
 // The script runs main() on import, which needs a model key and network. It is
 // guarded so only the matrix runner is reachable here.
+const previousEvalLibraryOnly = process.env.RESEARCH_EVAL_LIBRARY_ONLY;
 process.env.RESEARCH_EVAL_LIBRARY_ONLY = "1";
 const { runMatrix, runMatrixDefaults } = await import("../scripts/research-eval.mjs");
+after(() => {
+  if (previousEvalLibraryOnly === undefined) delete process.env.RESEARCH_EVAL_LIBRARY_ONLY;
+  else process.env.RESEARCH_EVAL_LIBRARY_ONLY = previousEvalLibraryOnly;
+});
 
 test("runMatrix records a skipped cell instead of aborting the invocation", async () => {
   const runs = [];

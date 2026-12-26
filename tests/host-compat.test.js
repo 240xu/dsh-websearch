@@ -9,13 +9,20 @@
 //
 // Run: node --test tests/host-compat.test.js
 
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-process.env.DSH_HOME = mkdtempSync(join(tmpdir(), "websearch-host-compat-"));
+const previousDshHome = process.env.DSH_HOME;
+const dshHome = mkdtempSync(join(tmpdir(), "websearch-host-compat-"));
+process.env.DSH_HOME = dshHome;
+after(() => {
+  if (previousDshHome === undefined) delete process.env.DSH_HOME;
+  else process.env.DSH_HOME = previousDshHome;
+  rmSync(dshHome, { recursive: true, force: true });
+});
 
 const { apply, resolveOptions, resolveHostMcpServer } = await import("../lib/index.js");
 

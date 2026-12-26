@@ -7,12 +7,28 @@
 // never enters the result cache key.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { resolveOptions } from "../lib/index.js";
 import { DEEP_RESEARCH_SKILL } from "../lib/research-skill.js";
 import {
   RESEARCH_GUIDANCE_SECTION, STANDARD_GUIDANCE_TEXT, DEEP_GUIDANCE_TEXT, guidanceText,
   createResearchGuidanceSection,
 } from "../lib/research-guidance.js";
+
+async function withTempDshHome(fn) {
+  const previous = process.env.DSH_HOME;
+  const home = mkdtempSync(join(tmpdir(), "websearch-research-guidance-"));
+  process.env.DSH_HOME = home;
+  try {
+    return await fn();
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previous;
+    rmSync(home, { recursive: true, force: true });
+  }
+}
 
 const CTX = { get: () => undefined };
 
@@ -72,34 +88,35 @@ test("researchGuidance defaults on and stays out of the cache key", () => {
 });
 
 test("apply() registers the section and follows live settings and tier", async () => {
-  process.env.DSH_HOME = process.env.DSH_HOME ?? "/tmp";
-  const { apply } = await import("../lib/index.js");
-  let captured;
-  const row = { ns: "unified-search", value: { researchGuidance: true, intervention: "balanced" } };
-  const settings = { describe: () => [row], mutate: async () => {} };
-  const ctx = {
-    get: () => undefined,
-    inject: (deps, cb) => {
-      if (deps.includes("settings")) cb({ settings });
-      if (deps.includes("systemPrompt")) {
-        cb({
-          systemPrompt: {
-            section: (section) => { captured = section; return () => {}; },
-            getSectionOrder: (name) => (name === "TOOL_WEB_SEARCH" ? 2000 : 0),
-          },
-        });
-      }
-    },
-    logger: { info() {}, warn() {}, debug() {}, error() {} },
-    web: { registerSearchProvider() {}, registerFetchProvider() {} },
-  };
-  apply(ctx, {});
-  assert.ok(captured, "apply must register the playbook section");
-  assert.equal(captured.text(), STANDARD_GUIDANCE_TEXT);
-  row.value.intervention = "thorough";
-  assert.equal(captured.text(), DEEP_GUIDANCE_TEXT, "moving the gear updates the next assembly");
-  row.value.intervention = "official";
-  assert.equal(captured.text(), "", "official never injects");
+  await withTempDshHome(async () => {
+    const { apply } = await import("../lib/index.js");
+    let captured;
+    const row = { ns: "unified-search", value: { researchGuidance: true, intervention: "balanced" } };
+    const settings = { describe: () => [row], mutate: async () => {} };
+    const ctx = {
+      get: () => undefined,
+      inject: (deps, cb) => {
+        if (deps.includes("settings")) cb({ settings });
+        if (deps.includes("systemPrompt")) {
+          cb({
+            systemPrompt: {
+              section: (section) => { captured = section; return () => {}; },
+              getSectionOrder: (name) => (name === "TOOL_WEB_SEARCH" ? 2000 : 0),
+            },
+          });
+        }
+      },
+      logger: { info() {}, warn() {}, debug() {}, error() {} },
+      web: { registerSearchProvider() {}, registerFetchProvider() {} },
+    };
+    apply(ctx, {});
+    assert.ok(captured, "apply must register the playbook section");
+    assert.equal(captured.text(), STANDARD_GUIDANCE_TEXT);
+    row.value.intervention = "thorough";
+    assert.equal(captured.text(), DEEP_GUIDANCE_TEXT, "moving the gear updates the next assembly");
+    row.value.intervention = "official";
+    assert.equal(captured.text(), "", "official never injects");
+  });
 });
 
 // An unlinked answer cannot be checked: two of 24 recorded runs answered from

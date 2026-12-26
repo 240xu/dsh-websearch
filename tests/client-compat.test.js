@@ -8,11 +8,14 @@
 //
 // Run: node --test tests/client-compat.test.js
 
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { captureGlobals, waitForCredentials, waitForReady } from "./lib/client-fixtures.js";
 
 const CLIENT = new URL("../lib/client.js", import.meta.url);
+const globals = captureGlobals("fetch");
+afterEach(() => globals.restore());
 
 /** Boot the module factory with a stubbed window and the two react faces. */
 function loadModule() {
@@ -126,10 +129,10 @@ test("missing connection and throwing ctx.get still register the settings sectio
     },
   };
   const booted = bootClient(ctx);
-  await new Promise((resolve) => setTimeout(resolve, 20));
   const section = registrations.find((entry) => entry && entry.name === "settings.section" && typeof entry.inject === "function");
   assert.ok(section, "the settings section must still register");
   const { store } = sectionProps(section);
+  await waitForReady(store);
   assert.equal(store.getSnapshot().ready, true);
   assert.equal(store.getSnapshot().value.numResults, 8);
   assert.ok(booted.requests.length >= 1, "the routes bridge loaded the settings");
@@ -155,10 +158,10 @@ test("a malformed settingsScope falls back to the fenced settings routes bridge"
     },
   };
   assert.doesNotThrow(() => module.apply(ctx));
-  await new Promise((resolve) => setTimeout(resolve, 20));
   const section = registrations.find((entry) => entry && entry.name === "settings.section" && typeof entry.inject === "function");
   assert.ok(section, "the section still registers with the fallback bridge");
   const { store } = sectionProps(section);
+  await waitForReady(store);
   assert.equal(store.getSnapshot().ready, true);
   assert.ok(fetches >= 1, "the HTTP bridge loaded the settings");
 });
@@ -231,10 +234,10 @@ test("a throwing legacy connection credentials getter degrades only the credenti
     },
   };
   assert.doesNotThrow(() => module.apply(ctx));
-  await new Promise((resolve) => setTimeout(resolve, 20));
   const section = registrations.find((entry) => entry && entry.name === "settings.section" && typeof entry.inject === "function");
   assert.ok(section);
   const { props, store } = sectionProps(section);
+  await waitForReady(store);
   const snap = store.getSnapshot();
   assert.ok((snap.readErrors ?? []).length > 0, "the existing read-error hint remains");
   assert.ok(snap.readErrors.every((err) => err.reason === "credential/service-unavailable"),
@@ -268,10 +271,10 @@ test("a host without the connection service keeps remote.credentials reads and w
     get: (name) => (name === "remote" ? remote : undefined),
     remote,
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
   const section = booted.registrations.find((entry) => entry && entry.name === "settings.section" && typeof entry.inject === "function");
   assert.ok(section);
   const { props, store } = sectionProps(section);
+  await waitForCredentials(store);
   assert.equal(store.getSnapshot().keyState.BRAVE_API_KEY?.configured, true);
   assert.equal((store.getSnapshot().readErrors ?? []).length, 0);
   props.editKey("BRAVE_API_KEY", "sk-remote");

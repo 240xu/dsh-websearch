@@ -94,14 +94,23 @@ test("a pending append cannot resurrect an entry after clear", async () => {
   assert.deepEqual(s.list(), []);
 });
 
-test("the stored file is never world-readable and the payload is minimal", async () => {
+test("the stored file exists and the payload is minimal", async () => {
+  const { dir, store: s } = store();
+  await s.record({ query: "secret-query", resultCount: 2, backendsOk: 1, backendsTotal: 2, time: 5 });
+  const file = join(dir, "history.json");
+  assert.equal(existsSync(file), true);
+  const raw = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual(Object.keys(raw[0]).sort(), ["backendsOk", "backendsTotal", "query", "resultCount", "time"]);
+});
+
+test("the stored history file is owner-only on POSIX", {
+  skip: process.platform === "win32" ? "Windows does not enforce POSIX file mode bits" : false,
+}, async () => {
   const { dir, store: s } = store();
   await s.record({ query: "secret-query", resultCount: 2, backendsOk: 1, backendsTotal: 2, time: 5 });
   const file = join(dir, "history.json");
   assert.equal(existsSync(file), true);
   assert.equal(statSync(file).mode & 0o077, 0, "history must not be group/world readable");
-  const raw = JSON.parse(readFileSync(file, "utf8"));
-  assert.deepEqual(Object.keys(raw[0]).sort(), ["backendsOk", "backendsTotal", "query", "resultCount", "time"]);
 });
 
 test("toBackendObservability projects health without error strings", () => {

@@ -7,11 +7,14 @@
 //
 // Run: node --test tests/client-visual.test.js
 
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { captureGlobals, waitForReady, withGlobal } from "./lib/client-fixtures.js";
 
 const CLIENT = new URL("../lib/client.js", import.meta.url);
+const globals = captureGlobals("fetch", "document");
+afterEach(() => globals.restore());
 
 // Shadow tokens defined by dsh-client-ui-theme (gradient-shadow-text.css).
 const HOST_ELEVATION_TOKENS = new Set([
@@ -60,16 +63,13 @@ function loadModule() {
 /** Load the module once with a document stub and return the injected CSS. */
 function captureCss() {
   const styles = [];
-  globalThis.document = {
+  withGlobal("document", {
     querySelector: () => null,
     createElement: () => ({ dataset: {}, textContent: "" }),
     head: { appendChild: (tag) => styles.push(tag) },
-  };
-  try {
+  }, () => {
     loadModule();
-  } finally {
-    delete globalThis.document;
-  }
+  });
   return styles[0]?.textContent ?? "";
 }
 
@@ -235,7 +235,7 @@ test("group surfaces and the sticky action bar carry the elevation hierarchy", (
 
 test("cards, fields, and the action bar render the expected visual classes", async () => {
   const { props, component } = bootCard();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("numResults", "9");
   const nodes = flatten(component, props);
   const classes = nodes.map(classList);

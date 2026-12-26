@@ -5,11 +5,14 @@
 //
 // Run: node --test tests/client-ux.test.js
 
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { captureGlobals, waitForCredentials, waitForReady, waitForSnapshot, withGlobal } from "./lib/client-fixtures.js";
 
 const CLIENT = new URL("../lib/client.js", import.meta.url);
+const globals = captureGlobals("fetch", "document");
+afterEach(() => globals.restore());
 
 /** Boot the module factory with a stubbed window and the two react faces. */
 function loadModule() {
@@ -41,8 +44,6 @@ function loadModule() {
     throw new Error(`unexpected require: ${name}`);
   });
 }
-
-const wait = (ms = 15) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Settings payload with every group populated. */
 function defaultSettings() {
@@ -220,16 +221,13 @@ function assertReferencesResolve(nodes, label) {
 /** Capture the plugin stylesheet injected at module load. */
 function captureCss() {
   const styles = [];
-  globalThis.document = {
+  withGlobal("document", {
     querySelector: () => null,
     createElement: () => ({ dataset: {}, textContent: "" }),
     head: { appendChild: (tag) => styles.push(tag) },
-  };
-  try {
+  }, () => {
     loadModule();
-  } finally {
-    delete globalThis.document;
-  }
+  });
   return styles[0]?.textContent ?? "";
 }
 
@@ -271,7 +269,7 @@ function grabDictionary(src, name) {
 
 test("main settings groups are labelled sections with stable unique heading ids", async () => {
   const { props, component } = bootCard();
-  await wait();
+  await waitForReady(props.hooks.unifiedSearchCard);
   const { nodes, parents } = render(component, props);
   const headings = nodes.filter((node) => typeof node.type === "string" && /^h[1-6]$/.test(node.type));
   assert.ok(headings.length >= 9, "the card keeps every group heading");
@@ -308,7 +306,7 @@ test("main settings groups are labelled sections with stable unique heading ids"
 
 test("every form control and link exposes an accessible name", async () => {
   const { props, component } = bootCard();
-  await wait();
+  await waitForReady(props.hooks.unifiedSearchCard);
   const { nodes, parents } = render(component, props);
   const controls = nodes.filter((node) => ["input", "select", "textarea", "button", "a"].includes(node.type));
   assert.ok(controls.length >= 25, "the full card renders its controls");
@@ -329,7 +327,7 @@ test("aria-describedby and aria-labelledby always resolve across card states", a
   // Default ready card.
   {
     const { props, component } = bootCard();
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     cases.push(["default", render(component, props).nodes]);
   }
   // User-level and base-level enabledBackends overrides.
@@ -338,7 +336,7 @@ test("aria-describedby and aria-labelledby always resolve across card states", a
     settings.value.enabledBackends = ["brave"];
     settings[source] = { enabledBackends: ["brave"] };
     const { props, component } = bootCard({ settings });
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     cases.push([`${source} override`, render(component, props).nodes]);
   }
   // Official and thorough tier hints.
@@ -346,13 +344,13 @@ test("aria-describedby and aria-labelledby always resolve across card states", a
     const settings = defaultSettings();
     settings.value.intervention = tier;
     const { props, component } = bootCard({ settings });
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     cases.push([`${tier} tier`, render(component, props).nodes]);
   }
   // Validation failure, key failure and toggle failure.
   {
     const { props, component } = bootCard();
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     props.edit("numResults", "999");
     await props.save();
     cases.push(["invalid field", render(component, props).nodes]);
@@ -370,7 +368,7 @@ test("aria-describedby and aria-labelledby always resolve across card states", a
         },
       },
     });
-    await wait();
+    await waitForCredentials(props.hooks.unifiedSearchCard);
     props.editKey("BRAVE_API_KEY", "sk-bad");
     await props.save();
     cases.push(["key failure", render(component, props).nodes]);
@@ -382,7 +380,7 @@ test("aria-describedby and aria-labelledby always resolve across card states", a
       settings,
       onWrite: async () => ({ ok: false, error: "write failed" }),
     });
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     await props.setToggle("brave", true);
     cases.push(["toggle failure", render(component, props).nodes]);
   }
@@ -391,7 +389,7 @@ test("aria-describedby and aria-labelledby always resolve across card states", a
     const settings = defaultSettings();
     settings.writable = false;
     const { props, component } = bootCard({ settings });
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     cases.push(["read-only", render(component, props).nodes]);
   }
   {
@@ -401,12 +399,12 @@ test("aria-describedby and aria-labelledby always resolve across card states", a
         credentials: { describe: async () => ({ ok: false }) },
       },
     });
-    await wait();
+    await waitForSnapshot(props.hooks.unifiedSearchCard, (snapshot) => snapshot.ready === true && (snapshot.readErrors ?? []).length > 0);
     cases.push(["credential read failure", render(component, props).nodes]);
   }
   {
     const { props, component } = bootCard();
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({ ok: false, reason: "busy" }) });
     await props.retry();
     cases.push(["refresh failure", render(component, props).nodes]);
@@ -415,7 +413,7 @@ test("aria-describedby and aria-labelledby always resolve across card states", a
     const { props, component } = bootCard({
       fetch: async () => ({ ok: true, status: 503, json: async () => ({ ok: false, writable: false, reason: "settings-unavailable" }) }),
     });
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     cases.push(["unavailable", render(component, props).nodes]);
   }
 
@@ -425,7 +423,7 @@ test("aria-describedby and aria-labelledby always resolve across card states", a
 test("the custom backend editor links its hint and errors to the textarea", async () => {
   {
     const { props, component } = bootCard();
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     props.edit("customBackends", "{ not json");
     await props.save();
     const { nodes } = render(component, props);
@@ -446,7 +444,7 @@ test("the custom backend editor links its hint and errors to the textarea", asyn
       domains: "includeDomains exceeds 20",
     };
     const { props, component } = bootCard({ settings });
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     const { nodes } = render(component, props);
     assertReferencesResolve(nodes, "custom backend diagnostics");
     const editor = nodes.find((node) => node.type === "textarea" && node.props?.id === "wsc-customBackends");
@@ -470,7 +468,7 @@ test("loading is a busy live status and the ready card is not a live region", as
   }
   {
     const { props, component } = bootCard();
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     const { nodes } = render(component, props);
     const card = nodes.find((node) => String(node.props?.className ?? "").split(/\s+/).includes("wsc-card"));
     assert.ok(card);
@@ -498,7 +496,7 @@ test("saving marks the card busy and keeps the Save button focusable; success an
       };
     },
   });
-  await wait();
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("numResults", "4");
   const saving = props.save();
   assert.equal(store.getSnapshot().saving, true);
@@ -528,7 +526,7 @@ test("saving marks the card busy and keeps the Save button focusable; success an
 
 test("a failed save announces the error and focuses the first invalid field", async () => {
   const { props, store, component } = bootCard();
-  await wait();
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("numResults", "999");
   await props.save();
   const snapshot = store.getSnapshot();
@@ -538,18 +536,12 @@ test("a failed save announces the error and focuses the first invalid field", as
 
   let selector;
   let focused = 0;
-  globalThis.document = {
+  const nodes = withGlobal("document", {
     querySelector: (value) => {
       selector = value;
       return { focus: () => { focused += 1; } };
     },
-  };
-  let nodes;
-  try {
-    ({ nodes } = render(component, props));
-  } finally {
-    delete globalThis.document;
-  }
+  }, () => render(component, props).nodes);
   assert.equal(selector, '.wsc-input[aria-invalid="true"]');
   assert.equal(focused, 1, "the invalid field receives focus once");
   const invalid = nodes.find((node) => node.type === "input" && node.props?.id === "wsc-numResults");
@@ -563,7 +555,7 @@ test("a failed save announces the error and focuses the first invalid field", as
 
 test("invalid select controls carry aria-invalid so failed-save focus can reach them", async () => {
   const { props, component } = bootCard();
-  await wait();
+  await waitForReady(props.hooks.unifiedSearchCard);
   props.edit("researchGuidance", "yes");
   await props.save();
   const { nodes } = render(component, props);
@@ -575,7 +567,7 @@ test("invalid select controls carry aria-invalid so failed-save focus can reach 
 test("drafts, toggle failures, and credential read failures keep clear status semantics", async () => {
   {
     const { props, component } = bootCard();
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     props.edit("numResults", "9");
     const { nodes } = render(component, props);
     const hint = nodes.find((node) => node.type === "p" && textOf(node).includes("unsavedHint"));
@@ -589,7 +581,7 @@ test("drafts, toggle failures, and credential read failures keep clear status se
       settings,
       onWrite: async () => ({ ok: false, error: "write failed" }),
     });
-    await wait();
+    await waitForReady(props.hooks.unifiedSearchCard);
     await props.setToggle("brave", true);
     const { nodes } = render(component, props);
     const error = nodes.find((node) => node.props?.id === "wsc-toggle-error-brave");
@@ -606,7 +598,7 @@ test("drafts, toggle failures, and credential read failures keep clear status se
         credentials: { describe: async () => ({ ok: false }) },
       },
     });
-    await wait();
+    await waitForSnapshot(props.hooks.unifiedSearchCard, (snapshot) => snapshot.ready === true && (snapshot.readErrors ?? []).length > 0);
     const { nodes } = render(component, props);
     const live = nodes.find((node) => node.props?.role === "status" && textOf(node).includes("credentialsReadFailed"));
     assert.ok(live, "credential read failures are announced");
@@ -616,12 +608,12 @@ test("drafts, toggle failures, and credential read failures keep clear status se
 
 test("read-only state announces itself and disables controls without hiding them", async () => {
   const writable = bootCard();
-  await wait();
+  await waitForReady(writable.store);
   const writableNodes = render(writable.component, writable.props).nodes;
   const settings = defaultSettings();
   settings.writable = false;
   const readOnly = bootCard({ settings });
-  await wait();
+  await waitForReady(readOnly.store);
   const { nodes } = render(readOnly.component, readOnly.props);
   const fieldsets = nodes.filter((node) => node.type === "fieldset");
   assert.equal(fieldsets.length, 1);
@@ -658,7 +650,7 @@ test("backend toggles stay optimistic and roll back on failure", async () => {
       };
     },
   });
-  await wait();
+  await waitForReady(props.hooks.unifiedSearchCard);
   const pending = props.setToggle("brave", true);
   assert.equal(store.getSnapshot().value.enableBrave, true, "the click paints before the reply");
   let checkbox = render(component, props).nodes.find((node) => node.type === "input" && node.props?.id === "wsc-backend-brave");
@@ -674,7 +666,7 @@ test("backend toggles stay optimistic and roll back on failure", async () => {
     settings: failingSettings,
     onWrite: async () => ({ ok: false, error: "write failed" }),
   });
-  await wait();
+  await waitForReady(failing.store);
   const fail = failing.props.setToggle("brave", true);
   assert.equal(failing.store.getSnapshot().value.enableBrave, true, "optimistic before the failure");
   await fail;
@@ -743,7 +735,7 @@ test("zh and en dictionaries stay complete and cover every rendered key", async 
     assert.ok(key in en, `en dictionary has static key ${key}`);
   }
   const { props, component } = bootCard();
-  await wait();
+  await waitForReady(props.hooks.unifiedSearchCard);
   const renderedKeys = new Set();
   render(component, props, (key) => { renderedKeys.add(key); return key; });
   for (const key of renderedKeys) {

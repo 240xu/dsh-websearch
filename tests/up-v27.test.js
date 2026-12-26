@@ -1,12 +1,17 @@
 // tests/v27.test.js — v2.7.0 integration: provider-level cache hit and breaker skip.
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createUnifiedSearchProvider, getLatestBackendHealth } from "../lib/provider.js";
 import { createSearchCache } from "../lib/cache.js";
+
+const tempDirs = [];
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 function makeSyntheticBackend(id, behavior) {
   let calls = 0;
@@ -23,6 +28,7 @@ function makeSyntheticBackend(id, behavior) {
 
 test("v2.7.0 cache: second identical search hits cache, backend not re-called, note appended", async () => {
   const dir = mkdtempSync(join(tmpdir(), "dsh-ws-v27-cache-"));
+  tempDirs.push(dir);
   const cache = createSearchCache({ dir, ttlMs: 60_000, maxEntries: 10 });
   const be = makeSyntheticBackend("fake1", () => ({
     sources: [{ title: "T", url: "https://example.com/a" }],
@@ -91,7 +97,9 @@ test("v2.7.0 breaker: 3 consecutive failures open cooldown; cooled backend skipp
 });
 
 test("cache.set stays best-effort when the ttl reader throws", () => {
-  const dir = join(mkdtempSync(join(tmpdir(), "dsh-cache-throw-")), "results");
+  const root = mkdtempSync(join(tmpdir(), "dsh-cache-throw-"));
+  tempDirs.push(root);
+  const dir = join(root, "results");
   const cache = createSearchCache({
     dir,
     ttlMs: () => { throw new Error("settings transient"); },

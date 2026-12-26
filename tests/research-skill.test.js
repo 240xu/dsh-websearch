@@ -7,12 +7,27 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   RESEARCH_SKILL_NAME, RESEARCH_SKILL_DESCRIPTION, RESEARCH_SKILL_WHEN_TO_USE,
   DEEP_RESEARCH_SKILL, registerResearchSkill,
 } from "../lib/research-skill.js";
+
+async function withTempDshHome(fn) {
+  const previous = process.env.DSH_HOME;
+  const home = mkdtempSync(join(tmpdir(), "websearch-research-skill-"));
+  process.env.DSH_HOME = home;
+  try {
+    return await fn();
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previous;
+    rmSync(home, { recursive: true, force: true });
+  }
+}
 
 test("the skill registers with routing metadata and a loadable body", () => {
   const registrations = [];
@@ -72,29 +87,32 @@ test("the skill encodes MCP tool routing and evidence discipline", () => {
 });
 
 test("apply() registers the skill through ctx.skills", async () => {
-  process.env.DSH_HOME = process.env.DSH_HOME ?? "/tmp";
-  const { apply } = await import("../lib/index.js");
-  const skills = [];
-  const ctx = {
-    get: () => undefined,
-    inject: (deps, cb) => {
-      if (deps.includes("skills")) cb({ skills: { register: (skill) => { skills.push(skill); return () => {}; } } });
-    },
-    logger: { info() {}, warn() {}, debug() {}, error() {} },
-    web: { registerSearchProvider() {}, registerFetchProvider() {} },
-  };
-  apply(ctx, {});
-  assert.equal(skills.length, 1, "the deep-research skill must be in the catalog");
-  assert.equal(skills[0].name, RESEARCH_SKILL_NAME);
+  await withTempDshHome(async () => {
+    const { apply } = await import("../lib/index.js");
+    const skills = [];
+    const ctx = {
+      get: () => undefined,
+      inject: (deps, cb) => {
+        if (deps.includes("skills")) cb({ skills: { register: (skill) => { skills.push(skill); return () => {}; } } });
+      },
+      logger: { info() {}, warn() {}, debug() {}, error() {} },
+      web: { registerSearchProvider() {}, registerFetchProvider() {} },
+    };
+    apply(ctx, {});
+    assert.equal(skills.length, 1, "the deep-research skill must be in the catalog");
+    assert.equal(skills[0].name, RESEARCH_SKILL_NAME);
+  });
 });
 
 test("a Host without a skill registry still loads the plugin", async () => {
-  const { apply } = await import("../lib/index.js");
-  const ctx = {
-    get: () => undefined,
-    inject: () => {},
-    logger: { info() {}, warn() {}, debug() {}, error() {} },
-    web: { registerSearchProvider() {}, registerFetchProvider() {} },
-  };
-  apply(ctx, {});
+  await withTempDshHome(async () => {
+    const { apply } = await import("../lib/index.js");
+    const ctx = {
+      get: () => undefined,
+      inject: () => {},
+      logger: { info() {}, warn() {}, debug() {}, error() {} },
+      web: { registerSearchProvider() {}, registerFetchProvider() {} },
+    };
+    apply(ctx, {});
+  });
 });

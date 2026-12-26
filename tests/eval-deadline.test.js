@@ -7,11 +7,16 @@
 //
 // Run: node --test tests/eval-deadline.test.js
 
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 
+const previousEvalLibraryOnly = process.env.RESEARCH_EVAL_LIBRARY_ONLY;
 process.env.RESEARCH_EVAL_LIBRARY_ONLY = "1";
 const { withDeadline } = await import("../scripts/research-eval.mjs");
+after(() => {
+  if (previousEvalLibraryOnly === undefined) delete process.env.RESEARCH_EVAL_LIBRARY_ONLY;
+  else process.env.RESEARCH_EVAL_LIBRARY_ONLY = previousEvalLibraryOnly;
+});
 
 test("withDeadline returns the work's value when it settles in time", async () => {
   const value = await withDeadline(Promise.resolve("done"), 1_000, () => "timeout");
