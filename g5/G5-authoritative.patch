@@ -1432,7 +1432,7 @@ index 0000000..c21270a
 +  return sources;
 +}
 diff --git a/lib/backends/searxng.js b/lib/backends/searxng.js
-index 97faf2e..16ebd7f 100644
+index 97faf2e..3c5828f 100644
 --- a/lib/backends/searxng.js
 +++ b/lib/backends/searxng.js
 @@ -4,15 +4,47 @@
@@ -1440,7 +1440,7 @@ index 97faf2e..16ebd7f 100644
   * Free tier: Unlimited (public instances)
   * Default instance: https://searx.be
 + *
-+ * Health is SEMANTIC (route3/route6): HTTP 200 alone means nothing — public
++ * Health is semantic: HTTP 200 alone means nothing — public
 + * instances answer non-browser clients with anti-bot interstitials (searx.be
 + * served an 11 KB "Verifying your browser…" page with status 200). A response
 + * only counts as healthy when it parses as JSON AND carries a results[]
@@ -1458,13 +1458,13 @@ index 97faf2e..16ebd7f 100644
  const DEFAULT_SEARXNG_URL = "https://searx.be";
  
 +// Markers of anti-bot / interstitial pages seen across public instances
-+// (route3 matrix: Anubis "Making sure you're not a bot!", Substation
-+// "Security check", cookie challenges, searx.be's own "Verifying your
-+// browser…"). Used only to CLASSIFY a non-JSON 200 for telemetry/health —
++// (Anubis "Making sure you're not a bot!", Substation "Security check",
++// cookie challenges, searx.be's own "Verifying your browser…"). Used only to
++// CLASSIFY a non-JSON 200 for telemetry/health —
 +// there is deliberately no evasion logic here (no JS, no cookie forging).
 +const ANTI_BOT_RE = /(verifying your browser|making sure you.?re not a bot|checking you are not a bot|anubis|antibot|security check|just a moment|enable javascript|captcha|browser verification)/i;
 +
-+// Multi-instance failover (opt-in via searxngBaseURLs; route3 §5.4 draft).
++// Multi-instance failover (opt-in via searxngBaseURLs).
 +// Public-instance 429/anti-bot windows run 5-8+ minutes, so a failed instance
 +// is rotated out (not retried every search); a success clears its cooldown.
 +// Fail-open: when every candidate is cooling down we still try them all —
@@ -1738,7 +1738,7 @@ index 97faf2e..16ebd7f 100644
 +    throw webErrorFromResponse(response, text, "SearXNG");
 +  }
 +
-+  // 200 does not mean JSON (route3: searx.be 200 + HTML anti-bot page). Read
++  // 200 does not mean JSON (searx.be returns 200 + an HTML anti-bot page). Read
 +  // the body once and classify the parse failure so the failure reads as
 +  // "instance degraded", not like a plugin bug.
 +  const bodyText = await response.text();
@@ -2082,10 +2082,16 @@ index 0000000..bb6102f
 +
 +export default tinyfishBackend;
 diff --git a/lib/breaker.js b/lib/breaker.js
-index 7218312..8c9caa1 100644
+index 7218312..99e43e1 100644
 --- a/lib/breaker.js
 +++ b/lib/breaker.js
-@@ -24,9 +24,11 @@ export const BREAKER_DEFAULTS = {
+@@ -1,4 +1,4 @@
+-// breaker.js — v2.7.0 per-backend circuit breaker (pure functions, zero deps).
++// breaker.js — per-backend circuit breaker (pure functions, zero deps).
+ //
+ // State lives ON the backend health entry (the same object recordBackendHealth
+ // in provider.js maintains), as two extra fields:
+@@ -24,24 +24,45 @@ export const BREAKER_DEFAULTS = {
   * @param {boolean} ok             did this call succeed?
   * @param {number} nowMs
   * @param {{threshold?: number, cooldownMs?: number}} cfg
@@ -2098,7 +2104,9 @@ index 7218312..8c9caa1 100644
    const threshold = Math.max(1, Math.floor(Number(cfg.threshold) || BREAKER_DEFAULTS.threshold));
    // cooldownMs === 0 explicitly disables the cooldown window (cooledUntil = now
    // expires instantly). Only null/undefined falls back to the default — an
-@@ -35,13 +37,32 @@ export function foldBreaker(prev, ok, nowMs, cfg = {}) {
+-  // explicit 0 must not silently become 60s (arch-review P2 note).
++  // explicit 0 must not silently become 60s.
+   const cooldownMs = cfg.cooldownMs != null
      ? Math.max(0, Math.floor(Number(cfg.cooldownMs) || 0))
      : BREAKER_DEFAULTS.cooldownMs;
    if (ok) return { failCount: 0, cooledUntil: 0 };
@@ -2135,11 +2143,12 @@ index 7218312..8c9caa1 100644
  
  /**
 diff --git a/lib/cache.js b/lib/cache.js
-index 88dc8c3..f8457f7 100644
+index 88dc8c3..4b90471 100644
 --- a/lib/cache.js
 +++ b/lib/cache.js
 @@ -1,7 +1,7 @@
- // cache.js — v2.7.0 disk cache for unified search results (zero dependencies).
+-// cache.js — v2.7.0 disk cache for unified search results (zero dependencies).
++// cache.js — disk cache for unified search results (zero dependencies).
  //
 -// Cache key: sha256 over the canonical JSON of {query (already shaped),
 -// filters, maxResults} — exactly the dimensions that change a search outcome.
@@ -2166,7 +2175,7 @@ index 88dc8c3..f8457f7 100644
 + * The key covers the shaped query, filters, the effective maxResults, the
 + * enabledBackends selection **in fan-out order**, the cache mode, and every
 + * non-function result option: switching the mix or reordering it can change
-+ * which duplicate's title/snippet wins, so both must miss (arch-review P1-1).
++ * which duplicate's title/snippet wins, so both must miss.
 + * Pure function; exported for tests and host reuse.
   */
 -export function cacheKeyFor({ query, filters, maxResults, backends, mode }) {
@@ -2343,7 +2352,7 @@ index 88dc8c3..f8457f7 100644
            try { unlinkSync(e.file); } catch { /* raced */ }
          }
 diff --git a/lib/client.js b/lib/client.js
-index 783cbe6..e89f2ec 100644
+index 783cbe6..d42435d 100644
 --- a/lib/client.js
 +++ b/lib/client.js
 @@ -8,36 +8,95 @@ window.__ModuleLoader__.load({
@@ -2353,6 +2362,7 @@ index 783cbe6..e89f2ec 100644
 +
  		const PLUGIN_NS = "unified-search";
  
+-		/** Backend metadata: id, default credential env ref, label. */
 +		/** Read an optional host service; missing or isolated lookups read as absent. */
 +		function optionalService(ctx, name) {
 +			try {
@@ -2366,33 +2376,39 @@ index 783cbe6..e89f2ec 100644
 +			}
 +		}
 +
- 		/** Backend metadata: id, default credential env ref, label. */
++		/** Backend metadata: id, default credential env ref, and localized note key. */
  		const BACKENDS = [
 -			{ id: "exa", keyEnv: null, label: "Exa (MCP, 免费)" },
 -			{ id: "parallel", keyEnv: null, label: "Parallel (MCP, 免费)" },
 -			{ id: "ddg", keyEnv: null, label: "DuckDuckGo (HTML)" },
 -			{ id: "searxng", keyEnv: "SEARXNG_API_KEY", optionalKey: true, label: "SearXNG (元搜索)" },
-+			{ id: "exa", keyEnv: "EXA_API_KEY", optionalKey: true, note: "backendExaNote", label: "Exa (MCP, 免 Key · 可选 Key 提额)" },
-+			{ id: "parallel", keyEnv: null, note: "backendParallelNote", label: "Parallel (MCP, 免费)" },
-+			{ id: "ddg", keyEnv: null, note: "backendDdgNote", label: "DuckDuckGo (HTML)" },
-+			{ id: "searxng", keyEnv: "SEARXNG_API_KEY", optionalKey: true, note: "backendSearxngNote", label: "SearXNG (元搜索)" },
- 			{ id: "brave", keyEnv: "BRAVE_API_KEY", label: "Brave Search" },
+-			{ id: "brave", keyEnv: "BRAVE_API_KEY", label: "Brave Search" },
 -			{ id: "tavily", keyEnv: "TAVILY_API_KEY", label: "Tavily (AI)" },
-+			{ id: "tavily", keyEnv: "TAVILY_API_KEY", note: "backendTavilyNote", label: "Tavily (AI)" },
- 			{ id: "serper", keyEnv: "SERPER_API_KEY", label: "Serper.dev" },
- 			{ id: "mojeek", keyEnv: "MOJEEK_API_KEY", label: "Mojeek" },
- 			{ id: "deepseek", keyEnv: "DEEPSEEK_API_KEY", label: "DeepSeek" },
- 			{ id: "anthropic", keyEnv: "ANTHROPIC_API_KEY", label: "Anthropic" },
- 			{ id: "openai", keyEnv: "OPENAI_API_KEY", label: "OpenAI" },
-+			{ id: "ark", keyEnv: "ARK_API_KEY", label: "火山方舟 Ark" },
+-			{ id: "serper", keyEnv: "SERPER_API_KEY", label: "Serper.dev" },
+-			{ id: "mojeek", keyEnv: "MOJEEK_API_KEY", label: "Mojeek" },
+-			{ id: "deepseek", keyEnv: "DEEPSEEK_API_KEY", label: "DeepSeek" },
+-			{ id: "anthropic", keyEnv: "ANTHROPIC_API_KEY", label: "Anthropic" },
+-			{ id: "openai", keyEnv: "OPENAI_API_KEY", label: "OpenAI" },
++			{ id: "exa", keyEnv: "EXA_API_KEY", optionalKey: true, note: "backendExaNote" },
++			{ id: "parallel", keyEnv: null, note: "backendParallelNote" },
++			{ id: "ddg", keyEnv: null, note: "backendDdgNote" },
++			{ id: "searxng", keyEnv: "SEARXNG_API_KEY", optionalKey: true, note: "backendSearxngNote" },
++			{ id: "brave", keyEnv: "BRAVE_API_KEY" },
++			{ id: "tavily", keyEnv: "TAVILY_API_KEY", note: "backendTavilyNote" },
++			{ id: "serper", keyEnv: "SERPER_API_KEY" },
++			{ id: "mojeek", keyEnv: "MOJEEK_API_KEY" },
++			{ id: "deepseek", keyEnv: "DEEPSEEK_API_KEY" },
++			{ id: "anthropic", keyEnv: "ANTHROPIC_API_KEY" },
++			{ id: "openai", keyEnv: "OPENAI_API_KEY" },
++			{ id: "ark", keyEnv: "ARK_API_KEY" },
 +			// these two are metered, opt-in backends. They are
 +			// deliberately NOT in KEYLESS: listing them under "keyless, ready to
 +			// use" would imply zero cost / zero limits, while the hosted keyless
 +			// tier is rate limited and its exact ceiling is not published. They
 +			// still accept an optional key (OPTIONAL_KEYS) to raise limits.
-+			{ id: "firecrawl", keyEnv: "FIRECRAWL_API_KEY", optionalKey: true, metered: true, note: "backendFirecrawlNote", label: "Firecrawl (免 Key · 有额度 · 默认关)" },
-+			{ id: "tinyfish", keyEnv: "TINYFISH_API_KEY", optionalKey: true, metered: true, note: "backendTinyfishNote", label: "TinyFish (免 Key · 30/分·50/日 · 默认关)" },
-+			{ id: "perplexity", keyEnv: "PERPLEXITY_API_KEY", label: "Perplexity Search" },
++			{ id: "firecrawl", keyEnv: "FIRECRAWL_API_KEY", optionalKey: true, metered: true, note: "backendFirecrawlNote" },
++			{ id: "tinyfish", keyEnv: "TINYFISH_API_KEY", optionalKey: true, metered: true, note: "backendTinyfishNote" },
++			{ id: "perplexity", keyEnv: "PERPLEXITY_API_KEY" },
  		];
 -		const GLOBAL_FIELDS = ["numResults", "concurrency", "backendTimeoutMs"];
 +		/**
@@ -2537,12 +2553,18 @@ index 783cbe6..e89f2ec 100644
  			shapingTitle: "结果策略",
  			recencyLabel: "时间范围",
  			langLabel: "搜索语言",
-@@ -90,22 +200,111 @@ window.__ModuleLoader__.load({
+@@ -90,22 +200,117 @@ window.__ModuleLoader__.load({
  			dedupTitle: "链接 + 标题（合并转载）",
  			langPlaceholder: "如 en、zh-CN，留空为默认",
  						envProvided: "环境变量提供",			readOnly: "只读，无需填写",			conflict: "设置已在其他端被修改，请重试",			keyFailed: "该 Key 保存失败",
 +			keyReadFailed: "密钥状态读取失败，请稍后重试",
 +			keyReadFailedBadge: "读取失败",
++			keyWriteRejected: "写入被拒绝",
++			keyServiceUnavailable: "凭据服务暂不可用",
++			keyEnvShadowed: "该 Key 由环境变量提供，无法在此修改",
++			keyPermissionDenied: "没有写入权限",
++			keyRateLimited: "请求过于频繁，请稍后重试",
++			openSettingsHint: "统一搜索设置位于：设置 → 左侧栏「搜索 / Web Search」",
  			telemetryLabel: "结果健康遥测",
 -			fallbackHint: "全部后端已关闭：搜索将回退到默认免 Key 后端",
 +			resultHeaderLabel: "结果引用提示头",
@@ -2653,7 +2675,7 @@ index 783cbe6..e89f2ec 100644
  			save: "Save",
  			discard: "Discard",
  			dirty: "Unsaved changes",
-@@ -116,12 +315,32 @@ window.__ModuleLoader__.load({
+@@ -116,12 +321,32 @@ window.__ModuleLoader__.load({
  			overridden: "customized",
  			keyLabel: "{id} API Key",
  			getKey: "Get key ↗",
@@ -2688,12 +2710,18 @@ index 783cbe6..e89f2ec 100644
  			shapingTitle: "Result shaping",
  			recencyLabel: "Recency",
  			langLabel: "Language",
-@@ -142,15 +361,202 @@ window.__ModuleLoader__.load({
+@@ -142,15 +367,209 @@ window.__ModuleLoader__.load({
  			readOnly: "read-only, nothing to fill",
  			conflict: "Changed elsewhere - please retry",
  			keyFailed: "failed to save this key",
 +			keyReadFailed: "could not read key status, please retry later",
 +			keyReadFailedBadge: "read failed",
++			keyWriteRejected: "write rejected",
++			keyServiceUnavailable: "credentials service unavailable",
++			keyEnvShadowed: "this key is provided by the environment and cannot be changed here",
++			keyPermissionDenied: "permission denied",
++			keyRateLimited: "rate limited, try again later",
++			openSettingsHint: "Unified Search settings are in Settings → sidebar \"Web Search\"",
  			telemetryLabel: "Result health telemetry",
 -			fallbackHint: "All backends off: search falls back to the default keyless four.",
 +			resultHeaderLabel: "Citation header",
@@ -2811,6 +2839,7 @@ index 783cbe6..e89f2ec 100644
 +.wsc-description{font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);margin:0;min-width:0;overflow-wrap:anywhere;word-break:break-word}
 +.wsc-stateText{font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);margin:0;min-width:0;overflow-wrap:anywhere;word-break:break-word}
 +.wsc-muted{color:var(--dsw-alias-label-secondary)}
++.wsc-srOnly{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0}
 +.wsc-keyMissing{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);min-width:0;overflow-wrap:anywhere;word-break:break-word}
 +.wsc-strip{display:flex;flex-wrap:wrap;align-items:center;row-gap:6px;column-gap:14px;padding:10px 12px;border:0;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-module-platform);box-shadow:var(--dsw-elevation-soft,0 0 0 0.5px var(--dsw-alias-border-l3));font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;word-break:break-word}
 +.wsc-strip b{font-weight:500}
@@ -2894,7 +2923,79 @@ index 783cbe6..e89f2ec 100644
  		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=\"dsh-websearch/card\"]") === null) {
  			const tag = document.createElement("style");
  			tag.dataset.plugin = "@240xu/dsh-websearch";
-@@ -188,17 +594,71 @@ window.__ModuleLoader__.load({
+@@ -171,6 +590,71 @@ window.__ModuleLoader__.load({
+ 			};
+ 		}
+ 
++		// Host errors can carry internal paths and reference names. Only stable,
++		// shape-checked codes and field names may cross into card state or UI.
++		const SAFE_CODE = /^[a-z][a-z0-9/_-]{0,60}$/i;
++		const SAFE_FIELD = /^[A-Za-z][A-Za-z0-9_]{0,60}$/;
++		const CONFLICT_CODES = new Set(["SETTINGS_CONFLICT", "settings/conflict", "settings-conflict", "conflict"]);
++
++		/** Keep only a safe, short stable code from a host error envelope. */
++		function safeCode(value) {
++			return typeof value === "string" && SAFE_CODE.test(value) ? value : undefined;
++		}
++
++		/** Keep only a safe settings field name from a host error envelope. */
++		function safeFieldName(value) {
++			return typeof value === "string" && SAFE_FIELD.test(value) ? value : undefined;
++		}
++
++		/** Extract a stable code from a RemoteResult error or a plain response payload. */
++		function failureCodeFrom(source, fallback) {
++			if (source !== null && typeof source === "object") {
++				const error = source.error !== null && typeof source.error === "object" ? source.error : undefined;
++				const nested = safeCode(error?.code) ?? safeCode(error?.details?.code);
++				if (nested !== undefined) return nested;
++				const direct = safeCode(source.code) ?? safeCode(source.details?.code);
++				if (direct !== undefined) return direct;
++				const reason = safeCode(source.reason);
++				if (reason !== undefined) return reason;
++			}
++			return fallback;
++		}
++
++		/** Extract a safe field name from a RemoteResult error or a plain response payload. */
++		function failureField(source) {
++			if (source === null || typeof source !== "object") return undefined;
++			const error = source.error !== null && typeof source.error === "object" ? source.error : undefined;
++			return safeFieldName(error?.field)
++				?? safeFieldName(error?.details?.field)
++				?? safeFieldName(source.field)
++				?? safeFieldName(source.details?.field);
++		}
++
++		/** Build an Error that keeps safe structured metadata and never host message text. */
++		function structuredFailure(source, fallbackCode, status) {
++			const code = failureCodeFrom(source, fallbackCode);
++			const field = failureField(source);
++			const err = new Error(code);
++			err.code = code;
++			if (field !== undefined) err.field = field;
++			if (Number.isInteger(status)) err.status = status;
++			return err;
++		}
++
++		/** Classify a conflict from its structured code; message matching is legacy fallback only. */
++		function isConflictFailure(err) {
++			const code = err !== null && typeof err === "object" ? safeCode(err.code) : undefined;
++			if (code !== undefined) return CONFLICT_CODES.has(code);
++			const message = err !== null && typeof err === "object" && typeof err.message === "string"
++				? err.message
++				: String(err ?? "");
++			return message.includes("SETTINGS_CONFLICT");
++		}
++
++		function failureEntry(entry) {
++			return typeof entry === "string" ? { reason: entry } : entry;
++		}
++
+ 		/**
+ 		 * Settings bridge for 0.2.x builds where the legacy `settingsScope`
+ 		 * client service is gone: the same snapshot/subscribe/set/unset surface
+@@ -188,17 +672,68 @@ window.__ModuleLoader__.load({
  					user: undefined,
  					revision: undefined,
  					mode: "routes",
@@ -2924,15 +3025,14 @@ index 783cbe6..e89f2ec 100644
 +					// A failed refresh after a good snapshot must not blank the
 +					// form and hide the user's drafts. Only the first load has no
 +					// data to keep, so only it becomes the unavailable state.
++					const reason = failureCodeFrom(payload, undefined);
 +					const prev = this.store.getSnapshot();
 +					const hadSnapshot = prev.status === "ready" && prev.unavailable !== true;
 +					if (hadSnapshot) {
 +						this.store.set({
 +							...prev,
 +							refreshFailed: true,
-+							reason: payload !== null && typeof payload === "object" && typeof payload.reason === "string"
-+								? payload.reason
-+								: "settings-refresh-failed",
++							reason: reason ?? "settings-refresh-failed",
 +						});
 +						return;
 +					}
@@ -2946,9 +3046,7 @@ index 783cbe6..e89f2ec 100644
 +						mode: "routes",
 +						unavailable: true,
 +						refreshFailed: false,
-+						reason: payload !== null && typeof payload === "object" && typeof payload.reason === "string"
-+							? payload.reason
-+							: "settings-unavailable",
++						reason: reason ?? "settings-unavailable",
 +					});
 +					return;
 +				}
@@ -2970,7 +3068,7 @@ index 783cbe6..e89f2ec 100644
  					return;
  				}
  				this.store.set({
-@@ -208,21 +668,34 @@ window.__ModuleLoader__.load({
+@@ -208,21 +743,34 @@ window.__ModuleLoader__.load({
  					base: payload.base,
  					user: payload.user,
  					revision: payload.revision,
@@ -3010,9 +3108,34 @@ index 783cbe6..e89f2ec 100644
  				const expectedRevision = this.store.getSnapshot().revision;
  				const response = await fetch("/api/unified-search/settings", {
  					method: "POST",
-@@ -236,17 +709,27 @@ window.__ModuleLoader__.load({
+@@ -232,21 +780,48 @@ window.__ModuleLoader__.load({
+ 					body: JSON.stringify(expectedRevision === undefined ? { ops } : { ops, expectedRevision }),
+ 				});
+ 				const payload = await response.json().catch(() => undefined);
+-				if (response.status === 409 || (payload !== undefined && payload.code === "SETTINGS_CONFLICT")) throw new Error("SETTINGS_CONFLICT");
++				const structuredCode = payload !== null && typeof payload === "object" ? failureCodeFrom(payload, undefined) : undefined;
++				const field = payload !== null && typeof payload === "object" ? failureField(payload) : undefined;
++				if (response.status === 409 || (structuredCode !== undefined && CONFLICT_CODES.has(structuredCode))) {
++					const err = new Error("SETTINGS_CONFLICT");
++					err.code = "SETTINGS_CONFLICT";
++					if (field !== undefined) err.field = field;
++					err.status = response.status;
++					throw err;
++				}
  				if (!response.ok || payload === undefined || payload.ok !== true) {
- 					throw new Error(payload !== undefined && payload.error !== undefined ? String(payload.error) : "settings request failed (" + response.status + ")");
+-					throw new Error(payload !== undefined && payload.error !== undefined ? String(payload.error) : "settings request failed (" + response.status + ")");
++					const legacyMessage = payload !== null && typeof payload === "object"
++						? (typeof payload.error === "string"
++							? payload.error
++							: typeof payload.error?.message === "string"
++								? payload.error.message
++								: typeof payload.message === "string" ? payload.message : undefined)
++						: undefined;
++					const err = new Error(legacyMessage ?? ("settings request failed (" + response.status + ")"));
++					if (structuredCode !== undefined) err.code = structuredCode;
++					if (field !== undefined) err.field = field;
++					err.status = response.status;
++					throw err;
  				}
 +				this.loadSeq += 1;
  				this.accept(payload);
@@ -3028,17 +3151,15 @@ index 783cbe6..e89f2ec 100644
  		 * Card state machine: reads the bound settings scope snapshot, stages edits,
  		 * writes section fields through scope.set/unset and secrets via credentials.
  		 */
-+		// Host errors can carry internal paths and reference names. Only a
-+		// stable, shape-checked error code is safe to display in the card.
-+		function safeFailureReason(err) {
-+			const code = err && typeof err === "object" && typeof err.code === "string" ? err.code : "";
-+			return /^[a-z][a-z0-9/_-]{0,60}$/i.test(code) ? code : "write rejected";
++		function safeFailureReason(err, fallback = "write-rejected") {
++			const code = err !== null && typeof err === "object" && typeof err.code === "string" ? err.code : "";
++			return SAFE_CODE.test(code) ? code : fallback;
 +		}
 +
  		class UnifiedSearchCardController {
  			constructor(scope, connection, remote) {
  				this.scope = scope;
-@@ -258,11 +741,36 @@ window.__ModuleLoader__.load({
+@@ -258,11 +833,36 @@ window.__ModuleLoader__.load({
  				this.saving = false;
  				this.failed = false;
  				this.conflict = false;
@@ -3076,7 +3197,7 @@ index 783cbe6..e89f2ec 100644
  			}
  
  			sectionValue(field) {
-@@ -276,15 +784,40 @@ window.__ModuleLoader__.load({
+@@ -276,151 +876,543 @@ window.__ModuleLoader__.load({
  				return { text: staged.clear ? "" : staged.text, overridden: !staged.clear };
  			}
  
@@ -3118,11 +3239,18 @@ index 783cbe6..e89f2ec 100644
  					savedAt: this.savedAt,
  					stagedText: (field) => {
  						const s = this.staged.get(field);
-@@ -292,59 +825,272 @@ window.__ModuleLoader__.load({
+ 						return s ? (s.clear ? "" : s.text) : undefined;
  					},
  					conflict: this.conflict,
- 					failedKeys: [...this.failedKeys].map(([ref, reason]) => ({ ref, reason })),
-+					readErrors: [...this.readErrors].map(([ref, reason]) => ({ ref, reason })),
+-					failedKeys: [...this.failedKeys].map(([ref, reason]) => ({ ref, reason })),
++					failedKeys: [...this.failedKeys].map(([ref, entry]) => {
++						const info = failureEntry(entry);
++						return { ref, reason: info.reason, ...(info.field === undefined ? {} : { field: info.field }) };
++					}),
++					readErrors: [...this.readErrors].map(([ref, entry]) => {
++						const info = failureEntry(entry);
++						return { ref, reason: info.reason, ...(info.field === undefined ? {} : { field: info.field }) };
++					}),
  					failedFields: [...this.failedFields],
  					saving: this.saving,
  					failed: this.failed,
@@ -3148,16 +3276,16 @@ index 783cbe6..e89f2ec 100644
 +				this.dropTierDrafts({ intervention: tier });
 +				this.store.set(this.projection());
 +			}
-+
+ 
+-			edit(field, text) { this.savedAt = 0; this.staged.set(field, { text }); this.republish(); }
+-			reset(field) { this.staged.delete(field); this.republish(); }
+-			editKey(envRef, text) { this.savedAt = 0; this.stagedKeys.set(envRef, { text }); this.republish(); }
 +			/** Detach from the host scope; late responses must not publish. */
 +			dispose() {
 +				this.disposed = true;
 +				if (typeof this.unsubscribe === "function") this.unsubscribe();
 +			}
- 
--			edit(field, text) { this.savedAt = 0; this.staged.set(field, { text }); this.republish(); }
--			reset(field) { this.staged.delete(field); this.republish(); }
--			editKey(envRef, text) { this.savedAt = 0; this.stagedKeys.set(envRef, { text }); this.republish(); }
++
 +			/** Re-read the settings snapshot (used by the unavailable-state retry). */
 +			reload() {
 +				return typeof this.scope.load === "function" ? this.scope.load() : undefined;
@@ -3281,7 +3409,7 @@ index 783cbe6..e89f2ec 100644
 +					if (seq !== this.toggleSeq.get(id)) return;
 +					this.toggleFailed = true;
 +					this.toggleErrorId = id;
-+					this.toggleConflict = String(err).includes("SETTINGS_CONFLICT");
++					this.toggleConflict = isConflictFailure(err);
 +					// Revert the optimistic value while the host resync runs.
 +					this.toggleOverrides.delete(field);
 +					this.republish();
@@ -3313,6 +3441,7 @@ index 783cbe6..e89f2ec 100644
 +				this.credSeq.set(ref, seq);
 +				let readFailed = false;
 +				let reason;
++				let field;
 +				// A badge must not claim "not set" before the first read lands.
 +				this.keyState.set(ref, { ...(this.keyState.get(ref) ?? {}), pending: true });
  				try {
@@ -3337,7 +3466,8 @@ index 783cbe6..e89f2ec 100644
 +						// a stale value. failedKeys is reserved for save failures.
 +						if (res !== null && typeof res === "object" && res.ok === false) {
 +							readFailed = true;
-+							reason = "credential/read-failed";
++							reason = failureCodeFrom(res, "credential/read-failed");
++							field = failureField(res);
 +						} else {
 +							const record = res !== null && typeof res === "object" && res.value !== undefined ? res.value : res;
 +							const byRef = record !== null && typeof record === "object" && record.credentials !== undefined ? record.credentials : record;
@@ -3352,7 +3482,11 @@ index 783cbe6..e89f2ec 100644
 -						const res = await this.connection.api.credentials.describe({ refs: [ref] });
 +						const res = await connectionApi.describe({ refs: [ref] });
  						if (res?.result?.ok) view = res.result.value.credentials[ref];
-+						else if (res?.result?.ok === false) { readFailed = true; reason = "credential/read-failed"; }
++						else if (res?.result?.ok === false) {
++							readFailed = true;
++							reason = failureCodeFrom(res.result, "credential/read-failed");
++							field = failureField(res.result);
++						}
  					}
 -					if (view === undefined) return;
 -					this.keyState.set(ref, { configured: view.configured === true, writable: view.writable !== false });
@@ -3366,23 +3500,25 @@ index 783cbe6..e89f2ec 100644
 +						// silently painting every badge "not set".
 +						reason = "credential/service-unavailable";
 +					}
-+				} catch {
-+					reason = "credential/read-failed";
++				} catch (err) {
++					reason = failureCodeFrom(err, "credential/read-failed");
++					field = failureField(err);
 +				} finally {
-+					// Only a fixed code is stored; host error text may contain
-+					// internal paths or credential reference names.
++					// Only a whitelisted stable code is stored; host error text
++					// may contain internal paths or credential reference names.
 +					if (reason !== undefined && seq === this.credSeq.get(ref)) {
-+						this.readErrors.set(ref, safeFailureReason({ code: reason }));
++						const entry = { reason: safeFailureReason({ code: reason }, "credential/read-failed") };
++						if (field !== undefined) entry.field = field;
++						this.readErrors.set(ref, entry);
 +					}
 +					if (seq === this.credSeq.get(ref)) {
 +						const prev = this.keyState.get(ref) ?? {};
-+						this.keyState.set(ref, {
-+							...prev,
-+							// A failed read leaves the configured state unknown;
-+							// painting it "not set" contradicts the read-error hint.
-+							...(reason === undefined && prev.configured === undefined ? { configured: false } : {}),
-+							pending: false,
-+						});
++						const next = { ...prev, pending: false };
++						// A failed read leaves the configured state unknown;
++						// painting it "not set" contradicts the read-error hint.
++						if (reason !== undefined) delete next.configured;
++						else if (prev.configured === undefined) next.configured = false;
++						this.keyState.set(ref, next);
 +					}
 +					this.republish();
 +				}
@@ -3401,8 +3537,9 @@ index 783cbe6..e89f2ec 100644
 +				if (api !== undefined && typeof api.set === "function") {
 +					const res = await api.set(ref, value);
 +					const rejected = res !== null && typeof res === "object" && res.ok === false;
-+					if (rejected) throw new Error(res.error?.message ?? "credential write rejected");
++					if (rejected) throw structuredFailure(res, "write-rejected");
 +					this.credSeq.set(ref, (this.credSeq.get(ref) ?? 0) + 1);
++					await this.readCredential(ref);
  					return;
  				}
 -				if (this.connection !== undefined && this.connection.api !== undefined && this.connection.api.credentials !== undefined && typeof this.connection.api.credentials.set === "function") {
@@ -3411,12 +3548,22 @@ index 783cbe6..e89f2ec 100644
 +				if (connectionApi !== undefined && typeof connectionApi.set === "function") {
 +					const res = await connectionApi.set({ ref, value });
 +					const rejected = res !== null && typeof res === "object" && (res.ok === false || res.result?.ok === false);
-+					if (rejected) throw new Error(res.error?.message ?? res.result?.error?.message ?? "credential write rejected");
++					if (rejected) {
++						const nested = res.result !== null && typeof res.result === "object" ? res.result : undefined;
++						const failure = nested?.ok === false
++							? { error: nested.error ?? res.error, code: nested.code ?? res.code, field: nested.field ?? res.field }
++							: res;
++						throw structuredFailure(failure, "write-rejected");
++					}
 +					this.credSeq.set(ref, (this.credSeq.get(ref) ?? 0) + 1);
++					await this.readCredential(ref);
  					return;
  				}
- 				throw new Error("credentials service unavailable");
-@@ -354,73 +1100,200 @@ window.__ModuleLoader__.load({
+-				throw new Error("credentials service unavailable");
++				throw structuredFailure({ code: "credentials/unavailable" }, "write-rejected");
+ 			}
+ 
+ 			refreshAllCredentials() {
  				for (const b of BACKENDS) if (b.keyEnv) this.readCredential(b.keyEnv);
  			}
  
@@ -3561,16 +3708,17 @@ index 783cbe6..e89f2ec 100644
  						if (value !== "") {
  							try {
  								await this.writeCredential(ref, value);
- 								this.keyState.set(ref, { configured: true, writable: true });
-+								this.readErrors.delete(ref);
+-								this.keyState.set(ref, { configured: true, writable: true });
  								doneKeys.push(ref);
  								this.failedKeys.delete(ref);
  							} catch (keyErr) {
  								// env-shadowed reference (fail-loud doctrine): isolate so other keys still land.
  								this.failed = true;
 -								this.failedKeys.set(ref, String(keyErr && keyErr.message ? keyErr.message : keyErr).slice(0, 140));
-+								this.failedKeys.set(ref, safeFailureReason(keyErr));
- 								void keyErr;
+-								void keyErr;
++								const reason = safeFailureReason(keyErr);
++								const field = failureField(keyErr);
++								this.failedKeys.set(ref, field === undefined ? { reason } : { reason, field });
  							}
 +						} else {
 +							// Consume a blank draft so the Save button drains.
@@ -3592,11 +3740,18 @@ index 783cbe6..e89f2ec 100644
 +					    && this.staged.size === 0 && this.stagedKeys.size === 0) this.savedAt = Date.now();
  				} catch (err) {
  					this.failed = true;
+-					this.conflict = String(err).includes("SETTINGS_CONFLICT");
 +					// A server-side schema 400 names the field; attribute it so
-+					// the card can mark the offending control.
-+					const named = /(?:invalid value for|unknown settings field) "([^"]+)"/.exec(String(err));
-+					if (named !== null) { this.failedFields.add(named[1]); this.focusRequest += 1; }
- 					this.conflict = String(err).includes("SETTINGS_CONFLICT");
++					// the card can mark the offending control. Message parsing is
++					// only the compatibility fallback for errors without a code.
++					const structuredCode = err !== null && typeof err === "object" ? safeCode(err.code) : undefined;
++					let field = failureField(err);
++					if (field === undefined && structuredCode === undefined) {
++						const named = /(?:invalid value for|unknown settings field) "([^"]+)"/.exec(String(err));
++						if (named !== null) field = safeFieldName(named[1]);
++					}
++					if (field !== undefined) { this.failedFields.add(field); this.focusRequest += 1; }
++					this.conflict = isConflictFailure(err);
 +					// Without a reload the stale expectedRevision makes every
 +					// subsequent Save fail the same way. Staged edits survive, so
 +					// the user can inspect and retry after the refresh.
@@ -3634,7 +3789,7 @@ index 783cbe6..e89f2ec 100644
  			inject() {
  				// Slot contract: hooks.{name} must be an observable store; the renderer
  				// converts it into props.use{Name} (observableHook). Actions go top-level.
-@@ -431,12 +1304,16 @@ window.__ModuleLoader__.load({
+@@ -431,12 +1423,16 @@ window.__ModuleLoader__.load({
  					reset: (f) => this.reset(f),
  					editKey: (r, t) => this.editKey(r, t),
  					save: () => this.save(),
@@ -3653,7 +3808,7 @@ index 783cbe6..e89f2ec 100644
  		function ToggleRow(props) {
  			const b = props.backend;
  			// The Host serves schema-resolved values, so defaults arrive materialized;
-@@ -444,25 +1321,109 @@ window.__ModuleLoader__.load({
+@@ -444,25 +1440,142 @@ window.__ModuleLoader__.load({
  			const checked = props.value === true;
  			// Status dot: green keyless-or-keyed, amber enabled-but-key-missing.
  			const needsKey = !!b.keyEnv && !b.optionalKey && !props.keyConfigured;
@@ -3661,23 +3816,52 @@ index 783cbe6..e89f2ec 100644
 -			return react_jsx_runtime.jsxs("label", { className: "wsc-toggle", style: { display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }, children: [
 +			const dotClass = "wsc-dot " + (needsKey ? (checked ? "wsc-dotWarn" : "wsc-dotOff") : "wsc-dotOn");
 +			const errorId = "wsc-toggle-error-" + b.id;
-+			const describedBy = [props.describedBy, props.toggleError ? errorId : undefined].filter(Boolean).join(" ") || undefined;
++			const noteId = b.note ? "wsc-backend-note-" + b.id : undefined;
++			const labelText = props.t("backend" + b.id.charAt(0).toUpperCase() + b.id.slice(1));
++			const describedBy = [props.describedBy, noteId, props.toggleError ? errorId : undefined].filter(Boolean).join(" ") || undefined;
 +			return react_jsx_runtime.jsxs("div", { className: "wsc-toggleWrap", children: [
 +				react_jsx_runtime.jsxs("label", { className: "wsc-toggle", title: b.note ? props.t(b.note) : undefined, children: [
 +					react_jsx_runtime.jsx("input", {
 +						id: "wsc-backendGroup-" + b.id,
++						name: "enable-" + b.id,
 +						type: "checkbox",
 +						checked,
 +						disabled: props.disabled === true,
++						"aria-label": labelText,
 +						"aria-describedby": describedBy,
 +						onChange: (e) => props.onChange(e.target.checked),
 +					}),
 +					react_jsx_runtime.jsx("span", { className: dotClass, "aria-hidden": "true" }),
-+					react_jsx_runtime.jsx("span", { children: props.t("backend" + b.id.charAt(0).toUpperCase() + b.id.slice(1)) }),
++					react_jsx_runtime.jsx("span", { children: labelText }),
 +					needsKey && checked && react_jsx_runtime.jsx("span", { className: "wsc-keyMissing", children: props.t("keyMissing") }),
 +				] }),
++				b.note && react_jsx_runtime.jsx("span", { id: noteId, className: "wsc-srOnly", children: props.t(b.note) }),
 +				props.toggleError && react_jsx_runtime.jsx("span", { id: errorId, className: "wsc-hint wsc-error", children: props.t("toggleFailed") }),
 +			] });
++		}
++
++		const FAILURE_REASON_KEYS = {
++			"write-rejected": "keyWriteRejected",
++			"credentials/unavailable": "keyServiceUnavailable",
++			"credential/service-unavailable": "keyServiceUnavailable",
++			"SETTINGS_CONFLICT": "conflict",
++			"settings/conflict": "conflict",
++			"settings-conflict": "conflict",
++			"conflict": "conflict",
++			"gateway/internal": "keyServiceUnavailable",
++			"SERVICE_UNAVAILABLE": "keyServiceUnavailable",
++			"ENV_SHADOWED": "keyEnvShadowed",
++			"env-shadowed": "keyEnvShadowed",
++			"PERMISSION_DENIED": "keyPermissionDenied",
++			"permission-denied": "keyPermissionDenied",
++			"EACCES": "keyPermissionDenied",
++			"RATE_LIMITED": "keyRateLimited",
++			"rate-limited": "keyRateLimited",
++		};
++
++		/** Localize a safe failure code; unknown safe codes stay generic, never raw. */
++		function failureReasonText(reason, t) {
++			return t(FAILURE_REASON_KEYS[reason] ?? "keyWriteRejected");
 +		}
 +
 +		/**
@@ -3718,14 +3902,18 @@ index 783cbe6..e89f2ec 100644
 +			const failure = (state.failedKeys ?? []).find((f) => f && f.ref === b.keyEnv);
 +			const needsKey = !status.unknown && !configured;
 +			const dotClass = "wsc-dot " + (status.unknown ? "wsc-dotOff" : needsKey ? (checked ? "wsc-dotWarn" : "wsc-dotOff") : "wsc-dotOn");
++			const errorId = "wsc-toggle-error-" + b.id;
++			const noteId = b.note ? "wsc-backend-note-" + b.id : undefined;
++			const labelText = props.t("backend" + b.id.charAt(0).toUpperCase() + b.id.slice(1));
 +			return react_jsx_runtime.jsxs("div", { className: "wsc-keyCard", children: [
 +				react_jsx_runtime.jsxs("label", { className: "wsc-toggle wsc-toggleBare", title: b.note ? props.t(b.note) : undefined, children: [
-+					react_jsx_runtime.jsx("input", { id: "wsc-backend-" + b.id, name: "enable-" + b.id, type: "checkbox", checked, disabled: props.disabled === true, "aria-describedby": [props.describedBy, props.toggleError ? "wsc-toggle-error-" + b.id : undefined].filter(Boolean).join(" ") || undefined, onChange: (e) => props.onToggle(e.target.checked) }),
++					react_jsx_runtime.jsx("input", { id: "wsc-backend-" + b.id, name: "enable-" + b.id, type: "checkbox", checked, disabled: props.disabled === true, "aria-label": labelText, "aria-describedby": [props.describedBy, noteId, props.toggleError ? errorId : undefined].filter(Boolean).join(" ") || undefined, onChange: (e) => props.onToggle(e.target.checked) }),
 +					react_jsx_runtime.jsx("span", { className: dotClass, "aria-hidden": "true" }),
-+					react_jsx_runtime.jsx("span", { children: props.t("backend" + b.id.charAt(0).toUpperCase() + b.id.slice(1)) }),
++					react_jsx_runtime.jsx("span", { children: labelText }),
 +					needsKey && checked && react_jsx_runtime.jsx("span", { className: "wsc-keyMissing", children: props.t("keyMissing") }),
 +				] }),
-+				props.toggleError && react_jsx_runtime.jsx("p", { id: "wsc-toggle-error-" + b.id, className: "wsc-hint wsc-error", children: props.t("toggleFailed") }),
++				b.note && react_jsx_runtime.jsx("span", { id: noteId, className: "wsc-srOnly", children: props.t(b.note) }),
++				props.toggleError && react_jsx_runtime.jsx("p", { id: errorId, className: "wsc-hint wsc-error", children: props.t("toggleFailed") }),
 +				react_jsx_runtime.jsxs("div", { className: "wsc-row", children: [
 +					react_jsx_runtime.jsx("span", { className: "wsc-badge" + (status.on ? " wsc-badgeOn" : ""), children: status.text }),
 +					readOnly && react_jsx_runtime.jsx("span", { className: "wsc-badge", children: props.t("envProvided") }),
@@ -3752,7 +3940,7 @@ index 783cbe6..e89f2ec 100644
 -				react_jsx_runtime.jsx("span", { children: b.label }),
 -				needsKey && checked && react_jsx_runtime.jsx("span", { style: { fontSize: 10, opacity: .65 }, children: props.t("keyMissing") }),
 +
-+				failure && react_jsx_runtime.jsx("p", { className: "wsc-hint wsc-error", id: "wsc-key-error-" + b.keyEnv, role: "status", children: props.t("keyFailed") + (failure.reason ? ": " + failure.reason : "") }),
++				failure && react_jsx_runtime.jsx("p", { className: "wsc-hint wsc-error", id: "wsc-key-error-" + b.keyEnv, role: "status", children: props.t("keyFailed") + (failure.reason ? ": " + failureReasonText(failure.reason, props.t) : "") }),
  			] });
  		}
  
@@ -3772,7 +3960,7 @@ index 783cbe6..e89f2ec 100644
  					value: props.value,
  					onChange: (e) => props.onChange(e.target.value),
  					children: props.options.map((o) =>
-@@ -472,181 +1433,749 @@ window.__ModuleLoader__.load({
+@@ -472,181 +1585,748 @@ window.__ModuleLoader__.load({
  			] });
  		}
  
@@ -4137,10 +4325,7 @@ index 783cbe6..e89f2ec 100644
 +					react_jsx_runtime.jsxs("div", { className: "wsc-field", children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("numResultsLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-numResults", "name": "numResults", "aria-label": t("numResultsLabel"), "aria-describedby": official ? "wsc-intervention-hint" : undefined, "aria-invalid": state.failedFields.includes("numResults") || undefined, disabled: officialLocked("numResults"), value: state.stagedText("numResults") ?? String(state.value.numResults ?? ""), onChange: (e) => card.edit("numResults", e.target.value), inputMode: "numeric" }),
- 					] }),
--					react_jsx_runtime.jsxs("div", { children: [
--						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: "concurrency" }) }),
--						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: e => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
++					] }),
 +					react_jsx_runtime.jsxs("div", { className: "wsc-field", children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("concurrencyLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", "id": "wsc-concurrency", "name": "concurrency", "aria-label": t("concurrencyLabel"), "aria-invalid": state.failedFields.includes("concurrency") || undefined, value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: (e) => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
@@ -4154,7 +4339,10 @@ index 783cbe6..e89f2ec 100644
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("cacheTtlLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-cacheTtl", "aria-label": t("cacheTtlLabel"), "aria-describedby": "wsc-cacheTtl-hint", "aria-invalid": state.failedFields.includes("cacheTtl") || undefined, disabled: ttlLocked, value: state.stagedText("cacheTtl") ?? String(state.value.cacheTtl ?? ""), onChange: (e) => card.edit("cacheTtl", e.target.value), inputMode: "numeric" }),
 +						react_jsx_runtime.jsx("p", { className: "wsc-hint", id: "wsc-cacheTtl-hint", children: cacheOn ? t("cacheTtlHint") : t("cacheTtlHint") + " " + t("cacheOffHint") }),
-+					] }),
+ 					] }),
+-					react_jsx_runtime.jsxs("div", { children: [
+-						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: "concurrency" }) }),
+-						react_jsx_runtime.jsx("input", { className: "wsc-input", value: state.stagedText("concurrency") ?? String(state.value.concurrency ?? ""), onChange: e => card.edit("concurrency", e.target.value), inputMode: "numeric" }),
 +					react_jsx_runtime.jsxs("div", { className: "wsc-field", children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("timeSensitiveCacheTtlLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-timeSensitiveCacheTtl", "aria-label": t("timeSensitiveCacheTtlLabel"), "aria-describedby": "wsc-timeSensitiveCacheTtl-hint", "aria-invalid": state.failedFields.includes("timeSensitiveCacheTtl") || undefined, disabled: !cacheOn && !hasDraft("timeSensitiveCacheTtl"), value: state.stagedText("timeSensitiveCacheTtl") ?? String(state.value.timeSensitiveCacheTtl ?? ""), onChange: (e) => card.edit("timeSensitiveCacheTtl", e.target.value), inputMode: "numeric" }),
@@ -4207,9 +4395,8 @@ index 783cbe6..e89f2ec 100644
 +					react_jsx_runtime.jsx("h4", { id: "wsc-heading-advanced", className: "wsc-sectionTitle", children: t("advancedTitle") }),
 +					react_jsx_runtime.jsx("p", { className: "wsc-hint", children: t("advancedHint") }),
 +					react_jsx_runtime.jsxs("div", { className: "wsc-grid", children: [
-+					// Advanced knobs used to be config-file only, which is what made
-+					// "where is this option?" reports possible. Every Config field the
-+					// provider reads is now reachable from the card.
++					// Every Config field the provider reads is reachable from the
++					// card; nothing here requires editing the config file by hand.
 +					react_jsx_runtime.jsxs("div", { className: "wsc-field", children: [
 +						react_jsx_runtime.jsx("div", { className: "wsc-fieldHead", children: react_jsx_runtime.jsx("span", { className: "wsc-label", children: t("breakerThresholdLabel") }) }),
 +						react_jsx_runtime.jsx("input", { className: "wsc-input", id: "wsc-breakerThreshold", "aria-label": t("breakerThresholdLabel"), "aria-invalid": state.failedFields.includes("breakerThreshold") || undefined, value: state.stagedText("breakerThreshold") ?? String(state.value.breakerThreshold ?? ""), onChange: (e) => card.edit("breakerThreshold", e.target.value), inputMode: "numeric" }),
@@ -4293,15 +4480,19 @@ index 783cbe6..e89f2ec 100644
 +					react_jsx_runtime.jsx("circle", {
 +						cx: 6.9, cy: 6.9, r: 4.15,
 +						stroke: "currentColor", strokeWidth,
++					}),
++					react_jsx_runtime.jsx("path", {
++						d: "M10.05 10.05L13.3 13.3",
++						stroke: "currentColor", strokeWidth, strokeLinecap: "round",
  					}),
 -					react_jsx_runtime.jsx(SelectField, {
 -						label: props.t("rerankLabel"),
 -						value: selVal("rerank", "false"),
 -						options: boolOptions,
 -						onChange: (v) => card.edit("rerank", v),
-+					react_jsx_runtime.jsx("path", {
-+						d: "M10.05 10.05L13.3 13.3",
-+						stroke: "currentColor", strokeWidth, strokeLinecap: "round",
++					react_jsx_runtime.jsx("rect", {
++						x: 4.9, y: 5.1, width: 4, height: 0.9, rx: 0.45,
++						fill: "currentColor", opacity: barOpacity, stroke: "none",
  					}),
 -					react_jsx_runtime.jsx(SelectField, {
 -						label: props.t("safeSearchLabel"),
@@ -4309,7 +4500,7 @@ index 783cbe6..e89f2ec 100644
 -						options: boolOptions,
 -						onChange: (v) => card.edit("safeSearch", v),
 +					react_jsx_runtime.jsx("rect", {
-+						x: 4.9, y: 5.1, width: 4, height: 0.9, rx: 0.45,
++						x: 4.9, y: 6.6, width: 2.9, height: 0.9, rx: 0.45,
 +						fill: "currentColor", opacity: barOpacity, stroke: "none",
  					}),
 -					react_jsx_runtime.jsx(SelectField, {
@@ -4318,13 +4509,9 @@ index 783cbe6..e89f2ec 100644
 -						options: boolOptions,
 -						onChange: (v) => card.edit("resultTelemetry", v),
 +					react_jsx_runtime.jsx("rect", {
-+						x: 4.9, y: 6.6, width: 2.9, height: 0.9, rx: 0.45,
-+						fill: "currentColor", opacity: barOpacity, stroke: "none",
- 					}),
-+					react_jsx_runtime.jsx("rect", {
 +						x: 4.9, y: 8.1, width: 1.9, height: 0.9, rx: 0.45,
 +						fill: "currentColor", opacity: active ? 0.72 : 0.55, stroke: "none",
-+					}),
+ 					}),
 +				],
 +			});
 +		}
@@ -4537,7 +4724,7 @@ index 783cbe6..e89f2ec 100644
 -				) }),
 -				state.stagedCount > 0 && react_jsx_runtime.jsx("p", { style: { margin: 0, fontSize: 12, opacity: .6 }, children: props.t("unsavedHint") }),
 +
-+						failure && react_jsx_runtime.jsx("p", { className: "wsc-hint wsc-error", id: "wsc-key-error-" + b.keyEnv, role: "status", "aria-live": "polite", children: t("keyFailed") + (failure.reason ? ": " + failure.reason : "") }),
++						failure && react_jsx_runtime.jsx("p", { className: "wsc-hint wsc-error", id: "wsc-key-error-" + b.keyEnv, role: "status", "aria-live": "polite", children: t("keyFailed") + (failure.reason ? ": " + failureReasonText(failure.reason, t) : "") }),
 +					] }, b.id);
 +					}) }),
 +				] }),
@@ -4655,7 +4842,7 @@ index 783cbe6..e89f2ec 100644
  		/**
  		 * Resolve the settings data source for this build, in order:
  		 *  1. the legacy `settingsScope` service (DSH <= 0.1.6 line, or a shim);
-@@ -658,41 +2187,86 @@ window.__ModuleLoader__.load({
+@@ -658,69 +2338,119 @@ window.__ModuleLoader__.load({
  		 */
  		function selectBridge(ctx) {
  			try {
@@ -4760,7 +4947,18 @@ index 783cbe6..e89f2ec 100644
  			controller.refreshAllCredentials();
  
  			// Interop: devkit (and any third-party plugin) dispatches the window
-@@ -705,22 +2279,25 @@ window.__ModuleLoader__.load({
+ 			// event "dsh-websearch:open-settings" to surface this plugin's
+-			// settings. The host exposes no section-jump API, so: if devkit's
+-			// toast is available, point the user at the path; otherwise log.
+-			// (fe-ui C3 keeps devkit toast as the ecosystem standard notifier.)
++			// settings. The host exposes no section-jump API, so show the path
++			// through devkit's toast when available and log it otherwise.
+ 			const onOpenSettings = () => {
+-				const hint = "统一搜索设置位于：设置 → 左侧栏「搜索 / Web Search」";
++				const localized = translate("openSettingsHint");
++				const hint = localized !== undefined && localized !== "" && localized !== "openSettingsHint"
++					? localized
++					: en.openSettingsHint;
  				try {
  					if (window.__dshDevkit && typeof window.__dshDevkit.toast === "function") {
  						window.__dshDevkit.toast(hint, { kind: "info" });
@@ -4787,7 +4985,7 @@ index 783cbe6..e89f2ec 100644
 -				});
 -				ctx.effect(() => () => window.removeEventListener("dsh-websearch:open-settings", onOpenSettings), "websearch: open-settings listener");
 +				// Remove the exact function that was added: an anonymous listener
-+				// cannot be removed, so every reload used to stack another one.
++				// cannot be removed and would stack on every reload.
 +				window.addEventListener("dsh-websearch:open-settings", onOpenSettings);
 +				ctx.effect(() => () => {
 +					window.removeEventListener("dsh-websearch:open-settings", onOpenSettings);
@@ -4951,24 +5149,24 @@ index 0000000..5084194
 +}
 diff --git a/lib/custom/inspect.js b/lib/custom/inspect.js
 new file mode 100644
-index 0000000..3948388
+index 0000000..1ba211e
 --- /dev/null
 +++ b/lib/custom/inspect.js
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,286 @@
 +// custom/inspect.js — discover an MCP endpoint's contract before saving it.
 +//
-+// The custom-backend declaration used to ask for eleven fields, five of which
-+// describe the *server's* response shape rather than anything the user should
-+// decide. This module answers "what does this endpoint actually expose" by
-+// listing tools and, once a tool is chosen, calling it once and reading the
-+// result: tool names, whether the server wants the session handshake, and the
-+// field paths a result array carries.
++// A custom-backend declaration includes response-shape field paths that the
++// server owns rather than the user. This module answers "what does this
++// endpoint actually expose" by listing tools and, once a tool is chosen,
++// calling it once and reading the result: tool names, whether the server wants
++// the session handshake, and the field paths a result array carries.
 +//
 +// Everything here is pure with injected transports so it is testable offline.
 +
 +import { mcpCall, mcpListTools, mcpText } from "../util/mcp-client.js";
 +import { invalidEndpointReason, staticHeaders, readField } from "./mcp.js";
 +import { detectTextRecords } from "./text.js";
++import { sanitizeDiagnostic } from "../util/redact.js";
 +
 +const MAX_TOOLS = 64;
 +const DEFAULT_TIMEOUT_MS = 12_000;
@@ -4978,6 +5176,14 @@ index 0000000..3948388
 +const SNIPPET_KEYS = ["snippet", "description", "summary", "content", "text", "body", "abstract"];
 +const DATE_KEYS = ["publishedAt", "published", "pdate", "date", "publishedDate", "updated", "time"];
 +const URL_RE = /^https?:\/\//i;
++
++/** Extract a bounded, redacted diagnostic from an upstream failure. */
++function safeErrorDetail(error, fallback) {
++  const raw = error instanceof Error
++    ? error.message
++    : (error !== null && typeof error === "object" && typeof error.message === "string" ? error.message : error);
++  return sanitizeDiagnostic(raw, 300) || fallback;
++}
 +
 +/**
 + * Read a dotted key path without evaluating expressions.
@@ -5192,7 +5398,7 @@ index 0000000..3948388
 +  try {
 +    listed = await listToolsEitherWay({ listTools: deps.listTools ?? mcpListTools }, endpoint, headers, signal, timeoutMs);
 +  } catch (error) {
-+    return { ok: false, error: String(error?.message ?? "listing failed").slice(0, 300), stage: "list" };
++    return { ok: false, error: safeErrorDetail(error, "listing failed"), stage: "list" };
 +  }
 +  const tools = listed.names.slice(0, MAX_TOOLS);
 +  // A server that also exposes a fetch tool can serve web_fetch; naming it here
@@ -5230,15 +5436,15 @@ index 0000000..3948388
 +    }
 +    return { ...base, tool, mapping: inferred.mapping, count: inferred.count };
 +  } catch (error) {
-+    return { ...base, tool, error: String(error?.message ?? "sample call failed").slice(0, 300), stage: "call" };
++    return { ...base, tool, error: safeErrorDetail(error, "sample call failed"), stage: "call" };
 +  }
 +}
 diff --git a/lib/custom/mcp.js b/lib/custom/mcp.js
 new file mode 100644
-index 0000000..698e781
+index 0000000..7cc3b28
 --- /dev/null
 +++ b/lib/custom/mcp.js
-@@ -0,0 +1,377 @@
+@@ -0,0 +1,380 @@
 +// custom/mcp.js — a config-declared MCP search backend.
 +//
 +// This is deliberately narrow: a trusted HTTPS MCP endpoint, one named tool,
@@ -5550,9 +5756,12 @@ index 0000000..698e781
 +export function createCustomMcpBackend(def, options = {}) {
 +  const id = `custom:${def.id}`;
 +  const requiresKey = def.authRef !== "";
++  const resolveApiKey = () => options.resolveApiKey?.();
 +  return {
 +    id,
 +    requiresCredential: requiresKey,
++    requiresKey,
++    resolveApiKey,
 +    custom: true,
 +    available() {
 +      return typeof def.endpoint === "string" && typeof def.tool === "string";
@@ -5910,7 +6119,7 @@ index 4e54f1a..760f495 100644
 +  return typeof disposer === "function" ? [disposer] : [];
  }
 diff --git a/lib/history.js b/lib/history.js
-index dd15b37..ca99d51 100644
+index dd15b37..a70dd76 100644
 --- a/lib/history.js
 +++ b/lib/history.js
 @@ -1,18 +1,273 @@
@@ -6224,10 +6433,11 @@ index dd15b37..ca99d51 100644
 +  });
    // Serialize every write through a promise chain: record() is called from
    // concurrent search completions; without the chain, two interleaved
-   // read-modify-write cycles lose updates (arch-review P2-2). The body stays
+-  // read-modify-write cycles lose updates (arch-review P2-2). The body stays
 -  // synchronous (atomic tmp+rename), so the chain is the only lock needed
 -  // within this process; cross-process writers are out of scope and each
 -  // write is still atomic for readers.
++  // read-modify-write cycles lose updates. The body stays
 +  // synchronous (atomic tmp+rename); a cross-process mkdir lock directory
 +  // protects read-modify-write cycles between processes.
    let writeChain = Promise.resolve();
@@ -6372,7 +6582,7 @@ index dd15b37..ca99d51 100644
          }
        });
        return writeChain;
-@@ -79,43 +447,40 @@ export function createHistoryStore({ dir, maxEntries = HISTORY_MAX_ENTRIES }) {
+@@ -79,47 +447,44 @@ export function createHistoryStore({ dir, maxEntries = HISTORY_MAX_ENTRIES }) {
  
      /** Read the current history, newest first (defensive copy). */
      list() {
@@ -6441,7 +6651,13 @@ index dd15b37..ca99d51 100644
 -
  /**
   * Project the module-level backend health map into a small observability
-  * payload (v2.8.0 P2): per-backend last real success/failure, latency and
+- * payload (v2.8.0 P2): per-backend last real success/failure, latency and
+- * breaker state — no error strings, no credentials, safe for the GUI.
++ * payload: per-backend last real success/failure, latency and breaker state —
++ * no error strings, no credentials, safe for the GUI.
+  */
+ export function toBackendObservability(healthMap, nowMs = Date.now()) {
+   const out = [];
 @@ -132,6 +497,10 @@ export function toBackendObservability(healthMap, nowMs = Date.now()) {
          at: Number.isFinite(e?.at) ? e.at : null,
          failCount: Number.isFinite(e?.failCount) ? e.failCount : 0,
@@ -6453,7 +6669,15 @@ index dd15b37..ca99d51 100644
        });
      }
    }
-@@ -148,46 +517,72 @@ export function toBackendObservability(healthMap, nowMs = Date.now()) {
+@@ -141,53 +510,79 @@ export function toBackendObservability(healthMap, nowMs = Date.now()) {
+ /**
+  * Register the read-only history routes on the (late-mounted) webServer.
+  * GET  /api/websearch/history        -> { ok, entries, backends }
+- *   backends: per-backend last real outcome/latency/breaker state (v2.8.0),
++ *   backends: per-backend last real outcome/latency/breaker state,
+  *   so fallback redundancy is observable without a separate endpoint.
+  * POST /api/websearch/history/clear  -> { ok, cleared: true }
+  * Both routes sit behind the host connection admission fence (the same
   * decision the kernel applies to its own /api routes).
   */
  export function registerHistoryRoutes(ws, { getStore, getBackendHealth, getConnection }) {
@@ -6559,7 +6783,7 @@ index dd15b37..ca99d51 100644
 +  return disposers.filter((d) => typeof d === "function");
  }
 diff --git a/lib/index.js b/lib/index.js
-index 549b13b..5360b32 100644
+index 549b13b..1755710 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -3,8 +3,8 @@
@@ -6760,14 +6984,14 @@ index 549b13b..5360b32 100644
 +    .description("单后端最大等待时间（毫秒），同时是整次搜索的总预算（多查询变体共享）；ddg/searxng 另受 8s 专属上限约束"),
  
 +  // Model-facing strategy guidance (prompt section), not result shaping:
-+  // see lib/research-guidance.js. Off by default so installing the plugin never
-+  // adds prompt text on its own.
++  // see lib/research-guidance.js. Enabled by default; the official tier stays
++  // silent, balanced/thorough inject their tier text, and false silences all.
 +  researchGuidance: z.boolean().default(true)
 +    .description("调研策略提示（跟随档位）：official 档不注入；balanced 档注入标准调研指引（查询预算、后续轮次、web_fetch 全文）；thorough 档注入深度调研剧本（拆子问题、并行子代理、MCP 工具、引用校验与置信度/缺口）。关闭则完全不注入"),
    // v2.1 result shaping
    recency: z.union(["any", "day", "week", "month", "year"]).default("any")
      .description("时间范围过滤（映射到各后端原生参数；any=不过滤）"),
-@@ -146,12 +231,18 @@ export const Config = z.object({
+@@ -146,35 +231,51 @@ export const Config = z.object({
      .description("搜索语言（如 en、zh-CN；留空用各后端默认）"),
    safeSearch: z.boolean().default(true)
      .description("安全搜索（SearXNG / Brave 支持开关，其余后端忽略）"),
@@ -6786,10 +7010,13 @@ index 549b13b..5360b32 100644
 +  resultHeader: z.boolean().default(true)
 +    .description("在结果 answer 前附引用/来源提示；官方 tool 已自带同类提示，official 档始终关闭"),
  
-   // v2.7.0 disk cache / circuit breaker / search history
-   // W1 (fe-ui review): labels speak user language with a group prefix
-@@ -159,22 +250,33 @@ export const Config = z.object({
-   // spelled out (秒 / 毫秒) and grouping follows the field order below.
+-  // v2.7.0 disk cache / circuit breaker / search history
+-  // W1 (fe-ui review): labels speak user language with a group prefix
+-  // (【缓存】/【熔断】/【历史】) instead of camelCase keys; units are
+-  // spelled out (秒 / 毫秒) and grouping follows the field order below.
++  // Disk cache, circuit breaker, and search history settings. Descriptions
++  // use user-facing labels with a group prefix (【缓存】/【熔断】/【历史】),
++  // spell out units (秒 / 毫秒), and follow the field order below.
    cacheEnabled: z.boolean().default(true)
      .description("启用搜索结果缓存【缓存】：相同查询+过滤+条数在有效期内直接命中，不再请求后端"),
 -  cacheTtl: z.number().step(30).min(30).max(86400).default(900)
@@ -6817,7 +7044,8 @@ index 549b13b..5360b32 100644
    historyEnabled: z.boolean().default(true)
      .description("记录搜索历史【历史】：只追加，最多 50 条；可在设置 → 搜索 中查看与清空"),
  
-   // v2.8.0 查全查多
+-  // v2.8.0 查全查多
++  // Coverage and multi-query controls.
    multiQueryEnabled: z.boolean().default(false)
 -    .description("多查询融合【查全】：复杂查询（长度>60 或含 vs/and/比较/对比/和）自动派生 2-3 个子查询，各扇出后用 RRF(k=60) 融合；默认关"),
 +    .description("多查询融合【查全】：复杂查询（长度>60 或含 vs/and/比较/对比/和）自动派生 2-3 个子查询（无分隔符时仅原查询），各扇出后用加权 RRF(k=60) 融合；official 档强制关；默认关"),
@@ -6827,7 +7055,7 @@ index 549b13b..5360b32 100644
  
    // Enable toggles (one per backend)
    enableExa: z.boolean().default(true).description(DEFAULT_LABELS.exa),
-@@ -188,26 +290,48 @@ export const Config = z.object({
+@@ -188,26 +289,48 @@ export const Config = z.object({
    enableDeepseek: z.boolean().default(false).description(DEFAULT_LABELS.deepseek),
    enableAnthropic: z.boolean().default(false).description(DEFAULT_LABELS.anthropic),
    enableOpenai: z.boolean().default(false).description(DEFAULT_LABELS.openai),
@@ -6884,7 +7112,7 @@ index 549b13b..5360b32 100644
    braveBaseURL: z.string().default(DEFAULT_BASE_URLS.brave)
      .description("Brave API 端点（默认官方；自托管/代理实例改此项）"),
    tavilyBaseURL: z.string().default(DEFAULT_BASE_URLS.tavily)
-@@ -218,12 +342,26 @@ export const Config = z.object({
+@@ -218,12 +341,26 @@ export const Config = z.object({
      .description("Mojeek API 端点（默认官方；自托管/代理实例改此项）"),
    searxngBaseURL: z.string().default(DEFAULT_BASE_URLS.searxng)
      .description("SearXNG API 端点（默认官方；自托管/代理实例改此项）"),
@@ -6911,7 +7139,7 @@ index 549b13b..5360b32 100644
  
    // Models
    deepseekModel: z.string().default(DEFAULT_MODELS.deepseek)
-@@ -232,9 +370,32 @@ export const Config = z.object({
+@@ -232,9 +369,32 @@ export const Config = z.object({
      .description("Anthropic 后端使用的模型名"),
    openaiModel: z.string().default(DEFAULT_MODELS.openai)
      .description("OpenAI 后端使用的模型名"),
@@ -6944,8 +7172,20 @@ index 549b13b..5360b32 100644
    // Legacy compatibility: explicit enabled-backend list overrides toggles
    enabledBackends: z.array(z.string())
      .description("显式启用后端列表（优先于上方开关；留空则用开关）"),
-@@ -258,8 +419,9 @@ Config.meta = { ...Config.meta, volatile: true };
-  * provides the field regardless.
+@@ -250,16 +410,15 @@ export const Config = z.object({
+ Config.meta = { ...Config.meta, volatile: true };
+ 
+ /**
+- * Per-field user-language labels (fe-ui W1 remainder): the settings renderer
+- * falls back to camelCase keys when no label is present, so attach one to
+- * each v2.7 descriptor (meta.label, plus a plain .label for renderers that
+- * read the top level). Units live in the label tail (秒 / 毫秒). Whether the
+- * host actually renders them is visual-check V5; the schema layer now
+- * provides the field regardless.
++ * Per-field user-language labels: the settings renderer falls back to
++ * camelCase keys when no label is present, so attach one to each descriptor
++ * (meta.label, plus a plain .label for renderers that read the top level).
++ * Units live in the label tail (秒 / 毫秒).
   */
  const FIELD_LABELS = {
 +  intervention: "搜索介入程度",
@@ -6955,7 +7195,7 @@ index 549b13b..5360b32 100644
    breakerEnabled: "后端熔断器",
    breakerThreshold: "熔断阈值（连续失败次数）",
    breakerCooldownMs: "熔断冷却时长（毫秒）",
-@@ -278,8 +440,203 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
+@@ -278,8 +437,203 @@ for (const [key, label] of Object.entries(FIELD_LABELS)) {
   * serves its NEXT search with. Key resolution: credentialRef -> credentials
   * service -> env.
   */
@@ -7160,7 +7400,7 @@ index 549b13b..5360b32 100644
    let enabledBackends = [];
  
    if (config?.enabledBackends && config.enabledBackends.length > 0) {
-@@ -287,24 +644,17 @@ export function resolveOptions(ctx, config) {
+@@ -287,24 +641,17 @@ export function resolveOptions(ctx, config) {
    }
  
    if (enabledBackends.length === 0) {
@@ -7193,7 +7433,7 @@ index 549b13b..5360b32 100644
      if (envList && envList.length > 0) {
        enabledBackends = envList
          .split(/[,\s]+/)
-@@ -316,73 +666,239 @@ export function resolveOptions(ctx, config) {
+@@ -316,73 +663,239 @@ export function resolveOptions(ctx, config) {
    if (enabledBackends.length === 0) {
      enabledBackends = [...DEFAULT_ENABLED];
    }
@@ -7341,10 +7581,13 @@ index 549b13b..5360b32 100644
      dedupStrategy: config?.dedupStrategy === "url+title" ? "url+title" : "url",
 -    rerank: config?.rerank === true,
 -    resultTelemetry: config?.resultTelemetry !== false,
+-    // v2.7.0 cache / breaker / history
+-    cacheEnabled: config?.cacheEnabled === true,
+-    cacheTtlS: Math.max(30, Math.floor(Number(config?.cacheTtl) || CACHE_DEFAULTS.ttlMs / 1000)),
 +    rerank: thorough || (!official && config?.rerank === true),
 +    resultHeader: official ? false : config?.resultHeader !== false,
 +    resultTelemetry: official ? false : config?.resultTelemetry !== false,
-+    // v2.8.0 coverage / multiQuery. Internal multi-query stays an explicit
++    // Internal multi-query stays an explicit
 +    // opt-in in every tier: the official consumer already lets the model send
 +    // 1-10 queries per call and merges them round-robin, so a "thorough"
 +    // preset must not multiply calls invisibly.
@@ -7386,9 +7629,7 @@ index 549b13b..5360b32 100644
 +    deepseekApiEnabled: config?.deepseekApiEnabled === true,
 +    deepseekApiBaseURL: config?.deepseekApiBaseURL ?? DEFAULT_BASE_URLS.deepseekApi,
 +    deepseekApiKeyEnv: config?.deepseekApiKeyEnv ?? DEFAULT_KEY_ENV.deepseek,
-     // v2.7.0 cache / breaker / history
--    cacheEnabled: config?.cacheEnabled === true,
--    cacheTtlS: Math.max(30, Math.floor(Number(config?.cacheTtl) || CACHE_DEFAULTS.ttlMs / 1000)),
++    // Cache, breaker, and history.
 +    cacheEnabled: config?.cacheEnabled !== false,
 +    cacheTtlS: config?.cacheTtl == null ? CACHE_DEFAULTS.ttlMs / 1000 : Math.max(0, Math.floor(Number(config.cacheTtl))),
 +    readerFallback: config?.readerFallback === true,
@@ -7465,7 +7706,7 @@ index 549b13b..5360b32 100644
  }
  
  /**
-@@ -395,51 +911,124 @@ export function apply(ctx, config) {
+@@ -395,51 +908,124 @@ export function apply(ctx, config) {
    /** 0.2.x SettingsForms instance, captured for the browser settings bridge. */
    let settingsForms;
  
@@ -7621,7 +7862,7 @@ index 549b13b..5360b32 100644
          historyStore.record(entry);
        },
      },
-@@ -447,39 +1036,176 @@ export function apply(ctx, config) {
+@@ -447,39 +1033,176 @@ export function apply(ctx, config) {
  
    ctx.web.registerSearchProvider(provider);
  
@@ -7770,8 +8011,8 @@ index 549b13b..5360b32 100644
 +          getBackendHealth: getLatestBackendHealth,
 +          getConnection,
 +        }),
-+        // v2.7.0 search history: read-only GET + explicit clear POST.
-+        // v2.8.0: GET also carries per-backend last-outcome observability.
++        // Search history: read-only GET (with per-backend last-outcome
++        // observability) and explicit clear POST.
 +        () => registerHistoryRoutes(ws, {
 +          getStore: () => historyStore,
 +          getBackendHealth: getLatestBackendHealth,
@@ -7824,10 +8065,10 @@ index 549b13b..5360b32 100644
  }
 diff --git a/lib/inspect-api.js b/lib/inspect-api.js
 new file mode 100644
-index 0000000..ac51926
+index 0000000..03d1970
 --- /dev/null
 +++ b/lib/inspect-api.js
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,156 @@
 +/**
 + * Discover endpoint: resolve an MCP server's tool list and result mapping.
 + *
@@ -7858,6 +8099,7 @@ index 0000000..ac51926
 +import { rejectionFor, rejectionBody } from "./trust.js";
 +import { inspectEndpoint } from "./custom/inspect.js";
 +import { readRequestBody } from "./util/read-body.js";
++import { sanitizeDiagnostic } from "./util/redact.js";
 +
 +const INSPECT_PATH = "/api/unified-search/mcp-inspect";
 +const MAX_BODY_BYTES = 8 * 1024;
@@ -7933,7 +8175,11 @@ index 0000000..ac51926
 +  if (server !== "") {
 +    resolved = typeof deps.resolveServer === "function" ? deps.resolveServer(server) : undefined;
 +    if (resolved === undefined || resolved.ok !== true) {
-+      sendJson(res, 400, { ok: false, error: resolved?.error ?? `no host MCP connector named "${server}"` });
++      const fallback = `no host MCP connector named "${server}"`;
++      const reason = typeof resolved?.error === "string" && resolved.error !== ""
++        ? sanitizeDiagnostic(resolved.error, 300) || fallback
++        : fallback;
++      sendJson(res, 400, { ok: false, error: reason });
 +      return;
 +    }
 +  }
@@ -7947,7 +8193,26 @@ index 0000000..ac51926
 +  });
 +  // A probe outcome is data, not a transport failure: the card renders the
 +  // message and keeps the draft. 503 stays reserved for the fence.
-+  sendJson(res, 200, outcome);
++  sendJson(res, 200, sanitizeOutcome(outcome));
++}
++
++/** Redact free-text diagnostics in a discovery outcome without touching mapping fields. */
++function sanitizeOutcome(outcome) {
++  if (outcome === null || typeof outcome !== "object" || Array.isArray(outcome)) return outcome;
++  const safe = { ...outcome };
++  // The card consumes mapping/tool/status only; a connector endpoint may
++  // contain host-resolved query parameters and must not be echoed to the
++  // browser.
++  delete safe.endpoint;
++  if (safe.error !== undefined && safe.error !== null) {
++    const raw = safe.error instanceof Error
++      ? safe.error.message
++      : (typeof safe.error === "object" && typeof safe.error.message === "string" ? safe.error.message : safe.error);
++    safe.error = sanitizeDiagnostic(raw, 300);
++  }
++  if (typeof safe.stage === "string") safe.stage = sanitizeDiagnostic(safe.stage, 40);
++  if (typeof safe.note === "string") safe.note = sanitizeDiagnostic(safe.note, 300);
++  return safe;
 +}
 +
 +function sendJson(res, status, payload) {
@@ -7958,15 +8223,15 @@ index 0000000..ac51926
 +
 +/** Fixed-shape diagnostics only: never echo credentials or raw error details. */
 +function sanitize(err) {
-+  const raw = err === null || err === undefined ? "" : String(err && err.message ? err.message : err);
-+  return raw.replace(/\s+/g, " ").trim().slice(0, 160);
++  return sanitizeDiagnostic(err, 160);
 +}
 diff --git a/lib/multiquery.js b/lib/multiquery.js
-index 7e22e8d..cbe486e 100644
+index 7e22e8d..9d86f0d 100644
 --- a/lib/multiquery.js
 +++ b/lib/multiquery.js
 @@ -1,7 +1,8 @@
- // multiquery.js — v2.8.0 query-variant derivation (pure functions, zero deps).
+-// multiquery.js — v2.8.0 query-variant derivation (pure functions, zero deps).
++// multiquery.js — query-variant derivation (pure functions, zero deps).
  //
 -// Gated multi-query: arXiv:2404.01037 (Wang et al.) shows BLIND multi-query
 -// can degrade retrieval — so variants are only derived for queries that look
@@ -7976,7 +8241,20 @@ index 7e22e8d..cbe486e 100644
  // genuinely multi-faceted, and the original query always participates in the
  // fusion with full weight. Splitting is purely mechanical (at separator
  // words/punctuation); entity text is never rewritten.
-@@ -26,7 +27,7 @@ export const MAX_SUB_QUERIES = 3;
+@@ -9,11 +10,7 @@
+ // Separators per the v2.8 spec: "vs", "and", 比较, 对比, 和 — plus sentence
+ // punctuation for the long-query case.
+ 
+-// 2.8.2（P2）：CJK 分隔符必须两侧有空白才切——裸 "和"（无空格）常在词内
+-// （柔和/和平/和尚），原无边界写法会把实体拦腰切断
+-// （"柔和光线和自然光" → 变体丢 "柔和"；"和平精英" → 切出 "平精英"）。
+-// 显式空格分隔的 "A 和 B" 与顿号/标点分隔仍正常切。
+-// 2.8.2（P2 定稿）：CJK 分隔符须**任一侧**有空白/标点边界才切——词内裸和
++// CJK 分隔符须**任一侧**有空白/标点边界才切——词内裸和
+ // （柔和/和平/和尚，两侧都无空白）不切，保住实体；"sftp 和面板"（单侧空格）
+ // 这类真分隔照切。
+ const SEPARATOR_SPLIT_RE = /\s+(?:vs\.?|and)\s+|\s+(?:比较|对比|和)|(?:比较|对比|和)\s+|\s*[、；;。！？!?|]+\s*/i;
+@@ -26,7 +23,7 @@ export const MAX_SUB_QUERIES = 3;
   * Heuristic gate: does this query look multi-faceted enough to justify
   * multi-query fan-out? Long queries (>60 chars) or queries containing a
   * separator word qualify. Returns false for anything else — blind
@@ -7985,7 +8263,7 @@ index 7e22e8d..cbe486e 100644
   */
  export function isComplexQuery(query) {
    if (typeof query !== "string") return false;
-@@ -36,19 +37,90 @@ export function isComplexQuery(query) {
+@@ -36,19 +33,90 @@ export function isComplexQuery(query) {
    return COMPLEX_MARK_RE.test(q);
  }
  
@@ -8146,7 +8424,7 @@ index 105fff8..6b5e1f2 100644
  
  /**
 diff --git a/lib/provider.js b/lib/provider.js
-index 744917e..4c6fa4e 100644
+index 744917e..713de8d 100644
 --- a/lib/provider.js
 +++ b/lib/provider.js
 @@ -12,32 +12,42 @@
@@ -8179,15 +8457,16 @@ index 744917e..4c6fa4e 100644
  
  const PROVIDER_ID = "unified";
  
- // Per-backend timeout ceilings (v2.8.0, P2): ddg/scrapes and self-hosted
+-// Per-backend timeout ceilings (v2.8.0, P2): ddg/scrapes and self-hosted
 -// SearXNG instances are the slowest to fail when unreachable — a 30s global
 -// default lets one dead backend stall the whole fan-out tail. The effective
++// Per-backend timeout ceilings: ddg/scrapes and self-hosted
 +// SearXNG instances are the slowest to fail when unreachable — the configured
 +// global timeout lets one dead backend stall the whole fan-out tail. The effective
  // timeout is min(override, backendTimeoutMs), so an operator's shorter global
  // timeout always wins.
-+// ddg raised 5s -> 8s in v2.8.6 (route6): a live DDG fetch through the TLS
-+// forwarder measured 7.7s, so a 5s ceiling killed slow-but-working scrapes.
++// A live DDG fetch through the TLS forwarder measured 7.7s, so a 5s ceiling
++// killed slow-but-working scrapes; ddg gets 8s.
 +// searxng also gets 8s here: the public instances we use are slower than
 +// searx.be, and a hard 5s cap killed them mid-fetch in our probes.
  const BACKEND_TIMEOUT_OVERRIDES_MS = {
@@ -8203,8 +8482,8 @@ index 744917e..4c6fa4e 100644
  }
  
 +// All-fail error composition: how many per-backend reasons to inline before
-+// collapsing the rest into a "+N more" marker (route6: the old code silently
-+// dropped reasons 5+ and never mentioned cooled-skipped backends).
++// collapsing the rest into a "+N more" marker. The marker must also name
++// cooled-skipped backends, not just the first four direct failures.
 +const MAX_FAILURE_DETAILS = 4;
 +
  // Module-level per-backend health telemetry (id -> entry), updated on every
@@ -8236,8 +8515,8 @@ index 744917e..4c6fa4e 100644
 +  }
 +  // `null` means the operator disabled the breaker. Still count consecutive
 +  // failures for diagnostics, but never publish a cooldown the provider does
-+  // not honour (health/history used to show `cooled: true` while the backend
-+  // kept being called).
++  // not honour; otherwise health/history would show `cooled: true` while the
++  // backend keeps being called.
 +  const breaker = entry.credentialMissing === true
 +    // A missing key is a configuration state, not an outage: keep the current
 +    // breaker counters and only publish the diagnostic entry.
@@ -8294,7 +8573,8 @@ index 744917e..4c6fa4e 100644
   * Simple concurrency limiter using a semaphore pattern.
   * No external dependency needed.
   */
- // 2.8.2: exported for P1 regression tests (limiter sync-throw deadlock)
+-// 2.8.2: exported for P1 regression tests (limiter sync-throw deadlock)
++// Exported for tests.
  export function createLimiter(concurrency) {
 +  // A zero/negative limit would leave every queued backend unresolved with
 +  // no timeout to rescue it. Config and the GUI validate [1,10], but the
@@ -8303,7 +8583,7 @@ index 744917e..4c6fa4e 100644
    const queue = [];
    let running = 0;
    
-@@ -93,7 +171,7 @@ export function createLimiter(concurrency) {
+@@ -93,10 +171,10 @@ export function createLimiter(concurrency) {
        process();
        
        function process() {
@@ -8311,7 +8591,11 @@ index 744917e..4c6fa4e 100644
 +        while (running < maxRunning && queue.length > 0) {
            const { fn, resolve, reject } = queue.shift();
            running++;
-           // 2.8.2（P1）：必须 .then(fn) 而非 Promise.resolve(fn())——后者先执行
+-          // 2.8.2（P1）：必须 .then(fn) 而非 Promise.resolve(fn())——后者先执行
++          // 必须 .then(fn) 而非 Promise.resolve(fn())——后者先执行
+           // fn()，同步抛出（如 runBackend 的 baseURL 校验在创建 timeout 之前 throw）
+           // 会逃出本函数：running 已 ++ 却永不 --（finally 没挂上），leaked 计数
+           // ≥ concurrency 后所有后续任务永久排队，且 timeoutId 未创建 → 超时也救不了
 @@ -120,7 +198,7 @@ export function createLimiter(concurrency) {
   * compromised or poisoned backends never reach model/GUI consumers.
   */
@@ -8549,7 +8833,7 @@ index 744917e..4c6fa4e 100644
 +      // conversational prefixes (see prompting.js).
 +      if (opts.queryShaping !== false) {
 +        effReq.query = shapeQuery(effReq.query);
-+        // 2.8.2（P2）：整形后为空（"搜索"/"search" 等寒暄独词被剥光）→ 早拒。
++        // 整形后为空（"搜索"/"search" 等寒暄独词被剥光）→ 早拒。
 +        // 不拒会：①空串扇出全部后端 ②不同原始查询共享 "" 缓存键（别名污染）
 +        // ③落入 all-backends-failed(0) 的误导错误。
 +        if (!effReq.query) {
@@ -8572,7 +8856,7 @@ index 744917e..4c6fa4e 100644
 +      const backendTimeoutMs = opts.backendTimeoutMs ?? 24000;
  
 -      // v2.8.0 coverage / multiQuery gates (both default OFF; arXiv:2404.01037
-+      // v2.8.0 coverage / multiQuery gates (both default OFF; ARAGOG (arXiv:2404.01037)
++      // Coverage / multiQuery gates (both default OFF; ARAGOG (arXiv:2404.01037)
        // warns blind multi-query degrades, so the gate is deliberately strict).
        const coverage = opts.deepCoverage === true;
        // Per-backend widening: fetch more per backend, dedupe down afterwards.
@@ -8600,7 +8884,7 @@ index 744917e..4c6fa4e 100644
 -      // are byte-identical to the first search and content carries a
 -      // "cache hit, age Ns" note. Cache failures never break the search.
 -      const cacheEnabled = opts.cacheEnabled === true && cache;
-+      // v2.7.0 disk cache: keyed on the shaped query, filters, effective
++      // Disk cache: keyed on the shaped query, filters, effective
 +      // maxResults, ordered backends, mode and every result-affecting option
 +      // (tier, domains, host bound, per-backend URL/model). A hit
 +      // short-circuits the fan-out; sources are byte-identical and content
@@ -8673,7 +8957,7 @@ index 744917e..4c6fa4e 100644
 +            hitContent = hitContent === undefined ? cacheNote : hitContent + "\n\n" + cacheNote;
 +          }
 +          // Replay the fan-out's own counters instead of fabricating 1/1: a
-+          // cache hit for a four-backend search used to report one backend.
++          // cache hit for a four-backend search must report all four backends.
 +          const hitOk = Number.isInteger(hit.value.backendsOk) ? hit.value.backendsOk : 1;
 +          const hitTotal = Number.isInteger(hit.value.backendsTotal) ? hit.value.backendsTotal : 1;
 +          recordHistory(history, request?.query, safeSources.length, hitOk, hitTotal);
@@ -8775,7 +9059,7 @@ index 744917e..4c6fa4e 100644
          const limit = createLimiter(concurrency);
          const runBackend = ({ id, backend, beOpts, hooks }) => {
            const startedAtMs = Date.now();
-@@ -311,50 +649,136 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -311,50 +649,135 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            // Enforce http(s); plain http only for private hosts (self-hosted SearXNG).
            // Reject embedded credentials. Failure is a per-backend soft error.
            if (beOpts.baseURL !== undefined) {
@@ -8870,12 +9154,11 @@ index 744917e..4c6fa4e 100644
 +                // still propagates the cancellation to the caller.
 +                if (signal?.aborted === true) throw err;
 +                // Timeout classification happens BEFORE telemetry/health are
-+                // recorded (route6 P6): backends surface an internal timeout
++                // recorded: backends surface an internal timeout
 +                // as their own abort-flavored error ("unified search aborted",
-+                // raw AbortError, …), so the old code recorded that text in
-+                // the telemetry line and health payload even though the final
-+                // thrown error said "timed out after Nms" — the two disagreed
-+                // and "(unified search aborted)" read as if the USER cancelled.
++                // raw AbortError, …); recording that text would disagree with
++                // the final thrown "timed out after Nms" and make
++                // "(unified search aborted)" read as if the user cancelled.
 +                const timedOut = controller.signal.aborted && !(signal && signal.aborted);
 +                // Only a timeout caused by the shared/variant budget is
 +                // exempt from the breaker; a 429/500 on a clipped attempt is
@@ -8937,7 +9220,7 @@ index 744917e..4c6fa4e 100644
              const hooks = {
                recordRequest: (req) => recordBackendRequest(ctx, id, req),
                recordOutcome: (out) => recordBackendOutcome(ctx, id, out),
-@@ -363,8 +787,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -363,8 +786,8 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
            }),
          );
          throwIfSearchAborted(signal);
@@ -8948,7 +9231,7 @@ index 744917e..4c6fa4e 100644
        };
  
        // Fan out per variant (sequential — the limiter already parallelizes
-@@ -372,22 +796,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -372,22 +795,95 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
        const perVariant = [];
        const allTelemetry = [];
        const allFailures = [];
@@ -9048,7 +9331,7 @@ index 744917e..4c6fa4e 100644
          // PHASE 2 dedupe / PHASE 3 rerank (per variant list, pre-fusion).
          const strategy = opts.dedupStrategy === "url+title" ? "url+title" : "url";
          const deduped = dedupeSources(fold.collected, strategy);
-@@ -395,58 +892,140 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -395,79 +891,165 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          perVariant.push({ query: variantQuery, ordered, mergedContent: fold.mergedContent });
        }
  
@@ -9081,9 +9364,9 @@ index 744917e..4c6fa4e 100644
 +      }
 +
 +      // Counted once: every history record below needs it, and the fan-out is
-+      // finished by this point so the array no longer grows. History counts
++      // finished by this point so the array cannot grow further. History counts
 +      // unique backends, not attempts: multi-query fans one backend out once
-+      // per variant, which used to report `backendsTotal` as variants × backends.
++      // per variant, so counting variants would report variants × backends.
 +      // One display segment per backend, not per variant: a multi-query
 +      // search otherwise repeats the same backend N times and can hide a
 +      // backend beyond the 12-slot cap while health/history show it once.
@@ -9199,7 +9482,7 @@ index 744917e..4c6fa4e 100644
 -          if (allTelemetry.length > 12) parts.push(`… +${allTelemetry.length - 12}`);
 -          const line = "[websearch backends]" + TELEMETRY_TAG + " " + parts.join(" · ");
 +          // Failure notes translate known classes into short user-facing
-+          // labels (route6 P2); the raw text remains the fallback, and a
++          // labels; the raw text remains the fallback, and a
 +          // backend that just crossed the breaker threshold is annotated as
 +          // cooled on this same line.
 +          const line = telemetryLine(foldedTelemetry, {
@@ -9215,15 +9498,18 @@ index 744917e..4c6fa4e 100644
          };
        }
  
-@@ -454,20 +1033,25 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
-       // 过滤后为空）时，原实现无条件落入下面的 throw，模型端拿到
-       // `all enabled backends failed (0) - `（detail 空、计数自相矛盾），且丢弃已
-       // 拿到的 mergedContent（如 Tavily 直答）。成功即空 → 正常返回空结果。
+-      // 2.8.2（P1）：零结果 ≠ 全部失败。所有后端成功但确实 0 条命中（冷僻查询/
+-      // 过滤后为空）时，原实现无条件落入下面的 throw，模型端拿到
+-      // `all enabled backends failed (0) - `（detail 空、计数自相矛盾），且丢弃已
+-      // 拿到的 mergedContent（如 Tavily 直答）。成功即空 → 正常返回空结果。
 -      if (allFailures.length === 0) {
++      // 零结果 ≠ 全部失败。所有后端成功但确实 0 条命中（冷僻查询/过滤后为空）时，
++      // 必须正常返回空结果并保留已拿到的 mergedContent（如 Tavily 直答），不能落入
++      // all-backends-failed（否则计数自相矛盾）。
 +      // `allFailures.length === 0` is not the only success shape: with three
 +      // enabled backends, one may fail while two succeed and return zero hits
-+      // (filtered-out/obscure query). The old guard then threw "all enabled
-+      // backends failed (1)" although two thirds of the fan-out succeeded.
++      // (filtered-out/obscure query); throwing "all enabled backends failed (1)"
++      // would contradict that two thirds of the fan-out succeeded.
 +      // A success is a success even when the merged list is empty.
 +      if (allFailures.length === 0 || okCount > 0) {
          let emptyContent = perVariant.find((v) => v.mergedContent !== undefined)?.mergedContent;
@@ -9250,7 +9536,7 @@ index 744917e..4c6fa4e 100644
          return {
            sources: [],
            ...(emptyContent !== undefined ? { content: emptyContent } : {}),
-@@ -475,21 +1059,51 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
+@@ -475,21 +1057,51 @@ export function createUnifiedSearchProvider({ ctx, resolveOptions, backends, cac
          };
        }
  
@@ -9512,9 +9798,15 @@ index 0000000..3d62946
 +  });
 +}
 diff --git a/lib/rrf.js b/lib/rrf.js
-index 6113acd..064093f 100644
+index 6113acd..cef1f29 100644
 --- a/lib/rrf.js
 +++ b/lib/rrf.js
+@@ -1,4 +1,4 @@
+-// rrf.js — v2.8.0 Reciprocal Rank Fusion (pure functions, zero deps).
++// rrf.js — Reciprocal Rank Fusion (pure functions, zero deps).
+ //
+ // RRF merges multiple ranked result lists into one: each list contributes
+ // score 1/(k + rank) to every item it contains (k=60 is the canonical value
 @@ -10,12 +10,14 @@
  // backends/queries (only ranks), and demotes one-off hits while promoting
  // items that appear in several lists.
@@ -9567,10 +9859,31 @@ index 6113acd..064093f 100644
          firstSeen.set(key, item);
          order.push(key);
 diff --git a/lib/settings-api.js b/lib/settings-api.js
-index 7765df5..7ca9784 100644
+index 7765df5..9d06e7c 100644
 --- a/lib/settings-api.js
 +++ b/lib/settings-api.js
-@@ -32,17 +32,14 @@
+@@ -23,26 +23,62 @@
+  *   GET  /api/unified-search/settings -> { ok, namespace, writable, revision,
+  *                                          value, base, user, reason? }
+  *   POST /api/unified-search/settings -> { ok } + fresh payload on success,
+- *                                        409 { code: 'SETTINGS_CONFLICT' },
+- *                                        400 invalid op value/field,
++ *                                        409 { ok:false, code:'SETTINGS_CONFLICT' },
++ *                                        400 { ok:false, code, field?, error },
+  *                                        503 settings service unavailable.
+  *
++ * Writes are restricted to the fields the settings card renders. Profile-only
++ * fields (endpoint/model overrides, `searxngBaseURLs`, `enabledBackends`) stay
++ * out of the browser write surface; `enabledBackends` is accepted only for the
++ * `unset` op that clears the override. Settings write errors carry a stable
++ * `code` and, when one field is implicated, `field`:
++ *   SETTINGS_INVALID_REQUEST, SETTINGS_INVALID_OP, SETTINGS_UNKNOWN_FIELD,
++ *   SETTINGS_FIELD_NOT_ALLOWED, SETTINGS_INVALID_VALUE, SETTINGS_INVALID_REVISION,
++ *   SETTINGS_CONFLICT, SETTINGS_READ_ONLY, SETTINGS_UNAVAILABLE,
++ *   SETTINGS_WRITE_FAILED.
++ *
+  * Headless / CI profiles never mount `webServer`, so registration is skipped
+  * and nothing here runs.
   *
   * @module lib/settings-api.js
   */
@@ -9578,21 +9891,48 @@ index 7765df5..7ca9784 100644
 +import { rejectionFor, rejectionBody } from "./trust.js";
 +import { findPluginRow } from "./util/namespace.js";
 +import { readRequestBody } from "./util/read-body.js";
-+import { redact } from "./util/redact.js";
++import { sanitizeDiagnostic } from "./util/redact.js";
  
  const SETTINGS_PATH = "/api/unified-search/settings";
  const MAX_BODY_BYTES = 64 * 1024;
  const MAX_OPS = 64;
--/**
++
+ /**
 - * Field names the card owns. Used only to find the profile entry in
 - * `describe()` output — never as a whitelist; the whitelist is the live
 - * `Config.dict`, so schema growth is picked up without touching this file.
-- */
++ * Config fields the settings card can write: the 28 card controls plus the 15
++ * per-backend enable toggles. Deployment endpoint/model/key-env overrides stay
++ * profile-only; `enabledBackends` is unset-only below.
+  */
 -const DISCOVERY_FIELDS = ["numResults", "backendTimeoutMs", "enabledBackends", "enableExa"];
++export const CARD_EDITABLE_FIELDS = Object.freeze([
++  // Global and model-facing controls.
++  "intervention", "numResults", "concurrency", "backendTimeoutMs", "researchGuidance",
++  "recency", "language", "safeSearch", "includeDomains", "excludeDomains",
++  "dedupStrategy", "rerank", "resultTelemetry", "resultHeader",
++  "cacheEnabled", "cacheTtl", "readerFallback", "readerBaseURL",
++  "timeSensitiveCacheTtl", "breakerEnabled", "breakerThreshold", "breakerCooldownMs",
++  "historyEnabled", "multiQueryEnabled", "deepCoverage", "deepseekApiEnabled",
++  "tavilySearchDepth", "customBackends",
++  // Per-backend switches (setToggle writes enable<Capitalized id>).
++  "enableExa", "enableParallel", "enableDdg", "enableSearxng", "enableBrave",
++  "enableTavily", "enableSerper", "enableMojeek", "enableDeepseek",
++  "enableAnthropic", "enableOpenai", "enableArk", "enableFirecrawl",
++  "enableTinyfish", "enablePerplexity",
++]);
++const CARD_EDITABLE = new Set(CARD_EDITABLE_FIELDS);
++const UNSET_ONLY_FIELDS = new Set(["enabledBackends"]);
++const STABLE_WRITE_CODES = new Set([
++  "SETTINGS_INVALID_OP",
++  "SETTINGS_UNKNOWN_FIELD",
++  "SETTINGS_FIELD_NOT_ALLOWED",
++  "SETTINGS_INVALID_VALUE",
++]);
  
  /**
   * Register the (exact) settings route on the late-mounted webServer.
-@@ -50,8 +47,8 @@ const DISCOVERY_FIELDS = ["numResults", "backendTimeoutMs", "enabledBackends", "
+@@ -50,8 +86,8 @@ const DISCOVERY_FIELDS = ["numResults", "backendTimeoutMs", "enabledBackends", "
   * @param {{ getSettings: () => unknown, getConfig: () => unknown, getConnection?: () => unknown }} deps
   */
  export function registerSettingsRoutes(ws, deps) {
@@ -9603,7 +9943,7 @@ index 7765df5..7ca9784 100644
      kind: "exact",
      path: SETTINGS_PATH,
      handler: guarded(deps, (req, res) => {
-@@ -66,13 +63,15 @@ export function registerSettingsRoutes(ws, deps) {
+@@ -66,13 +102,15 @@ export function registerSettingsRoutes(ws, deps) {
          return;
        }
        if (req.method === "POST") {
@@ -9622,7 +9962,7 @@ index 7765df5..7ca9784 100644
  }
  
  /* ------------------------------------------------------------------ */
-@@ -81,9 +80,16 @@ export function registerSettingsRoutes(ws, deps) {
+@@ -81,21 +119,31 @@ export function registerSettingsRoutes(ws, deps) {
  
  function guarded(deps, handler) {
    return (req, res) => {
@@ -9641,7 +9981,12 @@ index 7765df5..7ca9784 100644
        return;
      }
      Promise.resolve()
-@@ -95,7 +101,10 @@ function guarded(deps, handler) {
+       .then(() => handler(req, res))
+       .catch((err) => {
+         const status = err && Number.isInteger(err.status) ? err.status : 500;
+-        sendJson(res, status, { ok: false, error: sanitize(err) });
++        sendJson(res, status, errorPayload("SETTINGS_WRITE_FAILED", undefined, sanitize(err)));
+       });
    };
  }
  
@@ -9653,7 +9998,7 @@ index 7765df5..7ca9784 100644
  function describe(deps) {
    const settings = typeof deps.getSettings === "function" ? deps.getSettings() : undefined;
    if (settings === undefined || settings === null || typeof settings.describe !== "function") {
-@@ -109,30 +118,38 @@ function describe(deps) {
+@@ -109,86 +157,111 @@ function describe(deps) {
    }
    const view = findNamespace(descriptors);
    if (view === undefined) return { ok: false, writable: false, reason: "namespace-not-found" };
@@ -9702,34 +10047,57 @@ index 7765df5..7ca9784 100644
  }
  
  async function write(req, res, deps) {
-@@ -143,7 +160,7 @@ async function write(req, res, deps) {
+   const type = String(req.headers["content-type"] ?? "").toLowerCase();
+   if (!type.includes("application/json")) {
+-    sendJson(res, 400, { ok: false, error: "content-type must be application/json" });
++    sendJson(res, 400, errorPayload("SETTINGS_INVALID_REQUEST", undefined, "content-type must be application/json"));
+     return;
    }
    let body;
    try {
 -    body = JSON.parse(await readBody(req));
 +    body = JSON.parse(await readRequestBody(req, { maxBytes: MAX_BODY_BYTES }));
    } catch (err) {
-     sendJson(res, err && Number.isInteger(err.status) ? err.status : 400, { ok: false, error: sanitize(err) || "request body is not valid JSON" });
-     return;
-@@ -162,10 +179,32 @@ async function write(req, res, deps) {
-     sendJson(res, 503, { ok: false, error: "settings service unavailable" });
+-    sendJson(res, err && Number.isInteger(err.status) ? err.status : 400, { ok: false, error: sanitize(err) || "request body is not valid JSON" });
++    sendJson(res, err && Number.isInteger(err.status) ? err.status : 400, errorPayload(
++      "SETTINGS_INVALID_REQUEST", undefined, sanitize(err) || "request body is not valid JSON",
++    ));
      return;
    }
-+  if (settings.writable === false) {
-+    sendJson(res, 403, { ok: false, error: "settings provider is read-only" });
+   if (body === null || typeof body !== "object" || Array.isArray(body)) {
+-    sendJson(res, 400, { ok: false, error: "request body must be a JSON object" });
++    sendJson(res, 400, errorPayload("SETTINGS_INVALID_REQUEST", undefined, "request body must be a JSON object"));
+     return;
+   }
+   const wanted = Array.isArray(body.ops) ? body.ops : undefined;
+   if (wanted === undefined || wanted.length === 0 || wanted.length > MAX_OPS) {
+-    sendJson(res, 400, { ok: false, error: `ops must be a non-empty array of at most ${MAX_OPS} entries` });
++    sendJson(res, 400, errorPayload(
++      "SETTINGS_INVALID_REQUEST", undefined, `ops must be a non-empty array of at most ${MAX_OPS} entries`,
++    ));
+     return;
+   }
+   const settings = typeof deps.getSettings === "function" ? deps.getSettings() : undefined;
+   if (settings === undefined || settings === null || typeof settings.mutate !== "function") {
+-    sendJson(res, 503, { ok: false, error: "settings service unavailable" });
++    sendJson(res, 503, errorPayload("SETTINGS_UNAVAILABLE", undefined, "settings service unavailable"));
 +    return;
 +  }
++  if (settings.writable === false) {
++    sendJson(res, 403, errorPayload("SETTINGS_READ_ONLY", undefined, "settings provider is read-only"));
+     return;
+   }
    const config = typeof deps.getConfig === "function" ? deps.getConfig() : undefined;
    const fields = config !== undefined && config !== null && config.dict !== undefined && config.dict !== null
      ? config.dict
      : {};
 +  const view = findNamespace(safeDescribe(settings));
 +  if (view === undefined) {
-+    sendJson(res, 503, { ok: false, error: "settings namespace unavailable" });
++    sendJson(res, 503, errorPayload("SETTINGS_UNAVAILABLE", undefined, "settings namespace unavailable"));
 +    return;
 +  }
 +  if (body.expectedRevision !== undefined && !Number.isInteger(body.expectedRevision)) {
-+    sendJson(res, 400, { ok: false, error: "expectedRevision must be an integer" });
++    sendJson(res, 400, errorPayload("SETTINGS_INVALID_REVISION", undefined, "expectedRevision must be an integer"));
 +    return;
 +  }
 +  const expected = body.expectedRevision;
@@ -9738,13 +10106,17 @@ index 7765df5..7ca9784 100644
 +  // forever. The host mutate() still performs the authoritative CAS below,
 +  // so a revision that changes between here and there remains covered.
 +  if (expected !== undefined && Number.isInteger(view.revision) && expected !== view.revision) {
-+    sendJson(res, 409, { ok: false, code: "SETTINGS_CONFLICT", error: "settings changed elsewhere; reload and retry" });
++    sendJson(res, 409, errorPayload("SETTINGS_CONFLICT", undefined, "settings changed elsewhere; reload and retry"));
 +    return;
 +  }
    const ops = [];
    for (const raw of wanted) {
      const parsed = validateOp(raw, fields);
-@@ -175,12 +214,6 @@ async function write(req, res, deps) {
+-    if (typeof parsed === "string") {
+-      sendJson(res, 400, { ok: false, error: parsed });
++    if (parsed !== null && typeof parsed === "object" && parsed.ok === false) {
++      sendJson(res, 400, parsed);
+       return;
      }
      ops.push(parsed);
    }
@@ -9757,7 +10129,125 @@ index 7765df5..7ca9784 100644
    try {
      await settings.mutate(view.ns, ops, expected);
    } catch (err) {
-@@ -244,26 +277,6 @@ function safeDescribe(settings) {
+-    if (isConflict(err)) {
+-      sendJson(res, 409, { ok: false, code: "SETTINGS_CONFLICT", error: "settings changed elsewhere; reload and retry" });
+-      return;
+-    }
+-    sendJson(res, 400, { ok: false, error: sanitize(err) || "settings write failed" });
++    const failure = classifyMutateError(err);
++    sendJson(res, failure.status, failure.payload);
+     return;
+   }
+   const payload = describe(deps);
+@@ -200,38 +273,98 @@ async function write(req, res, deps) {
+  * that the path is inside the volatile subtree; a wrong-typed value would be
+  * written into the profile patch and break the entry's next reload, so the
+  * value must be validated here.
+- * @returns {object|string} the op to forward, or a fixed reason string
++ * @returns {object} the op to forward, or a structured error payload
+  */
+ function validateOp(raw, fields) {
+-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return "ops entries must be objects";
++  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
++    return errorPayload("SETTINGS_INVALID_OP", undefined, "ops entries must be objects");
++  }
+   const op = raw.op === "set" || raw.op === "unset" ? raw.op : undefined;
+-  if (op === undefined) return "unsupported op (expected set|unset)";
++  if (op === undefined) return errorPayload("SETTINGS_INVALID_OP", undefined, "unsupported op (expected set|unset)");
+   const path = Array.isArray(raw.path) ? raw.path : undefined;
+   if (path === undefined || path.length !== 1 || typeof path[0] !== "string" || path[0] === "") {
+-    return "path must be a one-element array holding a field name";
++    return errorPayload("SETTINGS_INVALID_OP", undefined, "path must be a one-element array holding a field name");
+   }
+   const field = path[0];
+-  if (!Object.hasOwn(fields, field)) return `unknown settings field "${field}"`;
++  if (UNSET_ONLY_FIELDS.has(field) && op === "unset") return { op, path: [field] };
++  if (!Object.hasOwn(fields, field)) return errorPayload("SETTINGS_UNKNOWN_FIELD", field, `unknown settings field "${field}"`);
++  if (!CARD_EDITABLE.has(field)) {
++    return errorPayload("SETTINGS_FIELD_NOT_ALLOWED", field, `field "${field}" is not editable from the settings card`);
++  }
+   if (op === "unset") return { op, path: [field] };
+-  if (!Object.hasOwn(raw, "value")) return `op "set" on "${field}" requires a value`;
++  if (!Object.hasOwn(raw, "value")) {
++    return errorPayload("SETTINGS_INVALID_OP", field, `op "set" on "${field}" requires a value`);
++  }
+   const schema = fields[field];
+-  if (typeof schema !== "function") return `field "${field}" is not writable`;
++  if (typeof schema !== "function") return errorPayload("SETTINGS_INVALID_VALUE", field, `field "${field}" is not writable`);
+   let checked;
+   try {
+     checked = schema(raw.value);
+   } catch {
+-    return `invalid value for "${field}"`;
++    return errorPayload("SETTINGS_INVALID_VALUE", field, `invalid value for "${field}"`);
+   }
+   return { op, path: [field], value: checked };
+ }
+ 
+ function isConflict(err) {
+   if (err === null || err === undefined) return false;
+-  if (typeof err === "object" && typeof err.code === "string" && err.code === "SETTINGS_CONFLICT") return true;
++  if (typeof err === "object") {
++    if (err.code === "SETTINGS_CONFLICT") return true;
++    if (err.name === "SettingsConflictError") return true;
++  }
+   const message = typeof err === "object" && "message" in err ? String(err.message) : String(err);
+   return /SETTINGS_CONFLICT/.test(message);
+ }
+ 
++function isValidationError(err) {
++  if (err === null || typeof err !== "object") return false;
++  if (err.name === "ValidationError") return true;
++  if (typeof err.code === "string" && err.code !== "SETTINGS_CONFLICT") {
++    if (STABLE_WRITE_CODES.has(err.code)) return true;
++    if (/^(?:SETTINGS_)?(?:INVALID|VALIDATION|FIELD)/i.test(err.code)) return true;
++  }
++  return false;
++}
++
++function errorField(err) {
++  if (err === null || typeof err !== "object") return undefined;
++  if (typeof err.field === "string" && err.field.length > 0 && err.field.length <= 120) return err.field;
++  const rawPath = Array.isArray(err.options?.path) ? err.options.path
++    : Array.isArray(err.path) ? err.path
++      : typeof err.path === "string" ? [err.path] : undefined;
++  if (rawPath !== undefined && rawPath.length > 0) {
++    const joined = rawPath.map((part) => String(part)).join(".");
++    if (joined.length > 0 && joined.length <= 160) return joined;
++  }
++  const message = typeof err.message === "string" ? err.message : "";
++  const named = /(?:invalid value for|unknown settings field|Config field) "([^"]+)"/.exec(message);
++  return named?.[1];
++}
++
++function classifyMutateError(err) {
++  if (isConflict(err)) {
++    return {
++      status: 409,
++      payload: errorPayload("SETTINGS_CONFLICT", undefined, "settings changed elsewhere; reload and retry"),
++    };
++  }
++  const field = errorField(err);
++  const message = err === null || err === undefined ? "" : (err instanceof Error ? err.message : String(err));
++  const validation = isValidationError(err) || field !== undefined
++    || /invalid value for|unknown settings field/i.test(message);
++  if (validation) {
++    const code = typeof err?.code === "string" && STABLE_WRITE_CODES.has(err.code)
++      ? err.code
++      : "SETTINGS_INVALID_VALUE";
++    return { status: 400, payload: errorPayload(code, field, sanitize(err) || "settings write failed") };
++  }
++  return { status: 400, payload: errorPayload("SETTINGS_WRITE_FAILED", field, sanitize(err) || "settings write failed") };
++}
++
++function errorPayload(code, field, error) {
++  return { ok: false, code, ...(field === undefined ? {} : { field }), error };
++}
++
+ function safeDescribe(settings) {
+   try {
+     return settings.describe();
+@@ -244,26 +377,6 @@ function safeDescribe(settings) {
  /* plumbing                                                            */
  /* ------------------------------------------------------------------ */
  
@@ -9784,16 +10274,15 @@ index 7765df5..7ca9784 100644
  function sendJson(res, status, payload) {
    if (res.writableEnded === true) return;
    res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-@@ -273,5 +286,9 @@ function sendJson(res, status, payload) {
+@@ -272,6 +385,7 @@ function sendJson(res, status, payload) {
+ 
  /** Fixed-shape diagnostics only: never echo header text or raw error details. */
  function sanitize(err) {
-   const raw = err === null || err === undefined ? "" : String(err && err.message ? err.message : err);
+-  const raw = err === null || err === undefined ? "" : String(err && err.message ? err.message : err);
 -  return raw.replace(/\s+/g, " ").trim().slice(0, 160);
 +  // Mutate errors can carry the profile path or an upstream key. The card is
 +  // authenticated, but it still must not display either.
-+  return redact(raw)
-+    .replace(/(?:\/|C:\\)(?:home|root|Users|var|etc|opt|tmp|mnt|private)[^\s"'<>]*/g, "[path]")
-+    .replace(/\s+/g, " ").trim().slice(0, 160);
++  return sanitizeDiagnostic(err, 160);
  }
 diff --git a/lib/store-paths.js b/lib/store-paths.js
 new file mode 100644
@@ -11077,7 +11566,7 @@ index 0000000..a4de4bb
 +}
 diff --git a/lib/util/failure-label.js b/lib/util/failure-label.js
 new file mode 100644
-index 0000000..9e4e890
+index 0000000..9db5e3d
 --- /dev/null
 +++ b/lib/util/failure-label.js
 @@ -0,0 +1,113 @@
@@ -11167,11 +11656,11 @@ index 0000000..9e4e890
 +      : "non-JSON response (bot wall?)";
 +  }
 +  if (/timed out after \d+ms/.test(m)) return "timeout (network slow/blocked)";
-+  // Proxy/forwarder-path failures get their own class: the route5 incident
-+  // (harness EnvHttpProxyAgent hijacking the sidecar request) surfaced as a
++  // Proxy/forwarder-path failures get their own class: a harness
++  // EnvHttpProxyAgent hijacking a sidecar request otherwise surfaces as a
 +  // generic "fetch failed", pointing the reader at DNS/TLS when the actual
-+  // fault was the proxy/egress hop. Match explicit proxy markers first: a bare
-+  // /CONNECT/i also matched "connect ECONNREFUSED", mislabelling ordinary
++  // fault is the proxy/egress hop. Match explicit proxy markers first: a bare
++  // /CONNECT/i also matches "connect ECONNREFUSED", mislabelling ordinary
 +  // network failures as proxy failures.
 +  if (/proxy\s+(response|connect|tunnel)|HTTP Tunneling|CONNECT tunnel|forwarder|sidecar/i.test(m)) {
 +    return "proxy/forwarder path failed";
@@ -11227,7 +11716,7 @@ index ee2a966..3f3d94f 100644
      else if (typeof logger.debug === "function") logger.debug(line);
    } catch {
 diff --git a/lib/util/mcp-client.js b/lib/util/mcp-client.js
-index bde2d28..d52c19b 100644
+index bde2d28..f2e4e6a 100644
 --- a/lib/util/mcp-client.js
 +++ b/lib/util/mcp-client.js
 @@ -6,25 +6,47 @@
@@ -11298,7 +11787,7 @@ index bde2d28..d52c19b 100644
 -    throw new WebError(`MCP initialize failed: ${error}`, "WEB_PROVIDER_ERROR", { cause: error });
 +    // describeError (not `${error}`): undici puts the actionable failure —
 +    // proxy rejection / ENOTFOUND / TLS / timeout — on error.cause; the bare
-+    // form would only say "TypeError: fetch failed" (route6 audit).
++    // form would only say "TypeError: fetch failed".
 +    throw new WebError(`MCP initialize failed: ${describeError(error)}`, "WEB_PROVIDER_ERROR", { cause: error });
    }
  
@@ -12051,10 +12540,10 @@ index 0000000..bb9acc5
 +}
 diff --git a/lib/util/redact.js b/lib/util/redact.js
 new file mode 100644
-index 0000000..058102d
+index 0000000..90882ea
 --- /dev/null
 +++ b/lib/util/redact.js
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,73 @@
 +/**
 + * Credential redaction for text that leaves the plugin.
 + *
@@ -12107,6 +12596,26 @@ index 0000000..058102d
 +  if (value === null || value === undefined) return "";
 +  const text = redact(value).replace(/\s+/g, " ").trim();
 +  return text.length > maxChars ? text.slice(0, maxChars) : text;
++}
++
++/** Filesystem path prefixes that must not reach a browser response. */
++const INTERNAL_PATH_RE = /(?:\/|C:\\)(?:home|root|Users|var|etc|opt|tmp|mnt|private)[^\s"'<>]*/g;
++
++/**
++ * Redact, scrub filesystem paths, collapse whitespace, and bound length for a
++ * diagnostic that crosses an HTTP or UI boundary.
++ *
++ * @param {unknown} value - error or text to sanitize.
++ * @param {number} [maxChars] - maximum output length.
++ * @returns {string} safe, bounded text.
++ */
++export function sanitizeDiagnostic(value, maxChars = 160) {
++  if (value === null || value === undefined) return "";
++  return redact(value)
++    .replace(INTERNAL_PATH_RE, "[path]")
++    .replace(/\s+/g, " ")
++    .trim()
++    .slice(0, maxChars);
 +}
 diff --git a/lib/util/time.js b/lib/util/time.js
 new file mode 100644
@@ -12248,7 +12757,7 @@ index 0000000..16d232f
 +}
 diff --git a/lib/web-fetch.js b/lib/web-fetch.js
 new file mode 100644
-index 0000000..4a53482
+index 0000000..2c1fb45
 --- /dev/null
 +++ b/lib/web-fetch.js
 @@ -0,0 +1,651 @@
@@ -12514,9 +13023,9 @@ index 0000000..4a53482
 +  // Reader settings come from live provider options (`resolveReader`) so a
 +  // settings change applies to the next fetch without recreating the provider.
 +  // Extraction sources come from live provider options too, so adding or editing
-+  // one applies to the next fetch without recreating the provider. The hook was
-+  // introduced for MCP fetch tools; DeepSeek's Fetch API produces the same shape
-+  // and is appended by the caller, so the name no longer says MCP.
++  // one applies to the next fetch without recreating the provider. The hook
++  // accepts MCP extractors and DeepSeek's Fetch API extractor, which produces
++  // the same shape and is appended by the caller.
 +  const externalExtractors = (request) => {
 +    const hook = typeof limits.resolveExtractors === "function"
 +      ? limits.resolveExtractors

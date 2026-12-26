@@ -50,7 +50,7 @@ actually observed from this host is measured in [Choosing backends](#choosing-ba
 ### Recommended: DSH's own `dsh plugin` (not npm)
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.46.1   # pick your version / profile
+dsh plugin --profile web add @240xu/dsh-websearch@2.46.2   # pick your version / profile
 # normally no restart: the running host hot-reloads plugin routes; refresh the browser for the new client bundle.
 # restart only if the host does not hot-reload plugin routes or the profile composition changed.
 ```
@@ -70,7 +70,7 @@ the previous version" while the official registry already has the new one, the m
 3. switch source explicitly — `--registry` must come **after** the package name, where pnpm forwards it:
 
 ```bash
-dsh plugin --profile web add @240xu/dsh-websearch@2.46.1 --registry=https://registry.npmjs.org
+dsh plugin --profile web add @240xu/dsh-websearch@2.46.2 --registry=https://registry.npmjs.org
 ```
 
 `dsh plugin` is DSH's official install entry point. It calls pnpm internally, but adds what neither npm nor a bare

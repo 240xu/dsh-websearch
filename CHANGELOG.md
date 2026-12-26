@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.46.2 - 2026-12-25
+
+安全性、可访问性、设置写入边界与验证体系加固。
+
+- **[Fix] Discover 诊断脱敏与回显收敛**：MCP Discover 的列表/调用/凭据/端点错误统一脱敏，
+  上游回显的 token、Authorization、内部路径不会出现在浏览器响应；HTTP outcome 不再回显
+  主机解析出的 connector endpoint。
+- **[Fix] 设置写入边界**：`POST /api/unified-search/settings` 只允许卡片可编辑字段，
+  拒绝 `searxngBaseURL` 等 profile-only endpoint/模型字段（400 `SETTINGS_FIELD_NOT_ALLOWED`），
+  仅允许 `unset enabledBackends` 清除覆盖；写入错误返回稳定结构化 `code`/`field`。
+- **[Fix] 自定义 MCP 后端就绪判断**：带 `authRef` 的 custom backend 暴露 `requiresKey`，
+  缺失凭据时 `ready()` 不再误报可用。
+- **[Fix] 客户端可访问说明与本地化**：后端说明通过 `aria-describedby`/sr-only 暴露，
+  保留 `title` 作鼠标增强；设置提示、凭据失败原因等文案统一走 zh/en 字典；删除未使用的
+  混合语言 label；凭据写入成功后重新读取确认再标记已配置，保留结构化错误分类。
+- **[Fix] 官方清单适配**：`dsh.client.inject` 移除当前宿主不存在的
+  `@deepseek-ai/dsh-client-runtime` 与可选 `dsh-client-connection`。
+- **[Feat] 持续验证工具**：新增 `npm run perf:smoke`（离线热路径性能验证与基线）、
+  `npm run test:offline`（网络隔离守卫、完整离线测试与离线打包/入口导入检查）；
+  测试夹具恢复 `fetch`/`document`/环境变量/临时目录/子进程并处理 POSIX 模式断言平台条件。
+- **[Fix] 文档与注释**：修正 README/README.zh-CN 的默认模型、设置 namespace、热加载说明、
+  离线测试范围与兼容限制；更新 OPERATIONS 发布 preflight、动态 g5 计数与部署配置漂移说明；
+  清理活跃代码中的审计/版次过程叙述。
+- 用例 760 → **795**。
+
 ## 2.46.1 - 2026-12-25
 
 - **[Fix] 设置页紧凑布局与注释化**：免密钥后端在手机宽度下四列一行、计量型后端两列一行，
