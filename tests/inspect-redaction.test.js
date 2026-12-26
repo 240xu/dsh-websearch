@@ -151,3 +151,26 @@ test("connector-resolution errors are redacted before they reach the response", 
   assert.equal(serialized.includes(SECRET), false);
   assert.equal(serialized.includes("/home/user"), false);
 });
+
+test("a resolved connector endpoint with query parameters is not echoed to the browser", async () => {
+  const { handler } = routeHarness({
+    resolveServer: () => ({
+      ok: true,
+      url: `https://mcp.example.com/mcp?token=${SECRET}`,
+      headers: {},
+    }),
+    inspect: async (request) => ({
+      ok: true,
+      endpoint: request.endpoint,
+      tools: ["search"],
+    }),
+  });
+  const res = await callRoute(handler, { server: "team" });
+  assert.equal(res.code, 200);
+  assert.equal(res.payload.ok, true);
+  assert.deepEqual(res.payload.tools, ["search"]);
+  const serialized = JSON.stringify(res.payload);
+  assert.equal(serialized.includes(SECRET), false);
+  assert.equal(serialized.includes("token="), false);
+  assert.equal("endpoint" in res.payload, false);
+});

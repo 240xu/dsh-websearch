@@ -12,7 +12,8 @@ npm run perf:smoke -- --out report.json
 The script (`scripts/perf-smoke.mjs`) uses fixed inputs, a fixed seed
 (`20261225`), a private temporary `DSH_HOME`, and injected fake backends. It
 never performs a network request, reads credentials or user data, or writes
-outside that temporary root. It exits non-zero if a structural check fails.
+state outside that temporary root (the optional `--out` report path is the
+only other write). It exits non-zero if a structural check fails.
 
 Only structural bounds are asserted: settings snapshot reuse (`describe()`
 call counts), cache entry counts and hit/expiry results, history entry count/
