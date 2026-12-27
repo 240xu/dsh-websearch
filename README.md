@@ -263,9 +263,10 @@ provider side it decides how much shaping happens to the **results** beyond the 
 provider only receives queries the model already wrote, so this half cannot change model behaviour); on the model side
 `researchGuidance` injects guidance that matches the tier. Together they are the whole tier. Candidate widening
 (`ceil(1.5 × K)` per backend when coverage is on) and the model's gap-driven follow-up searches are separate levers:
-the provider shapes only the candidates from the model's current query and never adds backend requests behind its
-back; extra calls belong to the model and stay visible. Different host queries are handled separately; cross-call
-coverage belongs to the model.
+the provider shapes only the candidates from the model's current query. Coverage ranking itself sends no requests;
+explicit multi-query, pagination and similar paths can cause multiple backend requests, while model-triggered
+follow-up searches are visible tool calls. Different host queries are handled separately; cross-call coverage
+belongs to the model.
 
 | tier | queries | multi-query | deep coverage | rerank | header/telemetry | count | model guidance |
 |---|---|---|---|---|---|---|---|
@@ -344,9 +345,10 @@ user-specified total replaces the default (higher or lower) without exceeding ho
 limits on queries, sources or time also apply; low budgets cut delegation/scope, prioritize the most decisive gap and
 label unverified or missing items. Reserve review and follow-up shares before allocating non-overlapping quotas;
 only explicitly returned unused budget can be reallocated. The first round plans objects × dimensions, preserves
-version/date/region/unit/quote/exclusion/`site:` limits and batches by differing objects or dimensions (at most 10
-distinct queries, not filled mechanically; original-language terms plus English official names when useful). The
-whole task shares the first round plus at most two targeted follow-up rounds: the main agent decides after
+version/date/region/unit/quote/exclusion/`site:` limits, searches the broad question first and then batches by
+differing objects or dimensions (at most 10 distinct queries, not filled mechanically; original-language terms plus
+English official names when useful). The whole task shares the first round plus at most two targeted follow-up
+rounds: the main agent decides after
 aggregating branches, targets only missing items or conflicts, changes terms/language/site and never repeats a query,
 stopping when coverage is sufficient, a full round adds no evidence, or budget is spent; an all-empty first round may
 switch sources without counting as a follow-up.
