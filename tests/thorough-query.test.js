@@ -119,6 +119,12 @@ test("protected expressions run only the original query", async () => {
     "Apache Spark 和 Apache Flink 性能对比",
     "柔和光线和自然光",
     "性能对比 结果",
+    "Redis vs Apache Kafka performance",
+    "Linux 和 Windows 11 对比",
+    "Redis vs Valkey 8.0 failover",
+    "SITE:foo.org vs Foo licensing",
+    "InTitle:Redis 和 Valkey 集群故障转移",
+    "谷歌 和 微软云服务价格",
   ];
   for (const q of queries) {
     const { sent, calls } = await searchWith(providerOptions(), { query: q });
@@ -134,6 +140,8 @@ test("versions, English and unspaced mixed-script comparisons are preserved", as
     ["Redis和Valkey集群故障转移", ["Redis集群故障转移", "Valkey集群故障转移"]],
     ["Redis和Valkey集群故障转移对比", ["Redis集群故障转移对比", "Valkey集群故障转移对比"]],
     ["Redis 7.2 和 Valkey 8.0 集群故障转移", ["Redis 7.2 集群故障转移", "Valkey 8.0 集群故障转移"]],
+    ["Redis 与 Valkey 集群故障转移", ["Redis 集群故障转移", "Valkey 集群故障转移"]],
+    ["Redis versus Valkey failover", ["Redis failover", "Valkey failover"]],
   ];
   for (const [q, expectedVariants] of cases) {
     const { sent } = await searchWith(providerOptions(), { query: q });
