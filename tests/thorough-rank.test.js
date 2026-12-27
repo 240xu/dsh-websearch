@@ -253,6 +253,28 @@ test("title dedupe drops cross-URL mirrors without copying their content", () =>
   assert.equal(titleDedup[0].publishedAt, undefined, "representative does not receive mirror date");
 });
 
+test("primary pick is kept before url+title dedupe and does not borrow mirror fields", () => {
+  const query = "Redis vs Valkey cluster changes";
+  const primary = { url: "https://primary.example/doc", title: "Redis High Availability" };
+  const mirror = {
+    url: "https://mirror.example/doc",
+    title: primary.title,
+    snippet: "Mirror-only summary",
+    publishedAt: "2026-01-03",
+  };
+  const ranked = rankThorough(
+    [
+      { query, lists: [[{ ...primary }]] },
+      { query: "Redis", lists: [[{ ...mirror }], [{ ...mirror }], [{ ...mirror }]] },
+    ],
+    { query, dedupStrategy: "url+title", maxResults: 1 },
+  );
+  assert.equal(ranked.length, 1);
+  assert.equal(ranked[0].url, primary.url, "primary pick wins title dedupe");
+  assert.equal(ranked[0].snippet, undefined, "mirror snippet is not copied");
+  assert.equal(ranked[0].publishedAt, undefined, "mirror date is not copied");
+});
+
 test("title dedupe preserves different versions even at high title similarity", () => {
   const shared = "HTTP proxy configuration guide for local development and production deployment environments";
   const ranked = rankThorough(
@@ -374,4 +396,31 @@ test("text similarity work is bounded by truncating long fields", () => {
   );
   assert.equal(ranked.length, 1, "tails beyond the text bound do not defeat title dedupe");
   assert.ok(tokenSimilarity(tokenize(`${prefix} ${tailA}`), tokenize(`${prefix} ${tailB}`)) < 0.9);
+});
+
+test("rerank work is bounded while returned source text stays complete", () => {
+  const prefix = "alpha ".repeat(70);
+  const snippetPrefix = "snippet ".repeat(60);
+  const filler = "filler ".repeat(2000);
+  const first = {
+    url: "https://first.example/a",
+    title: `${prefix}other ${filler}`,
+    snippet: `${snippetPrefix}other ${filler}`,
+  };
+  const second = {
+    url: "https://second.example/b",
+    title: `${prefix}needle ${filler}`,
+    snippet: `${snippetPrefix}pin ${filler}`,
+  };
+  const ranked = rankThorough(
+    [{
+      query: "needle pin",
+      lists: [[{ ...first }], [{ ...second }]],
+    }],
+    { query: "needle pin", maxResults: 1, dedupStrategy: "url" },
+  );
+  assert.equal(ranked[0].url, first.url, "tokens beyond the text bound do not affect lexical rank");
+  const returned = ranked.find((s) => s.url === second.url);
+  assert.equal(returned.title, second.title, "full original title is returned");
+  assert.equal(returned.snippet, second.snippet, "full original snippet is returned");
 });
