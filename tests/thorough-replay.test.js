@@ -268,6 +268,85 @@ async function replayWithOldProvider(c) {
   return idsFor(c, result.sources.slice(0, c.k));
 }
 
+async function replayWithThoroughProvider(c) {
+  const failingBackend = c.id === "C8" ? 1 : -1;
+  const backendCount = Math.max(
+    1,
+    ...c.variants.map((variant) => variant.lists.length),
+    failingBackend >= 0 ? failingBackend + 1 : 1,
+  );
+  const backendIds = Array.from({ length: backendCount }, (_, index) => `thorough-${c.id}-${index}`);
+  const requests = [];
+  const backends = {};
+  for (let index = 0; index < backendCount; index += 1) {
+    const id = backendIds[index];
+    let planned = 0;
+    backends[id] = {
+      id,
+      available: () => true,
+      async search(request) {
+        requests.push({ backend: index, query: request.query });
+        const variantIndex = planned;
+        planned += 1;
+        if (index === failingBackend) throw new Error("HTTP 503 service unavailable");
+        // Match lists by planned position: derived query text is covered by
+        // thorough-query tests and changes independently of the frozen lists.
+        const list = c.variants[variantIndex]?.lists?.[index] ?? [];
+        return { sources: list.map((source) => ({ ...source })) };
+      },
+    };
+  }
+  const base = resolveOptions(CTX, {
+    intervention: "thorough",
+    numResults: c.k,
+    multiQueryEnabled: c.multiQuery === true,
+    resultTelemetry: false,
+    resultHeader: false,
+  });
+  const provider = createUnifiedSearchProvider({
+    ctx: {},
+    history: undefined,
+    cache: undefined,
+    backends,
+    resolveOptions: () => ({
+      ...base,
+      enabledBackends: backendIds,
+      backends: Object.fromEntries(backendIds.map((id) => [id, {}])),
+      filters: {},
+      safeSearch: true,
+      dedupStrategy: "url",
+      concurrency: 6,
+      backendTimeoutMs: 30_000,
+      language: "",
+      recency: "any",
+      cacheEnabled: false,
+      breakerEnabled: false,
+      historyEnabled: false,
+      resultHeader: false,
+      resultTelemetry: false,
+    }),
+  });
+  const result = await provider.search(
+    { query: c.query, maxResults: c.k },
+    new AbortController().signal,
+  );
+  return { result, requests, ids: idsFor(c, result.sources) };
+}
+
+function averageSources(cs, sourcesFor) {
+  const metrics = cs.map((c) => scoreCase(c, sourcesFor(c)));
+  const averageField = (field) => {
+    const values = metrics.map((entry) => entry[field]).filter((value) => typeof value === "number");
+    return values.reduce((sum, value) => sum + value, 0) / values.length;
+  };
+  return {
+    coverage: averageField("coverage"),
+    ndcg: averageField("ndcg"),
+    duplicateShare: averageField("duplicateShare"),
+    irrelevantShare: averageField("irrelevantShare"),
+  };
+}
+
 // Baseline-only comparison: balanced with explicit rerank/deepCoverage proves
 // the old provider really produced the frozen orders without requiring later
 // thorough-only ranking changes to preserve the old thorough implementation.
@@ -280,4 +359,95 @@ test("baseline-only: old provider balanced replay matches frozen baseline orders
       `${c.id}: old provider replay matches the pure-function baseline`,
     );
   }
+});
+
+test("thorough provider replay satisfies C1-C8 constraints and group A improves", async () => {
+  const development = cases.filter((c) => c.group === "A");
+  const outcomes = new Map();
+  for (const c of development) {
+    const outcome = await replayWithThoroughProvider(c);
+    outcomes.set(c.id, outcome);
+    const top = outcome.ids.slice(0, c.k);
+    const metrics = scoreCase(c, outcome.result.sources);
+    const baseline = scoreCase(c, replayOldCase(c));
+    if (c.id === "C1") {
+      assert.equal(top[0], "m0", "C1: primary top pick stays first");
+      assert.ok(top.some((id) => id.startsWith("b")), "C1: top K includes a Valkey result");
+      assert.equal(metrics.coverage, 1, "C1: both facets are covered");
+      assert.ok(metrics.ndcg >= baseline.ndcg - 1e-12, "C1: nDCG does not drop below baseline");
+    } else if (c.id === "C2") {
+      assert.ok(["s1", "s2"].every((id) => top.includes(id)), "C2: both official specs enter top 4");
+      assert.ok(top.filter((id) => id.startsWith("r")).length <= 2, "C2: at most two reposts in top 4");
+      assert.equal(metrics.coverage, 1, "C2: both official specs are covered");
+    } else if (c.id === "C3") {
+      assert.equal(top[0], "cmp", "C3: primary comparison result stays first");
+      assert.ok(["pnpm-ws", "npm-ws"].every((id) => top.includes(id)), "C3: both workspace facets enter top 3");
+      assert.ok(!top.includes("pnpm-home"), "C3: generic home page stays out of top 3");
+      assert.equal(metrics.coverage, 1, "C3: all three targets are covered");
+    } else if (c.id === "C4") {
+      assert.equal(top[0], "i0", "C4: primary top pick stays first");
+      assert.ok(top.includes("s0"), "C4: Windows signing facet enters top 3");
+      assert.equal(metrics.coverage, 1, "C4: both facets are covered");
+      assert.ok(metrics.ndcg >= baseline.ndcg - 1e-12, "C4: nDCG does not drop below baseline");
+    } else if (c.id === "C5") {
+      assert.deepEqual(top, ["v24", "v22", "v20"], "C5: versions stay distinct and keep their order");
+      assert.equal(metrics.coverage, 1, "C5: version and proxy targets are covered");
+    } else if (c.id === "C6") {
+      assert.deepEqual(new Set(top), new Set(["c1", "c2", "c3", "c4"]), "C6: same-site chapters fill top K");
+      assert.ok(!top.includes("u"), "C6: unrelated page stays out of top K");
+      assert.equal(metrics.coverage, 1, "C6: all four chapters are covered");
+    } else if (c.id === "C7") {
+      assert.equal(top[0], "official", "C7: K=1 keeps the official result");
+      assert.equal(metrics.ndcg, 1, "C7: primary rank signal is preserved at K=1");
+    } else if (c.id === "C8") {
+      assert.deepEqual(new Set(outcome.ids), new Set(["batch", "retry"]), "C8: partial failure keeps the two good results");
+      assert.equal(outcome.result.sources.length, 2, "C8: fewer than K is returned without padding");
+      assert.equal(metrics.coverage, 1, "C8: both targets are covered");
+    } else {
+      assert.fail(`unexpected development case ${c.id}`);
+    }
+  }
+  const after = averageSources(development, (c) => outcomes.get(c.id).result.sources);
+  assert.ok(after.coverage > BASELINE_GROUP_AVERAGES.A.coverage, "group A coverage improves over baseline");
+  assert.ok(after.ndcg >= BASELINE_GROUP_AVERAGES.A.ndcg, "group A mean nDCG does not drop");
+  assert.ok(after.duplicateShare <= BASELINE_GROUP_AVERAGES.A.duplicateShare, "group A duplicate share does not rise");
+  assert.ok(after.irrelevantShare <= BASELINE_GROUP_AVERAGES.A.irrelevantShare, "group A irrelevant share does not rise");
+});
+
+test("thorough provider replay keeps planned request counts, including one site query", async () => {
+  const expectedCalls = {
+    C1: 3, C2: 1, C3: 3, C4: 3, C5: 1, C6: 1, C7: 1, C8: 2, C9: 1, C10: 1,
+  };
+  for (const c of cases) {
+    const outcome = await replayWithThoroughProvider(c);
+    assert.equal(outcome.requests.length, expectedCalls[c.id], `${c.id}: backend request count`);
+    if (c.multiQuery === true && c.id !== "C9") {
+      assert.equal(new Set(outcome.requests.map((call) => call.query)).size, 3, `${c.id}: three planned variants`);
+    }
+    if (c.id === "C9") {
+      assert.ok(outcome.requests.every((call) => call.query === c.query), "C9: site: query is sent once, unchanged");
+    }
+  }
+});
+
+test("held-out thorough provider replay keeps C9 and C10 invariants separately", async () => {
+  const heldOut = cases.filter((c) => c.group === "B");
+  const outcomes = new Map();
+  for (const c of heldOut) outcomes.set(c.id, await replayWithThoroughProvider(c));
+
+  const c9 = outcomes.get("C9");
+  assert.equal(c9.result.sources.length, 3, "C9: fewer than K returns no padding");
+  assert.ok(c9.result.sources.every((source) => new URL(source.url).hostname === "docs.k8s.example"),
+    "C9: all results stay inside the site constraint");
+  assert.equal(scoreCase(heldOut.find((c) => c.id === "C9"), c9.result.sources).coverage, 1,
+    "C9: all three site targets are covered");
+
+  const c10 = outcomes.get("C10");
+  assert.equal(c10.ids[0], "official", "C10: focused official result is first");
+  assert.equal(scoreCase(heldOut.find((c) => c.id === "C10"), c10.result.sources).ndcg, 1,
+    "C10: K=1 nDCG stays 1");
+
+  const after = averageSources(heldOut, (c) => outcomes.get(c.id).result.sources);
+  assert.ok(after.coverage >= BASELINE_GROUP_AVERAGES.B.coverage, "held-out coverage does not drop");
+  assert.ok(after.ndcg >= BASELINE_GROUP_AVERAGES.B.ndcg, "held-out nDCG does not drop");
 });
