@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.46.3 - 2026-12-27
+
+README 专属视觉与插件图标。
+
+- 新增 `icon.png`（256×256 鲸鱼娘放大镜图标）与 `assets/brand/`：中英文 README 主图
+  `banner-en.webp` / `banner-zh.webp`，搜索与抓取功能插画 `search-feature.webp` / `fetch-feature.webp`；
+  插画由本地 `gpt-image-2.6` 生成。
+- `README.md` / `README.zh-CN.md` 顶部加入主图、图标与徽章，加入功能插画表和形象来源署名。
+- `package.json` 增加 `icon` 字段与 `./icon` 导出，`assets` / `icon.png` 纳入发布文件；
+  `scripts/check-package-offline.mjs` 白名单与必选条目同步更新。
+- 用例 795（无生产逻辑变更）。
+
 ## 2.46.2 - 2026-12-25
 
 安全性、可访问性、设置写入边界与验证体系加固。
