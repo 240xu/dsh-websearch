@@ -380,6 +380,75 @@ test("coverage selection does not insert an unrelated derived candidate into top
   assert.ok(ranked.some((s) => s.url === irrelevant.url), "provided candidate stays in the tail");
 });
 
+test("a lone Han-character hit is not evidence and cannot displace a relevant result", () => {
+  const query = "Redis 集群故障转移";
+  const make = (id, title) => ({ url: `https://${id}.example/`, title });
+  const main = make("main", "Redis 集群故障");
+  const relevant = make("rel", "Redis 集群故障处理");
+  const irrelevant = make("irr", "转账操作指南");
+  const ranked = rankThorough(
+    [
+      { query, lists: [[{ ...main }]] },
+      { query: "Redis", lists: [[{ ...relevant }, { ...irrelevant }]] },
+    ],
+    { query, maxResults: 2, dedupStrategy: "url" },
+  );
+  assert.deepEqual(
+    ranked.slice(0, 2).map((s) => s.url),
+    [main.url, relevant.url],
+    "relevant result stays ahead of a lone-character coincidence",
+  );
+  assert.ok(ranked.some((s) => s.url === irrelevant.url), "irrelevant candidate stays available in the tail");
+
+  const backfill = rankThorough(
+    [
+      { query, lists: [[{ ...main }]] },
+      { query: "Redis", lists: [[{ ...irrelevant }]] },
+    ],
+    { query, maxResults: 2, dedupStrategy: "url" },
+  );
+  assert.deepEqual(
+    backfill.map((s) => s.url),
+    [main.url, irrelevant.url],
+    "the candidate backfills when no relevant alternative exists",
+  );
+});
+
+test("single-list duplicates do not change tie order and still fill fields", () => {
+  const query = "alpha";
+  const a = source("https://a.example/", "alpha guide", "alpha");
+  const b = source("https://b.example/", "alpha guide", "alpha");
+  const c = source("https://c.example/", "alpha guide", "alpha");
+  const d = source("https://d.example/", "alpha guide", "alpha");
+  const withDuplicate = rankThorough(
+    [{ query, lists: [[{ ...a }, { ...a }, { ...d }], [{ ...b }, { ...c }]] }],
+    { query, maxResults: 1, dedupStrategy: "url" },
+  );
+  const withoutDuplicate = rankThorough(
+    [{ query, lists: [[{ ...a }, { ...d }], [{ ...b }, { ...c }]] }],
+    { query, maxResults: 1, dedupStrategy: "url" },
+  );
+  assert.deepEqual(
+    withDuplicate.map((s) => s.url),
+    withoutDuplicate.map((s) => s.url),
+    "duplicate list entries do not shift rank-major first-seen order",
+  );
+
+  const filled = rankThorough(
+    [{
+      query,
+      lists: [[
+        { url: "https://a.example/", title: "alpha guide" },
+        { url: "https://a.example/", title: "alpha guide", snippet: "Filled via duplicate", publishedAt: "2026-01-02" },
+      ]],
+    }],
+    { query, maxResults: 1, dedupStrategy: "url" },
+  );
+  assert.equal(filled.length, 1);
+  assert.equal(filled[0].snippet, "Filled via duplicate");
+  assert.equal(filled[0].publishedAt, "2026-01-02");
+});
+
 test("text similarity work is bounded by truncating long fields", () => {
   const prefix = `${"x".repeat(150)} ${"y".repeat(150)} ${"z".repeat(150)}`;
   const tailA = Array.from({ length: 30 }, (_, i) => `alpha${i}`).join(" ");
