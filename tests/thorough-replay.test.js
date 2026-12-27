@@ -126,14 +126,24 @@ test("ideal ranking and empty answers", () => {
 test("scoring counts canonical URLs once", () => {
   const c = cases.find((entry) => entry.id === "C2");
   const sources = c.variants[0].lists[0];
+  const byId = new Map(sources.map((source) => [c.ids[canonicalUrlKey(source.url)], source]));
+  const r1 = byId.get("r1");
+  const r2 = byId.get("r2");
+  const s1 = byId.get("s1");
+  const s2 = byId.get("s2");
+  assert.ok(r1 && r2 && s1 && s2, "C2: all four positive sources exist");
   const duplicate = {
-    ...sources[0],
-    url: `${sources[0].url}?utm_source=dup#fragment`,
+    ...r1,
+    url: `${r1.url}?utm_source=dup#fragment`,
   };
+  const baseline = scoreCase(c, [r1, s1, r2, s2]);
+  const withDuplicate = scoreCase(c, [r1, duplicate, s1, r2, s2]);
+  assert.equal(baseline.coverage, 1, "C2: the four-item positive sample covers both specs");
+  assert.equal(withDuplicate.coverage, 1, "C2: a duplicate alias does not displace a covered spec");
   assert.deepEqual(
-    scoreCase(c, [...sources, duplicate]),
-    scoreCase(c, sources),
-    "C2: a tracking/fragment URL duplicate does not add another scored result",
+    withDuplicate,
+    baseline,
+    "C2: a tracking/fragment URL duplicate does not change any scored metric",
   );
 });
 
@@ -222,9 +232,11 @@ async function replayWithOldProvider(c) {
     };
   }
   const base = resolveOptions(CTX, {
-    intervention: "thorough",
+    intervention: "balanced",
     numResults: c.k,
     multiQueryEnabled: c.multiQuery === true,
+    rerank: true,
+    deepCoverage: true,
   });
   const provider = createUnifiedSearchProvider({
     ctx: {},
@@ -256,10 +268,10 @@ async function replayWithOldProvider(c) {
   return idsFor(c, result.sources.slice(0, c.k));
 }
 
-// Baseline-only comparison: this records that the old provider really produced
-// the frozen orders. Ranking changes must not use this old ordering as their
-// new acceptance target.
-test("baseline-only: old provider replay matches frozen baseline orders", async () => {
+// Baseline-only comparison: balanced with explicit rerank/deepCoverage proves
+// the old provider really produced the frozen orders without requiring later
+// thorough-only ranking changes to preserve the old thorough implementation.
+test("baseline-only: old provider balanced replay matches frozen baseline orders", async () => {
   for (const c of cases) {
     const expected = idsFor(c, replayOldCase(c)).slice(0, c.k);
     assert.deepEqual(
