@@ -32,7 +32,7 @@ const PROXY_KEYS = [
   "DSH_EGRESS_FORWARDER", "DSH_EGRESS_FORWARDER_PROXY", "DSH_EGRESS_HOST_PROXY",
 ];
 const ALLOWED_TOP_LEVEL = new Set([
-  "lib", "examples", "CHANGELOG.md", "README.md", "README.zh-CN.md", "LICENSE",
+  "lib", "assets", "icon.png", "examples", "CHANGELOG.md", "README.md", "README.zh-CN.md", "LICENSE",
   "cordis.patch.yml", "package.json",
 ]);
 const FORBIDDEN_TOP_LEVEL = new Set(["tests", "scripts", "g5", "eval", "webcheck", "docs"]);
@@ -40,6 +40,9 @@ const REQUIRED_ENTRIES = [
   "package/package.json",
   "package/lib/index.js",
   "package/lib/client.js",
+  "package/icon.png",
+  "package/assets/brand/banner-en.webp",
+  "package/assets/brand/banner-zh.webp",
   "package/cordis.patch.yml",
   "package/README.md",
   "package/README.zh-CN.md",

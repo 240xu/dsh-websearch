@@ -1,6 +1,17 @@
+<p align="center">
+  <img src="assets/brand/banner-en.webp" alt="Unified Search for DeepSeek Harness" width="100%">
+</p>
+
+<p align="center">
+  <img src="icon.png" width="72" height="72" alt="Unified Search whale-girl mascot icon">
+</p>
+
 # @240xu/dsh-websearch
 
 [English](README.md) · [简体中文](README.zh-CN.md)
+
+[![npm version](https://img.shields.io/npm/v/@240xu/dsh-websearch.svg)](https://www.npmjs.com/package/@240xu/dsh-websearch)
+[![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 A unified web search **and** fetch provider for [DeepSeek Harness](https://github.com/deepseek-ai/dsh) — one plugin id,
 `unified`, that fans out to sixteen backends concurrently, merges and de-duplicates the results, and stays usable when
@@ -18,6 +29,11 @@ joins fetch only by declaring a fetch tool (see [custom backends](#custom-mcp-ba
 Each translation is a standalone document that must carry the same facts; `tests/docs-consistency.test.js` checks
 both files for the same version pin, the same backend count, and a resolvable language switcher.
 To add a language, copy `README.md` to `README.<bcp47-tag>.md` and add one link to every switcher line.
+
+| Unified web search | Egress-aware web fetch |
+| :---: | :---: |
+| ![Unified web search mascot holding a magnifying glass](assets/brand/search-feature.webp) | ![Egress-aware fetch mascot catching webpage cards](assets/brand/fetch-feature.webp) |
+| **`web_search`** fans out to sixteen backends, merges and de-duplicates results, then optionally reranks. | **`web_fetch`** runs through the plugin's egress transport; any backend joins by declaring a fetch tool. |
 
 ## Backends
 
@@ -739,3 +755,5 @@ decisions, including the counter-examples that were checked:
 ## License
 
 MIT © 2026 240xu
+
+> **Mascot credit:** The whale-girl mascot in the README and icon is a community fan-art character (based on the "Mingyue" OC by 上善无形 and the maid whale-girl design by ZipZipPipe, CC BY-NC-SA), used here for non-commercial project illustration only. It is not an official DeepSeek mascot.

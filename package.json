@@ -8,11 +8,14 @@
     ".": {
       "default": "./lib/index.js"
     },
+    "./icon": "./icon.png",
     "./package.json": "./package.json",
     "./client": "./lib/client.js"
   },
   "files": [
     "lib",
+    "assets",
+    "icon.png",
     "examples",
     "CHANGELOG.md",
     "README.md",
@@ -67,6 +70,7 @@
       "platform": "web"
     }
   },
+  "icon": "./icon.png",
   "engines": {
     "node": ">=20.3",
     "dsh": ">=0.2.0 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0"

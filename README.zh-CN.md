@@ -1,3 +1,11 @@
+<p align="center">
+  <img src="assets/brand/banner-zh.webp" alt="Unified Search for DeepSeek Harness" width="100%">
+</p>
+
+<p align="center">
+  <img src="icon.png" width="72" height="72" alt="统一搜索鲸鱼娘图标">
+</p>
+
 # @240xu/dsh-websearch
 
 [简体中文](README.zh-CN.md) · [English](README.md)
@@ -14,6 +22,11 @@ A pure-Cordis drop-in: registers two independent providers on `ctx.web` — `uni
 DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：向 `ctx.web` 注册**两个独立 provider**——搜索用 `unified`（内置十六后端并发 fan-out，合并 + URL 去重后返回，即使部分后端宕机仍可用），抓取用 `unified-fetch`（`web_fetch` 走本插件的出网通道，即代理 / TLS forwarder）。
 
 纯 Cordis 直插：`unified` 由 `searchProvider: unified` 钉住（见「安装」），因此 `dsh-web` 的选择规则不会在本插件与宿主 DeepSeek 搜索 provider 之间犹豫；fetch 从不 import 搜索后端，只有搜索能力的后端始终可用，后端只有声明 fetch 工具才会加入抓取（见下文自定义 MCP 后端）。**零配置即可搜索**——Exa + Parallel + DuckDuckGo + SearXNG 四者皆无 key、开箱即用；DeepSeek / Anthropic / OpenAI / 火山方舟 Ark / Brave / Tavily / Serper / Mojeek / Perplexity 在提供 API key 后自动激活。
+
+| 统一网页搜索 | 可控出网抓取 |
+| :---: | :---: |
+| ![拿着放大镜的统一搜索鲸鱼娘](assets/brand/search-feature.webp) | ![用渔网接住网页卡片的鲸鱼娘](assets/brand/fetch-feature.webp) |
+| **`web_search`** 并发扇出十六个后端，合并去重后按需重排。 | **`web_fetch`** 走出网通道；任何后端声明 fetch 工具即可加入抓取。 |
 
 ## 后端与端点
 
@@ -682,3 +695,5 @@ node --test tests/*.test.js
 ## 许可
 
 MIT © 2026 240xu
+
+> **形象说明**：README 与图标中的鲸鱼娘角色为社区二创形象（原型：上善无形「溟月」 / ZipZipPipe 女仆鲸鱼娘二创设定，CC BY-NC-SA），仅作项目非商业宣传与标识用途，与 DeepSeek 官方吉祥物无关。
