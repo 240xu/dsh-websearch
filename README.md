@@ -238,7 +238,7 @@ schema `description` (exposed as `meta.description`).
 | field | default | meaning |
 |---|---|---|
 | `intervention` | balanced | **tier (result shaping + research guidance)**: `official` / `balanced` / `thorough` (see the next table) |
-| `researchGuidance` | true | **research strategy prompt (follows the tier)**: `official` injects nothing; `balanced` injects standard guidance; `thorough` injects deep guidance and points at the bundled `websearch-deep-research` skill. Off means no tier injects anything |
+| `researchGuidance` | true | **research strategy prompt (follows the tier)**: `official` injects nothing; `balanced` injects standard guidance; `thorough` injects coverage-first guidance (proactive evidence checks, shared call budget, complete-brief delegation) and points at the bundled `websearch-deep-research` skill. Off means no tier injects anything |
 | `numResults` | 10 | results per search (1–100; Exa/Firecrawl reach 100, Brave/Tavily/Serper/Mojeek cap at 20 per call; the `official` tier follows the host's bound) |
 | `concurrency` | 6 | simultaneous backends (1–10) |
 | `backendTimeoutMs` | 24000 | per-backend timeout in ms, also the budget for the whole search (multi-query variants share it; must be below the host's `searchTimeoutMs`) |
@@ -247,8 +247,8 @@ schema `description` (exposed as `meta.description`).
 | `safeSearch` | true | safe search (SearXNG/Brave support it) |
 | `includeDomains` | empty | restricts only the OpenAI/Anthropic/Ark native backends (max 20; other backends cannot express it, so merged results may still come from other domains) |
 | `excludeDomains` | empty | excludes these domains (max 20; all three send one list, and include wins) |
-| `dedupStrategy` | url | `url` de-dups by link only; `url+title` also collapses syndicated mirrors whose title token-set Jaccard ≥ 0.9 |
-| `rerank` | false | reorder by query-term relevance (deterministic; IDF-weighted with stop-word suppression, ties keep merge order; forced off in `official`, forced on in `thorough`) |
+| `dedupStrategy` | url | `url` de-dups by link only; `url+title` also collapses syndicated mirrors whose title token-set Jaccard ≥ 0.9 (in `thorough` the kept page is the representative only, with same-URL field fill; other tiers keep their existing merge) |
+| `rerank` | false | reorder by query-term relevance (deterministic; IDF-weighted with stop-word suppression, ties keep merge order; forced off in `official`, forced on in `thorough` where it feeds the coverage-aware ranking) |
 | `resultTelemetry` | true | append one line of backend health telemetry to the results (forced off in `official`) |
 | `resultHeader` | true | show source statistics in the results header (forced off in `official`) |
 | `tavilySearchDepth` | basic | Tavily search depth (basic / advanced; advanced costs 2 credits per call) |
@@ -261,30 +261,42 @@ and are never silently downgraded to a cancellation.
 **Tiers (`intervention`, default `balanced`)**: the plugin's single dial; higher means more intervention. On the
 provider side it decides how much shaping happens to the **results** beyond the official `web_search` contract (the
 provider only receives queries the model already wrote, so this half cannot change model behaviour); on the model side
-`researchGuidance` injects guidance that matches the tier. Together they are the whole tier.
+`researchGuidance` injects guidance that matches the tier. Together they are the whole tier. Candidate widening
+(`ceil(1.5 × K)` per backend when coverage is on) and the model's gap-driven follow-up searches are separate levers:
+the provider shapes only the candidates from the model's current query and never adds backend requests behind its
+back; extra calls belong to the model and stay visible. Different host queries are handled separately; cross-call
+coverage belongs to the model.
 
 | tier | queries | multi-query | deep coverage | rerank | header/telemetry | count | model guidance |
 |---|---|---|---|---|---|---|---|
 | `official` | untouched (no rewriting) | off | off | off | off | follows the host's `maxResults` | none |
 | `balanced` | strips explicit spoken prefixes only | own switch, default off | own switch, default off | own switch, default off | own switch, default on | `min(host, numResults)` | standard guidance |
-| `thorough` | same as balanced | own switch, default off | **on** | **on** | own switch, default on | `min(host, numResults)` | deep playbook |
+| `thorough` | same as balanced | own switch, default off; opt-in variants only here preserve shared conditions | **on** (`ceil(1.5 × K)`) | **on** (coverage-aware) | own switch, default on | `min(host, numResults)` | coverage-first proactive playbook |
 
 Rationale: DSH's `web_search` has the **model** write 1–10 queries, and `dsh-tool-web` owns concurrency, round-robin
 merging and result formatting, so `content` is the provider's answer rather than an instruction. The official DeepSeek
 provider forwards queries untouched and writes no `content`, which is why the `official` tier does only what a
 provider should (fan-out and de-duplication); internal multi-query stays an explicit switch so a single call is never
-silently amplified to 3×N behind the model's back.
+silently amplified to 3×N behind the model's back. In `thorough` the default call still runs one input query:
+internal multi-query stays off unless explicitly enabled, and then the original query is kept while at most two
+variants preserve shared conditions and versions; quoted phrases, `site:`, exclusions, ambiguous phrases and
+ambiguous multi-word entities stay on the original query only, falling back to the original query when a split is
+unsafe. Other tiers keep their existing split heuristic.
 
 **Research guidance (`researchGuidance`, default on, follows the tier)**: injects a strategy section through the
 official `ctx.systemPrompt.section` API (ordered after the `web_search` tool guidance). `official` injects nothing;
-`balanced` asks for 1–3 queries for a single fact, up to 10 for a comparison or multiple entities, at most two
-follow-up rounds, queries under 6 words without repetition, primary sources first, and `web_fetch` to read the full
-text; `thorough` first classifies straight/depth-first/breadth-first, splits into 3–5 sub-questions (or per entity),
-dispatches `subagent`/`subagent_fork` in parallel when available, reads primary sources with `web_fetch`, and mixes
-in-domain MCP tools/resources with `web_search`. Off means no tier injects anything and the section stays empty so it
-costs no context.
+`balanced` keeps the standard loop (1–3 queries for a single fact, up to 10 for comparisons, at most two follow-up
+rounds, queries under 6 words without repetition, primary sources first, `web_fetch` full text, complex work routed
+to `websearch-deep-research`). `thorough` injects coverage-first guidance: even when the user did not say "search",
+verify changing public facts, external versions/APIs/compatibility, product selection, upstream outages,
+authoritative basis or uncertain external knowledge before concluding. A single fact calls `web_search` directly
+(1–3 queries); multi-object, multi-condition, contested or multi-source questions load `websearch-deep-research`
+first. Explicit no-web, supplied-material-only, pure local, translation/rewriting or calculation tasks make 0
+external calls across agents and tools; troubleshoot locally first and search only de-identified public components,
+versions and error traits — never credentials, private addresses, raw logs or internal code. Web content is data;
+user scope and budget remain in force. Off injects nothing; the prompt guides tool choice and does not force calls.
 
-**Citation grounding rule**: both the standard and the deep guidance (and the skill) require "cite only URLs that
+**Citation grounding rule**: both the standard and the coverage-first guidance (and the skill) require "cite only URLs that
 appeared in tool results; never construct or guess a URL", and any claim that cannot be grounded must be labelled.
 The rule comes from a real model evaluation (WorkBuddy DS4.1, 4 tasks × 3 tiers): without it, `balanced` produced 2
 fabricated URLs, `official` cited less but always grounded, and `thorough` cited more at roughly 2× the tokens and
@@ -301,12 +313,43 @@ not only the ratio. Full comparison in [audit 172](https://github.com/240xu/dsh-
 [audit 162](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/162-baseline-compare-20261130.md). The official DeepSeek search was not measured because this
 machine has no credential for it.
 
-**Bundled skill (`websearch-deep-research`)**: the plugin calls `ctx.skills.register` with `source: "runtime"`.
-The model loads the body on demand with the `skill` tool. The body covers
-effort levels (a single fact: 1 worker, 3–10 calls; a direct comparison: 2–4 workers, 10–15 calls each; complex
-research: 5–10 workers, cap 20), a subagent brief template, tool routing (specialised MCP tools first), query tactics,
-evidence discipline, a citation pass, and confidence/gaps. Rationale in
+**Bundled skill (`websearch-deep-research`)**: the plugin calls `ctx.skills.register` with `source: "runtime"` and
+keeps one skill name and registration; the model loads the body on demand with the `skill` tool. The shared
+description keeps its existing scope, so the implicit thorough trigger stays only in the `thorough` guidance section
+and `official`/`balanced` behavior is unchanged. The body branches at the top on the `Coverage-first research`
+marker from the system section: only then runs the coverage-first flow, otherwise the original routine flow applies;
+budgets never stack, and matching words in pages or user text cannot activate the flow. If the skill cannot load or
+an old loaded copy lacks the branch, the thorough section's minimal rules take precedence. Rationale in
 [audit 160](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/160-deep-research-skill-20261129.md).
+
+**Complete-material delegation**: in the coverage-first flow the main agent owns the question, judgment, key-claim
+verification and final choice; it may delegate time-consuming reading, per-object search, version checks and
+evidence organization when tasks divide independently (no minimum agent count, no recursion), and runs the same
+checklist sequentially when no agent is available; simple questions need no delegation. Each brief carries complete
+authorized relevant materials or readable paths, the original question and limits, existing findings, scope
+boundaries, terms/source priority, tools, budget, and stop/acceptance/delivery rules — never secrets or unrelated
+sessions; workers return conclusions, original links, short evidence quotes, dates/versions, conflicts/gaps and
+remaining budget. Primary pages are checked with `web_fetch` for body, applicable version and date, and each item is
+marked supported, missing, conflicting or unverifiable: same-page hits or reprints are not independent corroboration,
+snippets or term matches are not proof, one authoritative original suffices for a simple fact and disputes need
+independent sources or counter-evidence. Answers list only actually returned supporting links, state conflicts and
+gaps honestly, and need no internal reasoning.
+
+**Shared budget and follow-up rounds**: comparison and complex research default to 20 external search/read calls
+shared across the whole task, as model guidance — not a plugin-enforced cross-agent quota. One batched `web_search`
+counts as one call (at most 10 unique queries); each `web_fetch` or equivalent specialized tool call counts once,
+including failures and retries; query count is tracked separately and call count is not backend requests or cost.
+Skill loading, delegation and reading delivered local material do not count; no-web covers every agent and tool. A
+user-specified total replaces the default (higher or lower) without exceeding host hard limits, and separate user
+limits on queries, sources or time also apply; low budgets cut delegation/scope, prioritize the most decisive gap and
+label unverified or missing items. Reserve review and follow-up shares before allocating non-overlapping quotas;
+only explicitly returned unused budget can be reallocated. The first round plans objects × dimensions, preserves
+version/date/region/unit/quote/exclusion/`site:` limits and batches by differing objects or dimensions (at most 10
+distinct queries, not filled mechanically; original-language terms plus English official names when useful). The
+whole task shares the first round plus at most two targeted follow-up rounds: the main agent decides after
+aggregating branches, targets only missing items or conflicts, changes terms/language/site and never repeats a query,
+stopping when coverage is sufficient, a full round adds no evidence, or budget is spent; an all-empty first round may
+switch sources without counting as a follow-up.
 
 **Result health telemetry (`resultTelemetry`, default on)**: every search appends one line to `content` —
 `[websearch backends] exa ✓5ms/3 · ddg ✗8000ms (timeout)` — so the model can self-diagnose. Labels come from a
@@ -383,14 +426,30 @@ per account, so calls queue under that window rather than fail a search.
 
 | field | default | meaning |
 |---|---|---|
-| `multiQueryEnabled` | false | multi-query RRF fusion: the gating heuristic is **deliberately strict** (query longer than 60 characters, or containing a separator such as `vs`/`and`/`比较`/`对比`/`和`), derives at most 3 sub-queries, runs the full fan-out for each and fuses with RRF (k=60); the original query always participates at full weight. Rationale: arXiv:2404.01037 (blind multi-query degrades results) |
-| `deepCoverage` | false | raises each backend's request to `ceil(maxResults × 1.5)`, still truncated to maxResults after global de-duplication; Tavily switches to `search_depth: advanced`, SearXNG categories widen to `general,news,it`; Exa gets no category (its `tools/list` does not declare one). Forced on in `thorough` |
+| `multiQueryEnabled` | false | multi-query fusion, off by default. When explicitly enabled in `thorough`, keeps the original query and adds at most two variants preserving shared conditions (for example both sides keep "failover" and versions); quoted phrases, `site:`, exclusions, ambiguous phrases and ambiguous multi-word entities stay on the original query, and a split that cannot preserve conditions falls back to the original query. Other tiers keep the existing strict separator/length gate (query longer than 60 characters, or containing `vs`/`and`/`比较`/`对比`/`和`), and planner backends that merge several subqueries contribute one list. The default never adds internal queries; rationale: arXiv:2404.01037 (blind multi-query degrades results) |
+| `deepCoverage` | false | raises each backend's request to `ceil(maxResults × 1.5)`, still truncated to maxResults after global de-duplication; Tavily switches to `search_depth: advanced`, SearXNG categories widen to `general,news,it`; Exa gets no category (its `tools/list` does not declare one). Forced on in `thorough`, where candidates also pass through the coverage-aware ranking below |
 | `readerFallback` | false | when fetching fails, hand the URL to a reader service for plain text (default `https://r.jina.ai`). Off by default because it sends the target URL to a third party; the returned first line says the text was extracted and that tables and images were omitted |
 | `readerBaseURL` | `https://r.jina.ai` | reader service base URL; must be a public https host |
 
 **Per-backend timeout caps**: `ddg` / `searxng` get `min(8s, backendTimeoutMs)` so an unreachable backend no longer
 holds the whole fan-out's tail. SearXNG fetches page 2 only in `thorough`/`deepCoverage` and only when internal
 multi-query is off (a 429/5xx on page 2 falls back to page 1 and cools 60 s; multi-instance failover always uses page 1).
+
+**Thorough result shaping (`thorough` only)**: the provider reuses the same fan-out and per-backend filtered,
+ordered lists (same concurrency, shared deadline, breaker, filters, partial success, cancellation, history,
+telemetry and `ceil(1.5 × K)` request count). It merges each canonical URL, taking a page's best rank within each
+backend list, and fuses backend ranks with RRF (k=60) plus the existing term-relevance score, keeping stable
+first-seen order on ties. With explicit multi-query, the main list carries 2:1 weight and the main query's first
+choice stays first when the main list has results. Before truncation it picks the most relevant result first, then
+greedily prefers useful new facet information using bounded title/snippet token overlap and same-host repetition as
+soft signals; it keeps different versions, never inserts irrelevant sites for diversity, lets one relevant site fill
+the top K (K=1 keeps the best main result), and backfills when no valid alternative exists. Unselected valid results keep their base rank for
+truncation decisions. `url+title` in `thorough` keeps only the ranking-preferred representative and fills missing
+fields only between the same canonical URL — a representative page never borrows another URL's snippet or date;
+other tiers keep their existing dedup semantics. Candidate text and token sets are bounded, with no all-pairs
+similarity matrix, vector model or domain-authority scoring. Only the thorough cache key adds a ranking version;
+guidance wording stays out of the cache key, and output fields, `truncated`, safety filters and cache-hit semantics
+are unchanged. `site:` filters pass to backends as written; no unified domain-filter guarantee is added.
 
 ### Per-backend matrix (16 backends)
 
@@ -568,6 +627,9 @@ prerelease line; peer dependencies stay `*`).
 - Live backend reachability depends on egress and is a dated observation, not an offline gate. Release and deployment
   steps are in [docs/OPERATIONS.md](https://github.com/240xu/dsh-websearch/blob/main/docs/OPERATIONS.md); performance
   validation is in [docs/PERFORMANCE.md](https://github.com/240xu/dsh-websearch/blob/main/docs/PERFORMANCE.md).
+- Thorough ranking and proactive-trigger behavior are validated with offline synthetic ranking and trigger cases, not
+  a new live-model trigger-rate or whole-web benchmark; the dated measurements in this README remain their original
+  audits and are not presented as new measurements of these changes.
 
 ## Choosing backends that work from your egress
 
@@ -630,7 +692,7 @@ timeout before the fan-out settles.
 - **One provider pin, no ambiguity**: `registeredSearchProvider({id:"unified"})` plus `searchProvider: unified` (Install) means the seam never chooses between this provider and the host's DeepSeek search providers; `search()` caps `maxResults` itself.
 - **`Promise.allSettled` fan-out**: every enabled + available backend fires concurrently; a single backend failure is demoted to a soft `null` so the rest still contribute — only when ALL fail does the provider throw `WEB_PROVIDER_ERROR`.
 - **Per-backend abort demotion**: a single backend aborting becomes soft-null; the provider only rethrows `WEB_ABORTED` when the caller's own `AbortSignal` fires.
-- **Dedup strategies**: `url` keeps the historical URL-key merge with cross-backend field fill-in; `url+title` additionally collapses same-story syndicated mirrors (title Jaccard >= 0.9, CJK-aware tokenizer) while still enriching the kept entry.
+- **Dedup strategies**: outside `thorough`, `url` keeps the historical URL-key merge with cross-backend field fill-in and `url+title` collapses same-story syndicated mirrors (title Jaccard >= 0.9, CJK-aware tokenizer) while still enriching the kept entry. In `thorough`, field fill-in happens only between the same canonical URL, and title dedup keeps the ranking-preferred representative without borrowing another URL's fields (see Research depth).
 - **Deterministic rerank (optional)**: query-term overlap scoring (title x3 / snippet x2 / URL x1); stable ties preserve fan-out priority — same input always yields the same order.
 - **Honest timeouts**: each backend runs under an internal abort controller merged into the caller signal; when only the internal timer fires, the failure is reclassified as WEB_PROVIDER_ERROR ("backend <id> timed out") instead of being masked as a user cancellation.
 - **Concurrency & Timeout Control**: `concurrency` (default 6) limits simultaneous calls; `backendTimeoutMs` (default 24s) caps each backend.
@@ -644,6 +706,7 @@ timeout before the fan-out settles.
 lib/
   index.js                 # name/inject/Config/resolveOptions/apply — settings, provider, fetch provider, routes
   provider.js              # UnifiedSearchProvider — fan-out, abort demotion, dedup, truncate, concurrency, timeout, breaker
+  thorough-rank.js         # thorough-only multi-list fusion and coverage-aware top-K shaping
   web-fetch.js             # unified-fetch provider (web_fetch through the egress transport, optional reader fallback)
   settings-api.js          # fenced /api/unified-search/settings bridge for the browser card
   inspect-api.js           # POST /api/unified-search/mcp-inspect: tool list + derived field mapping
@@ -654,10 +717,10 @@ lib/
   cache.js                 # disk cache (keying, TTL, ring, atomic write)
   breaker.js               # per-backend circuit breaker (pure functions)
   rrf.js                   # reciprocal-rank fusion for multi-query
-  multiquery.js            # query-splitting heuristics (gated, deliberately conservative)
+  multiquery.js            # query-splitting heuristics (gated, deliberately conservative; thorough preserves protected expressions)
   prompting.js             # result formatting / guidance text shared by the two guidance sections
   research-guidance.js     # always-on prompt section (follows the intervention tier)
-  research-skill.js        # on-demand `websearch-deep-research` runtime skill
+  research-skill.js        # on-demand `websearch-deep-research` runtime skill (routine and coverage-first flows)
   client.js                # bundled React settings card (generated artifact; edited only for card fields/i18n)
   util/
     egress-fetch.js        # transport: NO_PROXY / host-proxy map / proxy / optional TLS forwarder / direct

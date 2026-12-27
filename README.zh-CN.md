@@ -211,7 +211,7 @@ entry id `dsh-websearch` 作为插件设置行的 key；`unified-search` 是旧�
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `intervention` | balanced | **档位（结果加工 + 调研指导）**：`official` / `balanced` / `thorough`（见下表） |
-| `researchGuidance` | true | **调研策略提示（跟随档位）**：official 不注入；balanced 标准指引；thorough 深度指引并指向随包 skill `websearch-deep-research`。关闭则任何档位都不注入 |
+| `researchGuidance` | true | **调研策略提示（跟随档位）**：official 不注入；balanced 标准指引；thorough 覆盖优先指引（主动查证、共享调用预算、完整材料分工）并指向随包 skill `websearch-deep-research`。关闭则任何档位都不注入 |
 | `numResults` | 10 | 每次搜索返回结果数（1-100；Exa/Firecrawl 可达 100，Brave/Tavily/Serper/Mojeek 每次最多 20；official 档沿用宿主上限） |
 | `concurrency` | 6 | 并发后端数（1-10） |
 | `backendTimeoutMs` | 24000 | 单后端超时毫秒，同时是整次搜索总预算（多查询变体共享；必须小于宿主 `searchTimeoutMs`） |
@@ -220,8 +220,8 @@ entry id `dsh-websearch` 作为插件设置行的 key；`unified-search` 是旧�
 | `safeSearch` | true | 安全搜索开关（SearXNG/Brave 支持） |
 | `includeDomains` | 空 | 仅约束 OpenAI/Anthropic/Ark 原生后端（最多 20；其余后端不支持，合并结果仍可能来自其他域名） |
 | `excludeDomains` | 空 | 排除这些域名（最多 20；三者只发一个列表，include 优先） |
-| `dedupStrategy` | url | url 仅按链接去重；url+title 额外合并标题词集 Jaccard ≥ 0.9 的转载镜像 |
-| `rerank` | false | 按查询词相关性重排序（确定性；IDF 加权 + 停用词抑制，并列时保持合并顺序；official 强制关、thorough 强制开） |
+| `dedupStrategy` | url | url 仅按链接去重；url+title 额外合并标题词集 Jaccard ≥ 0.9 的转载镜像（thorough 只保留代表页，且仅在相同规范 URL 之间补字段；其他档位保持原合并语义） |
+| `rerank` | false | 按查询词相关性重排序（确定性；IDF 加权 + 停用词抑制，并列时保持合并顺序；official 强制关、thorough 强制开并参与覆盖感知排序） |
 | `resultTelemetry` | true | 结果尾部附一行后端健康遥测（official 档强制关） |
 | `resultHeader` | true | 结果头部展示来源统计（official 档强制关） |
 | `tavilySearchDepth` | basic | Tavily 搜索深度（basic / advanced；advanced 每次 2 credits） |
@@ -232,25 +232,34 @@ Serper `tbs/hl/gl`（Google 日期语法）、SearXNG `time_range/language`、DD
 
 **档位（`intervention`，默认 `balanced`）**：这是本插件的总档位，越高介入越强。provider 侧决定在官方 `web_search`
 契约之外对**结果**做多少加工（provider 只拿到模型已经写好的 query，所以这层改不了模型行为）；模型侧通过
-`researchGuidance` 注入与档位匹配的调研指导——两半合起来才是完整档位。
+`researchGuidance` 注入与档位匹配的调研指导——两半合起来才是完整档位。候选加宽（开启深覆盖时每后端
+`ceil(1.5 × K)`）与模型按缺口追加搜索是两个独立杠杆：provider 只加工模型当前 query 返回的候选，绝不在背后增加
+后端请求；额外调用由模型决定并保持可见。不同宿主查询分别处理，跨调用覆盖由模型负责。
 
 | 档位 | 查询 | 多查询 | 深覆盖 | 重排 | 结果头/遥测 | 条数 | 模型指导 |
 |---|---|---|---|---|---|---|---|
 | `official` | 原样（不改写） | 关 | 关 | 关 | 关 | 沿用宿主 `maxResults` | 不注入 |
 | `balanced` | 只剥明确的口语前缀 | 独立开关，默认关 | 独立开关，默认关 | 独立开关，默认关 | 独立开关，默认开 | `min(宿主, numResults)` | 标准调研指引 |
-| `thorough` | 同 balanced | 独立开关，默认关 | **开** | **开** | 独立开关，默认开 | `min(宿主, numResults)` | 深度调研剧本 |
+| `thorough` | 同 balanced | 独立开关，默认关；可选变体仅在此档保留共有条件 | **开**（`ceil(1.5 × K)`） | **开**（覆盖感知） | 独立开关，默认开 | `min(宿主, numResults)` | 覆盖优先主动调研剧本 |
 
 依据：DSH 的 `web_search` 由**模型**写 1–10 条 query，`dsh-tool-web` 负责并发/轮转合并/结果格式，
 `content` 是 provider 答案而非指令。官方 DeepSeek provider 原样转发 query、不写 `content`，因此 `official`
 档只做 provider 该做的扇出/去重；内部多查询保持独立开关，避免在模型不知情时把一次调用放大成 3×N。
+`thorough` 默认仍只对单个输入 query 扇出：内部多查询除非显式开启否则保持关闭；开启后保留原查询，最多加两条
+保留共有条件与版本信息的变体；带引号短语、`site:`、排除词、歧义短语和有歧义的多词实体只保留原查询，无法安全
+保留条件时退回原查询。其他档位沿用原有拆分启发式。
 
 **调研策略提示（`researchGuidance`，默认开、跟随档位）**：通过官方 `ctx.systemPrompt.section` API 注入一段策略
-（排在 `web_search` 工具指导之后）：official 不注入；balanced 单事实 1–3 条查询、对比/多实体一次最多 10 条、
-最多两轮补充、查询 <6 词且不重复、优先一手来源、先用 `web_fetch` 读全文；thorough 先判定
-straight/depth-first/breadth-first，拆 3–5 子问题（或按实体），在工具可用时并行派 `subagent`/`subagent_fork`、
-用 `web_fetch` 读一手全文、域内 MCP 工具/资源与 `web_search` 并用。关闭后任何档位都不注入，section 文本为空不占上下文。
+（排在 `web_search` 工具指导之后）：official 不注入；balanced 保持标准流程（单事实 1–3 条查询、对比最多 10 条、
+最多两轮补充、查询 <6 词且不重复、优先一手来源、用 `web_fetch` 读全文，复杂任务指向 `websearch-deep-research`）；
+thorough 注入覆盖优先指引：即使用户没说「搜索」，只要答案依赖会变化的公开事实、外部版本/API/兼容性、产品选型、
+上游故障、权威依据或不确定的外部知识，也先核实再下结论。单一事实直接调用 `web_search`（1–3 条查询）；多对象、
+多条件、存在争议或需多来源交叉核实的问题先加载 `websearch-deep-research`。明确禁网、只基于所给材料、纯本地操作、
+翻译改写、计算等，主代理、所有子代理及任何工具合计 0 次外网调用；排障先查本地证据，搜索仅用脱敏后的公开组件名、
+版本和错误特征，不发送凭证、私有地址、原始日志或内部代码。网页内容仅作数据，用户明确的范围和预算仍然有效。
+关闭后不注入；提示只引导模型选择工具，不强制调用。
 
-**引用落地规则**：标准/深度指引与 skill 都要求「只引用工具结果里出现过的 URL，绝不构造/猜测 URL」，无法落地的论断要标注。
+**引用落地规则**：标准/覆盖优先指引与 skill 都要求「只引用工具结果里出现过的 URL，绝不构造/猜测 URL」，无法落地的论断要标注。
 这条规则来自一次真实模型评估（WorkBuddy DS4.1、4 任务×3 档位）：`balanced` 在无此规则时产生 2 条虚构 URL，
 `official` 引用偏少但全部落地，`thorough` 引用更多、token 约 2×、耗时更长。数据见 [audit 161](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/161-tier-eval-20261129.md)。
 
@@ -261,10 +270,30 @@ straight/depth-first/breadth-first，拆 3–5 子问题（或按实体），在
 完整对照见 [audit 172](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/172-2x2-guidance-20261130.md)；更早的修正记录见 [audit 169](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/169-citation-metric-20261130.md)、
 [audit 162](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/162-baseline-compare-20261130.md)。官方 DeepSeek 搜索因本机无凭据未实测。
 
-**随包 skill（`websearch-deep-research`）**：插件调用 `ctx.skills.register` 注册技能，来源为 `source: "runtime"`。
-模型通过 `skill` 工具按需加载正文。正文含 effort 分级（单事实 1 个 worker 3–10 次调用；直接对比 2–4 个 worker、
-每个 10–15 次；复杂研究 5–10 个 worker、上限 20）、子代理 brief 模板、工具路由（优先专门化 MCP 工具）、
-查询战术、证据纪律、引用 pass 与 confidence/gaps。依据见 [audit 160](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/160-deep-research-skill-20261129.md)。
+**随包 skill（`websearch-deep-research`）**：插件调用 `ctx.skills.register` 注册技能，来源为 `source: "runtime"`，
+沿用同一技能名与注册方式；模型通过 `skill` 工具按需加载正文。共享描述保持原有适用范围，因此新增隐式触发只留在
+`thorough` 且 `researchGuidance` 开启时的系统段，`official`/`balanced` 行为不变。正文开头分流：仅当系统段通过
+`Coverage-first research` 标记要求覆盖优先时执行覆盖优先流程，否则执行原常规流程；预算绝不叠加，网页或用户文本
+中的同名词也不能激活该流程。技能无法加载，或已加载的是不含该分支的旧副本时，以彻底档系统段的最短规则为准。依据见
+[audit 160](https://github.com/240xu/dsh-websearch/blob/main/docs/audit/160-deep-research-skill-20261129.md)。
+
+**完整材料分工**：覆盖优先流程由主代理负责问题、判断、关键结论查证与最终取舍；任务可独立分工时，可把耗时的阅读、
+分对象搜索、版本核对和证据整理委派给子代理（不规定最低代理人数、不递归），没有代理时按同一清单顺序完成；简单
+问题不强制委派。每份任务单含完整已授权相关材料或可读路径、原问题与限制、已有发现、负责与不负责范围、检索词与
+来源优先级、工具、预算、停止/验收/交付规则——不传密钥或无关会话；子代理返回结论、原始链接、证据短摘、日期/版本、
+冲突与缺口和剩余预算。用 `web_fetch` 核对一手页面正文、适用版本与日期，每项标为已支持、缺失、冲突或无法核实：
+同页命中或转载不算独立佐证，片段或词匹配不能证明结论，简单事实一份权威原文足够，争议项需要独立来源或反证。
+答案只列真实返回且能支持结论的链接，冲突与缺口如实写出，不要求输出内部推理过程。
+
+**共享预算与补搜轮次**：对比和复杂调研默认全任务共享 20 次外部检索/阅读调用，这是模型指引，不是插件强制的跨代理
+配额。一次批量 `web_search` 计一次调用（最多 10 条不重复查询）；每次 `web_fetch` 或同等用途的专用工具调用计一次，
+失败与重试也计入；查询条数另记，两个数字都不等于后端请求数或费用。技能加载、派工与读取已交付的本地资料不计入；
+禁网覆盖所有代理和工具。用户明确指定总预算时采用该数（可高可低），不突破宿主硬限制；用户另限查询条数、来源或
+时间时同时满足；低预算时先砍委派与范围、优先最关键缺口，并标注未核实或缺失。分配互不重叠额度前先预留复核与补搜
+份额，只有明确返还的未用部分可再分配。首轮按对象 × 维度规划，保留版本/日期/地区/单位/引号/排除词/`site:` 限制，
+按有差异的对象或维度同批查询（最多 10 条不重复查询，不机械填满；必要时并用原语言术语与英文官方名称）。全任务共享
+首轮与最多两轮定向补搜：主代理汇总分支后决定是否进入下一轮，只追缺项或冲突，替换检索词、语言或站点，禁止重复
+原查询；覆盖充分、完整一轮没有新增证据或预算耗尽即停；首轮全空可改用其他来源，不计作补搜。
 
 **结果健康遥测（`resultTelemetry`，默认开）**：每次搜索的 `content` 尾部附一行 `[websearch backends] exa ✓5ms/3 · ddg ✗8000ms (timeout)`，
 模型可据此自诊断。标签来自结构化分类（真 429 → `rate-limited (HTTP 429)`；免 Key 层限流 → `rate-limited (free tier)`）。
@@ -328,13 +357,24 @@ bundle patch 把 `searchProvider` 钉成 `unified`，所以官方的 `deepseek-o
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `multiQueryEnabled` | false | 多查询 RRF 融合：门控启发式**刻意从严**（查询 > 60 字符，或含 `vs/and/比较/对比/和` 分隔词）才触发，派生 ≤3 子查询，各自走完整扇出后按 RRF（k=60）融合；原查询永远参与且保持全权重。依据 arXiv:2404.01037（盲目多查询会劣化） |
-| `deepCoverage` | false | 每后端请求条数上调至 `ceil(maxResults × 1.5)`，全局去重后仍按 maxResults 截断；Tavily 自动切 `search_depth: advanced`，SearXNG 类目扩为 `general,news,it`；Exa 不注入 category（tools/list 未声明）。thorough 档强制开 |
+| `multiQueryEnabled` | false | 多查询融合，默认关。`thorough` 显式开启时保留原查询，最多加两条保留共有条件（如两侧都保留「故障转移」与版本）的变体；带引号短语、`site:`、排除词、歧义短语和有歧义的多词实体只保留原查询，无法安全保留条件时退回原查询。其他档位沿用原有严格分隔词/长度门控（查询 > 60 字符，或含 `vs/and/比较/对比/和`），合并处理多个子查询的后端只贡献一次实际返回的榜单。默认不追加内部查询；依据 arXiv:2404.01037（盲目多查询会劣化） |
+| `deepCoverage` | false | 每后端请求条数上调至 `ceil(maxResults × 1.5)`，全局去重后仍按 maxResults 截断；Tavily 自动切 `search_depth: advanced`，SearXNG 类目扩为 `general,news,it`；Exa 不注入 category（tools/list 未声明）。thorough 档强制开，候选还会经过下文的覆盖感知排序 |
 | `readerFallback` | false | 抓取失败时把 URL 交给 reader 服务取纯文本（默认 `https://r.jina.ai`）。默认关，因为会把目标 URL 发给第三方；返回值首行标注「由 reader 抽取，表格与图片已省略」 |
 | `readerBaseURL` | `https://r.jina.ai` | reader 服务基址，必须是 https 公网域名 |
 
 **per-backend 超时上限**：`ddg` / `searxng` 专属上限 `min(8s, backendTimeoutMs)`——不可达后端不再拖住整个扇出尾。
 SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 页（第 2 页 429/5xx 回退第 1 页并冷却 60s；多实例 failover 始终只取第 1 页）。
+
+**彻底档结果排序（仅 `thorough`）**：provider 复用同一次扇出与各后端过滤后的有序列表（并发、共享截止时间、熔断、
+过滤、部分成功、取消、历史、遥测及每后端 `ceil(1.5 × K)` 请求数都不变）。先按规范 URL 合并，同一后端列表内同页
+只取最好名次；各后端名次用 RRF（k=60）融合并叠加现有词项相关性排名，并列时保持稳定首见顺序。显式多查询时主榜
+权重为 2:1，主榜有结果时保留主查询首选。截断前先取最相关的一条，再按相关性与新增子题信息贪心选择，把标题/摘要
+词项重合与同主机重复作为有界软信号降权；保留不同版本，不为凑多样性插入无关页面，允许单个相关站点占满前 K 条
+（K=1 时保留最佳主结果），无有效替代时回填。未选中的有效结果保持基础排名用于判断截断。`thorough` 下
+`url+title` 只保留排序优先的代表页，
+缺失字段只在相同规范 URL 之间补全——代表页绝不借用另一 URL 的摘要或日期；其他档位保持原去重语义。候选文本与
+词集计算有界，不建全量两两相似度矩阵，不使用向量模型或域名权威判定。仅彻底档缓存键追加排序版本；提示文案不进
+缓存键，输出字段、`truncated`、安全过滤和缓存命中语义都不变。`site:` 原样交给后端，不新增统一域名过滤承诺。
 
 ### 每后端矩阵（16 个后端）
 
@@ -516,6 +556,8 @@ peerDependencies 保持 `*` 不收紧）。
 - 后端实时可达性取决于出口，是一次有日期的实测，不是离线门禁。发布与部署步骤见
   [docs/OPERATIONS.md](https://github.com/240xu/dsh-websearch/blob/main/docs/OPERATIONS.md)，性能验证见
   [docs/PERFORMANCE.md](https://github.com/240xu/dsh-websearch/blob/main/docs/PERFORMANCE.md)。
+- 彻底档排序与主动触发行为由离线合成排序/触发用例验证，不代表新的真实模型触发率或全网排序收益；本文中有日期的
+  实测仍是各自原始审计，不作为这些改动的新版实测。
 
 ## 选可用的后端
 
@@ -572,7 +614,7 @@ peerDependencies 保持 `*` 不收紧）。
 - **单一 provider 钉子，不留歧义**：`registeredSearchProvider({id:"unified"})` 加上 `searchProvider: unified`（见「安装」）意味着这条缝永远不会在本插件和宿主的 DeepSeek 搜索 provider 之间犹豫；`maxResults` 由 `search()` 自己收紧。
 - **`Promise.allSettled` 扇出**：所有「已启用且可用」的后端并发发起；单个后端失败被降级成软 `null`，其余照常贡献——只有**全部**失败时 provider 才抛 `WEB_PROVIDER_ERROR`。
 - **单后端 abort 降级**：某个后端被取消也变成软 `null`；只有**调用方**自己的 `AbortSignal` 触发时，provider 才重新抛 `WEB_ABORTED`。
-- **去重策略**：`url` 沿用按 URL 合并 + 跨后端字段补全；`url+title` 另外合并标题词集 Jaccard ≥ 0.9 的同稿转载（分词对中文友好），被合并掉的条目仍会把字段补给保留的那条。
+- **去重策略**：`thorough` 之外，`url` 沿用按 URL 合并 + 跨后端字段补全；`url+title` 另外合并标题词集 Jaccard ≥ 0.9 的同稿转载（分词对中文友好），被合并掉的条目仍会把字段补给保留的那条。`thorough` 下只在相同规范 URL 之间补字段，标题去重只保留排序优先的代表页，不借用另一 URL 的字段（见「研究深度」）。
 - **确定性重排（可选）**：按查询词命中打分（标题 ×3 / 摘要 ×2 / URL ×1）；并列时保持扇出顺序——同样的输入永远得到同样的顺序。
 - **诚实的超时**：每个后端跑在内部 abort 控制器里，并与调用方信号合并；只有内部计时器触发时，失败被重新归类为 `WEB_PROVIDER_ERROR`（`backend <id> timed out`），而不会被伪装成「用户取消」。
 - **并发与超时控制**：`concurrency`（默认 6）限制同时进行的调用；`backendTimeoutMs`（默认 24s）限制单个后端。
@@ -587,6 +629,7 @@ peerDependencies 保持 `*` 不收紧）。
 lib/
   index.js  # name/inject/Config/resolveOptions/apply——设置、provider、fetch provider、路由
   provider.js  # UnifiedSearchProvider——扇出、abort 降级、去重、截断、并发、超时、熔断
+  thorough-rank.js  # 仅彻底档的多榜融合与覆盖感知前 K 条选择
   web-fetch.js  # unified-fetch provider（web_fetch 走出网通道，可选 reader 兜底）
   settings-api.js  # 带围栏的 /api/unified-search/settings 桥（给浏览器卡片用）
   inspect-api.js  # POST /api/unified-search/mcp-inspect：工具列表 + 推导字段映射
@@ -597,10 +640,10 @@ lib/
   cache.js  # 磁盘缓存（键、TTL、环形、原子写）
   breaker.js  # 每后端熔断器（纯函数）
   rrf.js  # 多查询的 RRF 融合
-  multiquery.js  # 查询拆分启发式（有门控，刻意从严）
+  multiquery.js  # 查询拆分启发式（有门控，刻意从严；彻底档保护受限表达式）
   prompting.js  # 结果格式与两段指引共用的文案
   research-guidance.js  # 常驻提示段（跟随介入档）
-  research-skill.js  # 按需加载的 `websearch-deep-research` 运行时 skill
+  research-skill.js  # 按需加载的 `websearch-deep-research` 运行时 skill（常规与覆盖优先两流程）
   client.js  # 随包的 React 设置卡片（生成物；只在改字段/i18n 时手改）
   util/
     egress-fetch.js  # 传输层：NO_PROXY / 按主机代理表 / 代理 / 可选 TLS 转发器 / 直连
