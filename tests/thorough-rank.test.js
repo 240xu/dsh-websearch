@@ -294,6 +294,38 @@ test("title dedupe preserves different versions even at high title similarity", 
   ]);
 });
 
+test("title dedupe keeps version tokens with letters distinct", () => {
+  const query = "node proxy 配置";
+  const title = (version) =>
+    `Node.js ${version} HTTP client proxy setup configuration and compatibility for development production networking reference documentation on Windows Linux macOS transport security environment settings for international systems advanced guide to service deployment server request headers troubleshooting proxy connections timeout examples`;
+  for (const versions of [["v24", "v22"], ["2024a", "2024b"], ["24", "22"]]) {
+    const pages = versions.map((version) => source(`https://docs.example/${version}`, title(version)));
+    const ranked = rankThorough(
+      [{ query, lists: [pages] }],
+      { query, maxResults: 2, dedupStrategy: "url+title" },
+    );
+    assert.deepEqual(
+      ranked.map((s) => s.url),
+      versions.map((version) => `https://docs.example/${version}`),
+      `different versions stay distinct: ${versions.join(" vs ")}`,
+    );
+  }
+});
+
+test("title dedupe still merges mirrors sharing the same version token", () => {
+  const shared = "HTTP proxy configuration guide for local development and production deployment";
+  for (const version of ["v24", "2024a", "24"]) {
+    const first = source(`https://one.example/${version}`, `Node.js ${version} ${shared} environments`, "first");
+    const mirror = source(`https://two.example/${version}`, `Node.js ${version} ${shared}`, "mirror");
+    const ranked = rankThorough(
+      [{ query: "node proxy configuration", lists: [[first, mirror]] }],
+      { query: "node proxy configuration", maxResults: 2, dedupStrategy: "url+title" },
+    );
+    assert.equal(ranked.length, 1, `same-version mirrors merge: ${version}`);
+    assert.equal(ranked[0].url, first.url, "higher-ranked page remains representative");
+  }
+});
+
 test("invalid and non-http URLs are dropped before fusion", () => {
   const valid = source("https://valid.example/page", "alpha answer", "alpha");
   const ranked = rankThorough(

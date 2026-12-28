@@ -130,10 +130,11 @@ test("coverage-first workflow encodes boundaries, delegation, verification and s
     ["independence", /same-page reposts aren't independent[\s\S]*never claim unverified facts as verified/is],
     ["citation", /Cite only returned URLs/], ["round cap", /max two targeted follow-ups[\s\S]*all-empty first round[\s\S]*isn't a follow-up/is], ["targeted follow-up", /changed terms\/language\/site, no repeats/i],
     ["stop rule", /Stop when covered[\s\S]*adds no evidence[\s\S]*budget ends/is], ["lead ownership", /Lead owns questions, judgment, key verification and final tradeoffs/i], ["delegation scope", /delegates heavy reading\/search\/version checks\/evidence only when independent and tools exist/i],
+    ["parallel independent tasks", /independent tasks in parallel/i],
     ["no recursion", /No minimum agents, no recursion; simple questions need no delegation/i], ["shared plan", /same question list and budget/i],
     ["merge and no-agent fallback", /Lead merges\/dedupes, rechecks originals[\s\S]*No agents: same checklist sequentially/is], ["default budget", /Default 20 external search\/read calls per comparison\/complex task/], ["user override", /user total \(higher\/lower, within host limits\) replaces it/],
     ["batch and retry counts", /Batched web_search=1 \(≤10 distinct queries\); web_fetch\/equivalent tool=1 incl\. failures\/retries/],
-    ["query/cost distinction", /track query count, not backend cost/i], ["uncounted work", /Skill load\/delegation\/reading delivered local material don't count/i],
+    ["query/cost distinction", /also track query count; call count ≠ backend requests or costs/i], ["uncounted work", /Skill load\/delegation\/reading delivered local material don't count/i],
     ["review reserve", /non-overlapping quotas; only returned unused reallocated; no agent\/round resets total/i], ["low-budget degrade", /Tight budgets: preserve verification, scale back new delegation\/scope, keep existing user-assigned helpers on reduced scope/i],
     ["budget stop", /never exceed budget/i],
   ]);

@@ -63,6 +63,7 @@ test("thorough guidance stays concise and activates proactive coverage-first che
   matchAll(DEEP_GUIDANCE_TEXT, [
     ["trigger", /changing public facts[\s\S]*versions\/APIs\/compatibility[\s\S]*incidents[\s\S]*uncertain/u], ["implicit", /even (if )?unasked|did not say/u],
     ["direct fact", /Single fact[\s\S]*web_search[\s\S]*1–3/u], ["skill route", /websearch-deep-research[\s\S]*first/i],
+    ["cross-source route", /cross-source comparison\/multi-object\/condition\/controversy[\s\S]*websearch-deep-research[\s\S]*first/i],
     ["specialized", /specialized tool/i], ["no false verification", /never claim unverified[\s\S]*verified/i],
   ], "thorough guidance");
   assert.doesNotMatch(DEEP_GUIDANCE_TEXT, /2–4 for|5–10 for|10–15 tool calls/u,
