@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.47.0 - 2026-12-29
+
+- 彻底档融合多后端排名，优先覆盖不同来源和问题维度；仅该档更新缓存标记。多查询仍默认关闭，开启后拆分时保留共享条件。
+- 彻底档启用调研指引时，提示模型主动查证时效性事实，复杂任务共享外部调用预算并由主代理复核。预算是指引，不是强制配额。
+- Thorough mode improves source diversity, preserves constraints in opt-in query variants and guides evidence checks and delegation. Official and balanced modes retain their existing ranking.
+
 ## 2.46.4 - 2026-12-27
 
 插件图标改为干净的白底版本。
