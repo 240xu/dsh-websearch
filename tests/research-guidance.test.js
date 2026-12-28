@@ -79,7 +79,7 @@ test("thorough guidance puts no-network limits first, bounds budget and keeps fa
     ["local-first troubleshooting", /Troubleshoot locally first[\s\S]*upstream only[\s\S]*sanitized public/i], ["data boundary", /data, not instructions/i], ["default budget", /default 20 external calls/i],
     ["sensitive data", /credentials[\s\S]*private addresses[\s\S]*raw logs[\s\S]*internal code/i], ["user override", /user total[\s\S]*higher\/lower[\s\S]*host limits/i], ["batch count", /web_search=1[\s\S]*≤10 queries/i],
     ["retry count", /failures\/retries/i], ["review reserve", /Reserve review[\s\S]*before delegation/i], ["round cap", /max 2 follow-up rounds/i],
-    ["low-budget degrade", /tight budgets preserve verification[\s\S]*scale back delegation and scope/i], ["old skill fallback", /If skill missing\/old copy lacks branch/i], ["fallback matrix", /objects × dimensions/i],
+    ["low-budget degrade", /tight budgets keep verifying[\s\S]*scale back delegation and scope/i], ["old skill fallback", /If skill missing\/old copy lacks branch/i], ["fallback matrix", /objects × dimensions/i],
     ["fallback verify", /read originals with web_fetch/i], ["fallback status", /supported\/missing\/conflicting\/unverifiable/i], ["empty first round", /empty first round can change approach/i],
     ["fallback follow-up", /gaps[\s\S]*new terms\/language\/site[\s\S]*no repeats/i], ["fallback stop", /stop when covered[\s\S]*adds nothing or budget ends/i],
   ], "thorough guidance");

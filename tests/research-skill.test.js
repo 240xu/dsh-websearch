@@ -135,7 +135,7 @@ test("coverage-first workflow encodes boundaries, delegation, verification and s
     ["merge and no-agent fallback", /Lead merges\/dedupes, rechecks originals[\s\S]*No agents: same checklist sequentially/is], ["default budget", /Default 20 external search\/read calls per comparison\/complex task/], ["user override", /user total \(higher\/lower, within host limits\) replaces it/],
     ["batch and retry counts", /Batched web_search=1 \(≤10 distinct queries\); web_fetch\/equivalent tool=1 incl\. failures\/retries/],
     ["query/cost distinction", /also track query count; call count ≠ backend requests or costs/i], ["uncounted work", /Skill load\/delegation\/reading delivered local material don't count/i],
-    ["review reserve", /non-overlapping quotas; only returned unused reallocated; no agent\/round resets total/i], ["low-budget degrade", /Tight budgets: preserve verification, scale back new delegation\/scope, keep existing user-assigned helpers on reduced scope/i],
+    ["review reserve", /non-overlapping quotas; only returned unused reallocated; no agent\/round resets total/i], ["low-budget degrade", /Tight budgets: keep verifying, scale back new delegation\/scope, keep existing user-assigned helpers on reduced scope/i],
     ["budget stop", /never exceed budget/i],
   ]);
   const fields = [
