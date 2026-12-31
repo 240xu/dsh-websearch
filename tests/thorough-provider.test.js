@@ -56,6 +56,76 @@ function providerFor(backends, {
 
 const source = (url, title, snippet) => ({ url, title, snippet });
 
+for (const intervention of ["balanced", "thorough", "official"]) {
+  test(`${intervention}: title deduplication respects versions and application routes`, async () => {
+    for (const [a, b] of [
+      ["#/v2/auth", "#/v3/auth"], ["#!/auth", "#!/about"], ["#/login", ""],
+      ["docs/1.24/help", "docs/1.26/help"], ["v1.2.3/help", "v1.3.2/help"],
+      ["v1.2.3-beta.1/help", "v1.2.3-beta.2/help"],
+      ["docs/latest-v20.x/api/test.html", "docs/latest-v22.x/api/test.html"],
+      ["docs/2024a/time", "docs/2024b/time"], ["manual?version=1", "manual?version=2"],
+    ]) {
+      const sources = [source(`https://d.example/${a}`, "Manual"), source(`https://d.example/${b}`, "Manual", "second")];
+      const provider = providerFor({ a: backend("a", async () => ({ sources })) }, { intervention, dedupStrategy: "url+title" });
+      const result = await provider.search({ query: "manual", maxResults: 2 });
+      assert.equal(result.sources.length, 2, `${a}, ${b}`);
+      assert.equal(result.sources.find(s => s.url === sources[0].url).snippet, undefined);
+    }
+    const sources = [source("https://v6.db.example/docs/usage", "Usage"), source("https://v7.db.example/docs/usage", "Usage")];
+    const provider = providerFor({ a: backend("a", async () => ({ sources })) }, { intervention, dedupStrategy: "url+title" });
+    assert.equal((await provider.search({ query: "usage", maxResults: 2 })).sources.length, 2);
+  });
+}
+
+for (const intervention of ["balanced", "thorough"]) {
+  for (const dedupStrategy of ["url", "url+title"]) {
+    test(`${intervention} ${dedupStrategy}: aliases backfill but do not displace an independent chapter`, async () => {
+      const sources = [
+        source("https://www.db.test/docs/16/filters?utm_source=r", "Row filters"),
+        source("http://db.test/docs/16/filters", "Row filters", "mirror detail"),
+        source("https://db.test/docs/16/filters", "Database: Row filters"),
+        source("https://independent.example/usage", "Replication"),
+      ];
+      const provider = providerFor({ a: backend("a", async () => ({ sources })) }, { intervention, dedupStrategy });
+      const search = maxResults => provider.search({ query: "row filters", maxResults });
+      const top = await search(2);
+      assert.equal(top.sources[1].url, sources[3].url);
+      assert.equal(top.truncated, true);
+      const full = await search(4);
+      assert.equal(full.sources.length, 4);
+      assert.equal(full.sources.find(s => s.url === sources[0].url).snippet, undefined);
+      assert.equal(full.truncated, false);
+    });
+  }
+}
+
+test("alias deferral cannot displace a protected document with a distinct title version", async () => {
+  const query = "Orbit 7.2 export API";
+  const unknown = source("http://docs.orbit.example/manual/export", "Export", query);
+  const exact = source("https://docs.orbit.example/manual/export", "Export — Orbit 7.2");
+  const others = Array.from({ length: 6 }, (_, i) => source(`https://other${i}.test/story`, `${query} ${i}`));
+  for (const dedupStrategy of ["url", "url+title"]) {
+    const provider = providerFor({
+      a: backend("a", async () => ({ sources: [unknown, exact, ...others] })),
+      b: backend("b", async () => ({ sources: [unknown, ...others] })),
+    }, { dedupStrategy });
+    const result = await provider.search({ query, maxResults: 3 });
+    assert.equal(result.sources[0].url, unknown.url);
+    assert.ok(result.sources.some(s => s.url === exact.url), dedupStrategy);
+  }
+});
+
+test("official ordering is unchanged; balanced requires non-root, same port, path, parameters and title evidence", async () => {
+  const urls = ["https://db.test/", "https://www.db.test/", "https://db.test/doc?x=1", "http://db.test/doc?x=2",
+    "https://db.test:8080/doc?x=1", "https://db.test/Doc?x=1", "https://www.db.test/doc?x=1", "https://third.test/foo"];
+  for (const intervention of ["official", "balanced"]) {
+    const sources = urls.map((url, i) => source(url, i === 6 && intervention === "balanced" ? "Different" : "Guide"));
+    const provider = providerFor({ a: backend("a", async () => ({ sources })) }, { intervention });
+    const result = await provider.search({ query: "guide", maxResults: 8 });
+    assert.deepEqual(result.sources.map(s => s.url), urls);
+  }
+});
+
 test("thorough ranks per-backend lists instead of a flattened merged list", async () => {
   const shared = source("https://shared.example/page", "alpha beta guide", "alpha beta details");
   const a1 = source("https://a.example/page", "alpha beta guide", "alpha beta details");

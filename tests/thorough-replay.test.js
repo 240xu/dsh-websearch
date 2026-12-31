@@ -420,6 +420,13 @@ test("thorough provider replay keeps planned request counts, including one site 
   };
   for (const c of cases) {
     const outcome = await replayWithThoroughProvider(c);
+    // Check each 2.47.0 score, not just the pre-thorough group means.
+    const metrics = scoreCase(c, outcome.result.sources);
+    const ndcg = { C2: 0.902688816176951, C4: 0.8659203639934981 }[c.id] ?? 1;
+    assert.equal(metrics.coverage, 1, c.id);
+    assert.ok(metrics.ndcg >= ndcg - 1e-12, `${c.id}: nDCG ${metrics.ndcg} below ${ndcg}`);
+    assert.ok(metrics.duplicateShare <= (c.id === "C2" ? 0.5 : 0), `${c.id}: duplicates`);
+    assert.equal(metrics.irrelevantShare, 0, `${c.id}: irrelevant`);
     assert.equal(outcome.requests.length, expectedCalls[c.id], `${c.id}: backend request count`);
     if (c.multiQuery === true && c.id !== "C9") {
       assert.equal(new Set(outcome.requests.map((call) => call.query)).size, 3, `${c.id}: three planned variants`);

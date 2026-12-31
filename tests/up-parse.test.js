@@ -72,6 +72,31 @@ test("parseExaResult: human-readable text blocks → sources", () => {
   assert.equal(got[1].snippet, "One thing");
 });
 
+test("parseExaResult: first useful passage, bounded by field and result", () => {
+  const samples = [
+    ["\n# Guide\n[Home](/) | [Next](/next)\n\n第一句\n第二句\n\n  - unrelated", "第一句\n第二句"],
+    [" plain paragraph\n- footer", "plain paragraph"],
+    ["\n- unindented\n- second", "unindented"],
+    ["\n  * **valid** description\n  * next", "**valid** description"],
+    ["\nGuide\n\nText: fallback\nsecond line", "fallback\nsecond line"],
+    ["\n[Next](https://example.org)\nAuthor: Example", undefined],
+    ["\n\n", undefined],
+    ["\n" + "文".repeat(900), "文".repeat(800)],
+  ];
+  const content = samples.map(([body], i) => ({
+    text: `Title: Guide\r\nURL: https://example.org/${i}\r\nHighlights:${body}`,
+  }));
+  const sources = parseExaResult({ content }, 8);
+  assert.deepEqual(sources.map(s => s.snippet), samples.map(([, expected]) => expected));
+  const joined = content.slice(6).map(c => c.text).join("\r\n\r\n---\r\n\r\n");
+  assert.deepEqual(parseExaResult({ content: joined }, 8), sources.slice(6));
+});
+
+test("parseExaResult: skips plain navigation and standalone headings before prose", () => {
+  const content = "Title: Guide\nURL: https://example.org/chapter\nHighlights:\nHome | Docs | Next\n\n## Overview\n\nActual body.\n\n- Related items";
+  assert.equal(parseExaResult({ content }, 1)[0].snippet, "Actual body.");
+});
+
 test("parseExaResult: accepts the Text single-block form", () => {
   const got = parseExaResult({ content: [{ text: "Title: A\nURL: https://a.example\nText: one paragraph" }] }, 8);
   assert.equal(got.length, 1);

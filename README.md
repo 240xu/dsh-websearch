@@ -39,7 +39,7 @@ To add a language, copy `README.md` to `README.<bcp47-tag>.md` and add one link 
 
 | id | key | endpoint | how it returns | notes |
 |---|---|---|---|---|
-| `exa` | optional `EXA_API_KEY` | `https://mcp.exa.ai/mcp` | streamable-http MCP, tool `web_search_exa { query, numResults, objective? }`, text blocks "Title:/URL:/Published:/Highlights:/Text:"; snippet = first highlight | same origin as opencode; the anonymous tier is rate-limited per egress IP, and a key moves the limit to your account |
+| `exa` | optional `EXA_API_KEY` | `https://mcp.exa.ai/mcp` | streamable-http MCP, tool `web_search_exa { query, numResults, objective? }`; the snippet uses the first useful paragraph or bullet in `Highlights:`, falling back to `Text:` (up to 800 characters) | same origin as opencode; the anonymous tier is rate-limited per egress IP, and a key moves the limit to your account |
 | `parallel` | none | `https://search.parallel.ai/mcp` | streamable-http MCP, tool `web_search { objective, search_queries[], session_id?, model_name? }` returning structured results | keyless; needs `objective` |
 | `ddg` | none | `https://html.duckduckgo.com/html/` | HTML scrape, decode `uddg=` redirect param for the real URL + `result__snippet` | public, no tracking; bot-walled from most egresses in 2026 |
 | `searxng` | none/optional | `https://searx.be/search` (default) | REST JSON `/search?q=`, public instances unlimited | meta-search; public instances now bot-walled, self-host for JSON |
@@ -243,11 +243,11 @@ schema `description` (exposed as `meta.description`).
 | `concurrency` | 6 | simultaneous backends (1–10) |
 | `backendTimeoutMs` | 24000 | per-backend timeout in ms, also the budget for the whole search (multi-query variants share it; must be below the host's `searchTimeoutMs`) |
 | `recency` | any | time filter: day / week / month / year (mapped to each backend's native parameter) |
-| `language` | empty | search language, e.g. `en`, `zh-CN` (SearXNG/Brave/Serper support it) |
+| `language` | empty | SearXNG, Brave and Serper support language tags such as `en` or `zh-CN`. Request filters override this setting. When unset, SearXNG uses `zh` for Han text without kana or Hangul, otherwise `en`. |
 | `safeSearch` | true | safe search (SearXNG/Brave support it) |
 | `includeDomains` | empty | restricts only the OpenAI/Anthropic/Ark native backends (max 20; other backends cannot express it, so merged results may still come from other domains) |
 | `excludeDomains` | empty | excludes these domains (max 20; all three send one list, and include wins) |
-| `dedupStrategy` | url | `url` de-dups by link only; `url+title` also collapses syndicated mirrors whose title token-set Jaccard ≥ 0.9 (in `thorough` the kept page is the representative only, with same-URL field fill; other tiers keep their existing merge) |
+| `dedupStrategy` | url | `url` ignores ordinary anchors and tracking parameters but preserves `#/` and `#!/` routes. `url+title` also merges syndicated stories (title Jaccard ≥ 0.9), keeping distinct routes and version markers separate. |
 | `rerank` | false | reorder by query-term relevance (deterministic; IDF-weighted with stop-word suppression, ties keep merge order; forced off in `official`, forced on in `thorough` where it feeds the coverage-aware ranking) |
 | `resultTelemetry` | true | append one line of backend health telemetry to the results (forced off in `official`) |
 | `resultHeader` | true | show source statistics in the results header (forced off in `official`) |
@@ -407,6 +407,7 @@ per account, so calls queue under that window rather than fail a search.
   swallowed (a broken cache must not break search). The key carries `CACHE_SEMANTICS_VERSION`, so changing result
   semantics bumps it and old entries miss automatically. Clear with
   `rm -rf <home>/cache/websearch/results`.
+- **Partial coverage**: if a required query has no successful response, available results are returned but not cached. A successful combined request covers its included queries. If failures, cooldowns or budget limits leave at most one backend supplying usable links out of two or more available, the cache lasts at most 60 seconds. Shorter settings and freshness windows still apply. Other partial results keep the normal lifetime. Telemetry marks partial results `partial coverage` on fresh searches and cache hits. Empty successes and missing keys alone do not shorten the lifetime. Replacing a key under the same name may require waiting for expiry or clearing the cache.
 - **Breaker**: the classic state machine deliberately omits half-open — expiry of the cooldown means Closed (the next
   real search is the probe), and a failure immediately reopens the window. **Fail-open fallback**: if every candidate
   backend is cooling, all of them are allowed through and the fan-out runs as usual — the breaker can only make a
@@ -447,11 +448,11 @@ greedily prefers useful new facet information using bounded title/snippet token 
 soft signals; it keeps different versions, never inserts irrelevant sites for diversity, lets one relevant site fill
 the top K (K=1 keeps the best main result), and backfills when no valid alternative exists. Unselected valid results keep their base rank for
 truncation decisions. `url+title` in `thorough` keeps only the ranking-preferred representative and fills missing
-fields only between the same canonical URL — a representative page never borrows another URL's snippet or date;
-other tiers keep their existing dedup semantics. Candidate text and token sets are bounded, with no all-pairs
-similarity matrix, vector model or domain-authority scoring. Only the thorough cache key adds a ranking version;
-guidance wording stays out of the cache key, and output fields, `truncated`, safety filters and cache-hit semantics
-are unchanged. `site:` filters pass to backends as written; no unified domain-filter guarantee is added.
+fields only between the same canonical URL — a representative page never borrows another URL's snippet or date.
+
+For focused reference queries, `thorough` checks each backend's first two main-query results. It can reserve one slot in the first three for a matching document without changing the leading result. A matching version outranks an unspecified one; a conflicting version cannot get the reserved slot. Host names are relevance hints, not proof of ownership. `site:` passes to backends as written, not as a guaranteed domain filter. Ranking uses bounded text, no all-pairs similarity matrix and no additional requests.
+
+Before truncation, `balanced` and `thorough` move likely HTTP/HTTPS or `www` copies behind independent pages when the non-root path, port, parameters and chapter title agree. They retain the original links for backfill without transferring snippets between them. `official` skips this reordering.
 
 ### Per-backend matrix (16 backends)
 
@@ -709,6 +710,7 @@ lib/
   index.js                 # name/inject/Config/resolveOptions/apply — settings, provider, fetch provider, routes
   provider.js              # UnifiedSearchProvider — fan-out, abort demotion, dedup, truncate, concurrency, timeout, breaker
   thorough-rank.js         # thorough-only multi-list fusion and coverage-aware top-K shaping
+  document-match.js        # focused reference intent, version and chapter matching
   web-fetch.js             # unified-fetch provider (web_fetch through the egress transport, optional reader fallback)
   settings-api.js          # fenced /api/unified-search/settings bridge for the browser card
   inspect-api.js           # POST /api/unified-search/mcp-inspect: tool list + derived field mapping

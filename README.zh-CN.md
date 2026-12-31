@@ -32,7 +32,7 @@ DSH（[DeepSeek Harness](https://github.com/deepseek-ai/dsh)）原生插件：�
 
 | id | 凭证 | 端点 | 返回方式 | 备注 |
 |---|---|---|---|---|
-| `exa` | 可选 `EXA_API_KEY` | `https://mcp.exa.ai/mcp` | streamable-http MCP，工具 `web_search_exa { query, numResults, objective? }`，文本块「Title:/URL:/Published:/Highlights:/Text:」，摘要取第一个要点 | 与 opencode 同源；匿名层按出口 IP 限流，配 Key 后按账号计 |
+| `exa` | 可选 `EXA_API_KEY` | `https://mcp.exa.ai/mcp` | streamable-http MCP，工具 `web_search_exa { query, numResults, objective? }`；摘要取 `Highlights:` 中首个有效段落或列表项，缺失时回退到 `Text:`，最多 800 字符 | 与 opencode 同源；匿名层按出口 IP 限流，配 Key 后按账号计 |
 | `parallel` | 无 | `https://search.parallel.ai/mcp` | streamable-http MCP，工具 `web_search { objective, search_queries[], session_id?, model_name? }`，返回结构化结果 | 免 Key；需要 `objective` |
 | `ddg` | 无 | `https://html.duckduckgo.com/html/` | HTML 抓取，解码 `uddg=` 跳转参数还原真实 URL，取 `result__snippet` | 无追踪；2026 年多数出口已被反爬拦住 |
 | `searxng` | 无/可选 | `https://searx.be/search`（默认） | REST JSON `/search?q=`，公共实例无额度限制 | 元搜索；公开实例现已全部上反爬，要 JSON 得自建 |
@@ -216,11 +216,11 @@ entry id `dsh-websearch` 作为插件设置行的 key；`unified-search` 是旧�
 | `concurrency` | 6 | 并发后端数（1-10） |
 | `backendTimeoutMs` | 24000 | 单后端超时毫秒，同时是整次搜索总预算（多查询变体共享；必须小于宿主 `searchTimeoutMs`） |
 | `recency` | any | 时间范围过滤：day / week / month / year（映射到各后端原生参数） |
-| `language` | 空 | 搜索语言，如 en、zh-CN（SearXNG/Brave/Serper 支持） |
+| `language` | 空 | SearXNG、Brave 和 Serper 支持 `en`、`zh-CN` 等语言标签，请求参数优先于设置。未指定时，SearXNG 对含汉字且不含假名、韩文的查询使用 `zh`，其余使用 `en`。 |
 | `safeSearch` | true | 安全搜索开关（SearXNG/Brave 支持） |
 | `includeDomains` | 空 | 仅约束 OpenAI/Anthropic/Ark 原生后端（最多 20；其余后端不支持，合并结果仍可能来自其他域名） |
 | `excludeDomains` | 空 | 排除这些域名（最多 20；三者只发一个列表，include 优先） |
-| `dedupStrategy` | url | url 仅按链接去重；url+title 额外合并标题词集 Jaccard ≥ 0.9 的转载镜像（thorough 只保留代表页，且仅在相同规范 URL 之间补字段；其他档位保持原合并语义） |
+| `dedupStrategy` | url | `url` 忽略普通锚点和追踪参数，保留 `#/` 与 `#!/` 路由。`url+title` 额外合并标题词集 Jaccard ≥ 0.9 的转载，保留不同路由与版本标记。 |
 | `rerank` | false | 按查询词相关性重排序（确定性；IDF 加权 + 停用词抑制，并列时保持合并顺序；official 强制关、thorough 强制开并参与覆盖感知排序） |
 | `resultTelemetry` | true | 结果尾部附一行后端健康遥测（official 档强制关） |
 | `resultHeader` | true | 结果头部展示来源统计（official 档强制关） |
@@ -342,6 +342,7 @@ bundle patch 把 `searchProvider` 钉成 `unified`，所以官方的 `deepseek-o
   `DSH_HOME` 时为 `~/.dsh/cache/websearch/results/`），单条目一个 JSON 文件，
   tmp+rename 原子写，上限 200 条按 mtime 最旧淘汰，目录 0700 / 文件 0600，任何 fs 错误都被吞掉（缓存坏了不影响搜索）。
   键带 `CACHE_SEMANTICS_VERSION`，修改结果语义时升版让旧条目自动 miss。清理：`rm -rf <home>/cache/websearch/results`。
+- **部分结果**：任一必要查询没有成功响应时，仍返回已有结果，但不缓存。合并请求成功才算覆盖它包含的查询。原有至少两路可用，因失败、冷却或预算限制只剩至多一路提供有效链接时，最多缓存 60 秒；更短的设置和时效窗口仍优先。其他部分结果沿用正常期限。首次搜索和命中缓存时，遥测都会为部分结果标注 `partial coverage`。单纯的零命中或缺少密钥不缩短期限。补齐同名密钥后，可能需要等待缓存到期或手动清除缓存。
 - **熔断**：经典状态机刻意省略半开态——冷却到期即视为 Closed（下一次真实搜索就是探测），失败则立即重新开窗；
   **fail-open 兜底**：若所有候选后端都在冷却，则全部放行照常扇出——熔断器只会让搜索更快，不会让它更差。
   分类区分 quota/限流（可等待）与 keyless 权限拒绝（等待无用，必须加 Key）。
@@ -373,9 +374,11 @@ SearXNG 仅在 `thorough`/`deepCoverage` 且未开内部多查询时才翻第 2 
 词项重合与同主机重复作为有界软信号降权；保留不同版本，不为凑多样性插入无关页面，允许单个相关站点占满前 K 条
 （K=1 时保留最佳主结果），无有效替代时回填。未选中的有效结果保持基础排名用于判断截断。`thorough` 下
 `url+title` 只保留排序优先的代表页，
-缺失字段只在相同规范 URL 之间补全——代表页绝不借用另一 URL 的摘要或日期；其他档位保持原去重语义。候选文本与
-词集计算有界，不建全量两两相似度矩阵，不使用向量模型或域名权威判定。仅彻底档缓存键追加排序版本；提示文案不进
-缓存键，输出字段、`truncated`、安全过滤和缓存命中语义都不变。`site:` 原样交给后端，不新增统一域名过滤承诺。
+缺失字段只在相同规范 URL 之间补全，代表页不借用另一 URL 的摘要或日期。
+
+明确查找文档时，彻底档检查各后端主查询的前两条结果，可在前三位中为匹配的文档保留一个位置，不改变首选。优先匹配指定版本，版本未知可候补，明确冲突不保护。主机名只提供相关性线索，不能证明网站归属。`site:` 原样交给后端，不保证统一过滤域名。排序限制候选文本长度，不构建全量相似度矩阵，也不额外联网。
+
+截断前，均衡档和彻底档把疑似仅协议或 `www` 不同的同章链接排在独立页面之后，前提是非根路径、端口、参数和章节标题一致。结果不足时仍用原链接回填，不在这些链接之间借用摘要。官方档不做这一步重排。
 
 ### 每后端矩阵（16 个后端）
 
@@ -631,6 +634,7 @@ lib/
   index.js  # name/inject/Config/resolveOptions/apply——设置、provider、fetch provider、路由
   provider.js  # UnifiedSearchProvider——扇出、abort 降级、去重、截断、并发、超时、熔断
   thorough-rank.js  # 仅彻底档的多榜融合与覆盖感知前 K 条选择
+  document-match.js # 文档意图、版本与章节匹配
   web-fetch.js  # unified-fetch provider（web_fetch 走出网通道，可选 reader 兜底）
   settings-api.js  # 带围栏的 /api/unified-search/settings 桥（给浏览器卡片用）
   inspect-api.js  # POST /api/unified-search/mcp-inspect：工具列表 + 推导字段映射

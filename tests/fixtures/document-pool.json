@@ -1,0 +1,658 @@
+[
+  {
+    "id": "P1",
+    "query": "Python 3.11 tomllib 读取二进制文件",
+    "batches": [
+      {
+        "id": "exa",
+        "sources": [
+          {
+            "url": "https://docs.python.org/release/3.11.0/library/tomllib.html",
+            "title": "tomllib — Parse TOML files — Python 3.11.0 documentation",
+            "publishedAt": "2022-10-24T00:00:00.000Z"
+          },
+          {
+            "url": "https://realpython.com/python311-tomllib/",
+            "title": "Python 3.11 Preview: TOML and tomllib – Real Python",
+            "publishedAt": "2022-07-04T14:00:00.000Z"
+          },
+          {
+            "url": "https://docs.python.org/3/library/tomllib.html",
+            "title": "tomllib — Parse TOML files — Python 3.15.3 documentation",
+            "publishedAt": "2026-12-30T00:00:00.000Z"
+          },
+          {
+            "url": "https://peps.python.org/pep-0680/",
+            "title": "PEP 680 – tomllib: Support for Parsing TOML in the Standard Library | peps.python.org",
+            "publishedAt": "2022-01-01T00:00:00.000Z"
+          },
+          {
+            "url": "https://github.com/hukkin/tomli/blob/master/README.md",
+            "title": "README.md",
+            "publishedAt": "N/A"
+          },
+          {
+            "url": "https://labex.io/pythoncheatsheet/zh/modules/tomllib-module",
+            "title": "Python Tomllib 模块",
+            "publishedAt": "N/A"
+          },
+          {
+            "url": "https://blog.sentry.io/python-3-11-release-top-5-things-to-know/",
+            "title": "Python 3.11 Release - Top 5 Things to Know | Sentry Blog",
+            "snippet": "`load()`: load bytes from file",
+            "publishedAt": "2022-11-08T00:00:00.000Z"
+          },
+          {
+            "url": "https://jiangmiemie.com/docs/Python%E6%A0%87%E5%87%86%E5%BA%93/%E6%8C%89%E9%9C%80%E6%9F%A5%E9%98%85/tomllib/",
+            "title": "tomllib | jiangmiemie",
+            "publishedAt": "N/A"
+          },
+          {
+            "url": "https://pyguides.dev/reference/modules/tomllib-module/",
+            "title": "tomllib module | PyGuides",
+            "publishedAt": "N/A"
+          },
+          {
+            "url": "https://programming-books.arslexis.io/essential/python/reading-toml-config-files-with-tomllib-avq83z",
+            "title": "Data Serialization / Reading TOML config files with tomllib / Essential Python",
+            "publishedAt": "N/A"
+          },
+          {
+            "url": "https://juejin.cn/post/7159854473576677383",
+            "title": "Python 3.11 你应该试试的超酷特性：五、对TOML格式配置文件的支持Python 3.11 你应该试试的超酷特 - 掘金",
+            "publishedAt": "2022-10-29T08:53:01.000Z"
+          },
+          {
+            "url": "https://www.andy-pearce.com/blog/posts/2023/Jan/whats-new-in-python-311-new-and-improved-modules/",
+            "title": "What’s New in Python 3.11 - New and Improved Modules",
+            "snippet": "`load()` takes a binary file object and parses from it.",
+            "publishedAt": "2023-01-17T20:30:00.000Z"
+          }
+        ]
+      },
+      {
+        "id": "parallel",
+        "sources": [
+          {
+            "url": "https://docs.python.org/3.11/library/tomllib.html?highlight=toml",
+            "title": "tomllib — Parse TOML files — Python 3.11.18 documentation",
+            "snippet": "* `tomllib` — Parse TOML files\n* |\n* Theme Auto Light Dark |\n\n# [`tomllib`](#module-tomllib) — Parse TOML files [¶](#module-tomllib)\n\nNew in version 3.11.\n\n**Source code:** [Lib/tomllib](https://github.com/python/cpython/tree/3.11/Lib/tomll…"
+          },
+          {
+            "url": "https://docs.python.org/zh-cn/3.11/library/tomllib.html",
+            "title": "tomllib --- 解析 TOML 文件 — Python 3.11.18 文档",
+            "snippet": "# [`tomllib`](#module-tomllib) --- 解析 TOML 文件 [¶](#module-tomllib)\n\n在 3.11 版本加入.\n\n**源代码：** [Lib/tomllib](https://github.com/python/cpython/tree/3.11/Lib/tomllib)\n\n* * *\n\n这个模块提供了一个解析 TOML （Tom's Obvious Minimal Language, [https://toml.io](ht…"
+          },
+          {
+            "url": "https://www.freecodecamp.org/news/how-to-work-with-toml-files-in-python",
+            "title": "How to Work with TOML Files in Python - freeCodeCamp.org",
+            "snippet": "Since Python 3.11, the standard library includes the [tomllib](https://docs.python.org/3/library/tomllib.html) module for reading and parsing TOML files. TOML offers several advantages over other configuration formats. It supports complex d…",
+            "publishedAt": "2025-10-24"
+          },
+          {
+            "url": "https://mojoauth.com/dev-guides/parse-and-generate-toml-with-python",
+            "title": "Python Parse TOML: Read and Write TOML Files | MojoAuth Dev Guides",
+            "snippet": "## How to parse a TOML file in Python with tomllib\n\n`tomllib` has been in the standard library since Python 3.11 (PEP 680), so there is nothing to install. Save the example above as `config.toml` and run:\n\n```python\nimport tomllib\n\nwith ope…",
+            "publishedAt": "2026-09-28"
+          },
+          {
+            "url": "https://www.pythonforbeginners.com/basics/working-with-toml-files-in-python",
+            "title": "Working With TOML Files in Python - PythonForBeginners.com",
+            "snippet": "# Working With TOML Files in Python\n\nAuthor: [Aditya Raj](https://pythonforbeginners.com/author/aditya)  \n Last Updated: December 19, 2026\n\nTo read a TOML file in Python, use `tomllib` , the standard-library module added in Python 3.11: ope…",
+            "publishedAt": "2023-05-03"
+          },
+          {
+            "url": "https://compile7.org/parse-and-generate-formats/how-to-parse-and-generate-toml-in-python",
+            "title": "How to Parse and Generate TOML in Python · Compile7",
+            "snippet": "# How to Parse and Generate TOML in Python\n\nParse TOML in Python with the built-in tomllib (3.11+), write it with tomli-w, and edit files while keeping comments with tomlkit. Errors and dates.\n\nIntermediate · 3 min read By [Compile7](https:…",
+            "publishedAt": "2025-09-21"
+          },
+          {
+            "url": "https://mojoauth.com/dev-guides/serialize-and-deserialize-toml-with-python",
+            "title": "Python TOML: Read and Write TOML Files | MojoAuth Dev Guides",
+            "snippet": "## How to read a TOML file in Python\n\n`tomllib` became part of the standard library in Python 3.11 (PEP 680) and parses TOML 1.0.0. The examples read this `config.toml`:\n\n```toml\ntitle = \"My App\"\ndebug = false\n\n[database]\nserver = \"192.0.2.…",
+            "publishedAt": "2026-09-28"
+          },
+          {
+            "url": "https://til.simonwillison.net/python/toml",
+            "title": "TOML in Python | Simon Willison’s TILs",
+            "snippet": "## [](#toml-in-python) TOML in Python\n\nPython 3.11 added TOML parsing support in the standard library, in the [tomllib](https://docs.python.org/3/library/tomllib.html) package in the standard library:\n\n```\nimport tomllib\n\nwith open(\"pyproje…"
+          },
+          {
+            "url": "https://blog.jiteshprakash.com.np/blog/python-tomllib-explained",
+            "title": "Python tomllib Explained: Read TOML Config Files",
+            "snippet": "## What tomllib does\n\nTOML is a plain-text configuration format. The `tomllib` module reads it and returns Python data. According to the documentation, it was added in Python 3.11, it parses TOML, and it does not support writing TOML. For w…",
+            "publishedAt": "2026-11-26"
+          },
+          {
+            "url": "https://cmdmemo.com/python/configuration-tomllib-and-configparser",
+            "title": "Python Configuration with tomllib and configparser | CmdMemo",
+            "snippet": "Configuration is an input boundary, not an untyped global dictionary. Use tomllib when you want the well-defined TOML 1.0 format and native scalar types, or configparser when compatibility with INI-style files matters. Parse bounded input, …",
+            "publishedAt": "2026-08-12"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P2",
+    "query": "PostgreSQL 15 MERGE 语法 WHEN MATCHED",
+    "batches": [
+      {
+        "id": "exa",
+        "sources": [
+          {
+            "url": "http://postgres.cn/docs/15/sql-merge.html",
+            "title": "MERGE",
+            "publishedAt": "N/A"
+          },
+          {
+            "url": "https://docs.postgresql.tw/15/reference/sql-commands/merge",
+            "title": "MERGE | 15 | PostgreSQL 正體中文使用手冊",
+            "publishedAt": "2026-09-06T12:28:20.000Z"
+          },
+          {
+            "url": "https://github.com/postgres-cn/pgdoc-cn/blob/master/docs/15/ref/merge.sgml",
+            "title": "docs/15/ref/merge.sgml",
+            "publishedAt": "N/A"
+          },
+          {
+            "url": "https://www.crunchydata.com/blog/a-look-at-postgres-15-merge-command-with-examples",
+            "title": "A Look at Postgres 15: MERGE Command with Examples | Crunchy Data Blog",
+            "publishedAt": "2022-10-14T00:00:00.000Z"
+          },
+          {
+            "url": "https://www.postgresql.jp/document/15/html/sql-merge.html",
+            "title": "MERGE",
+            "publishedAt": "N/A"
+          },
+          {
+            "url": "https://pg.center/docs/15/sql-merge.html",
+            "title": "MERGE — PostgreSQL 15 | PG.CENTER",
+            "publishedAt": "N/A"
+          },
+          {
+            "url": "https://doc.postgresql.fr/15/sql-merge.html",
+            "title": "MERGE",
+            "publishedAt": "N/A"
+          },
+          {
+            "url": "https://pgsql.cc/wiki/sql/merge/",
+            "title": "MERGE · SQL 命令 · PostgreSQL",
+            "publishedAt": "N/A"
+          },
+          {
+            "url": "https://access.crunchydata.com/documentation/postgresql15/latest/sql-merge.html",
+            "title": "PostgreSQL: The World's Most Advanced Open Source Relational Database",
+            "publishedAt": "N/A"
+          },
+          {
+            "url": "https://www.modb.pro/db/406663",
+            "title": "[译文] PostgreSQL 15 新特性 – MERGE 语句 - 墨天轮",
+            "publishedAt": "2022-05-24T00:00:00.000Z"
+          },
+          {
+            "url": "https://github.com/postgres/postgres/blob/207cb2ab/doc/src/sgml/ref/merge.sgml",
+            "title": "doc/src/sgml/ref/merge.sgml",
+            "publishedAt": "N/A"
+          },
+          {
+            "url": "https://blog.itpub.net/70041375/viewspace-3033159/",
+            "title": "PostgreSQL及其它几种数据库中的merge into操作_ITPUB博客",
+            "publishedAt": "2023-04-29T22:00:00.000Z"
+          }
+        ]
+      },
+      {
+        "id": "parallel",
+        "sources": [
+          {
+            "url": "https://www.postgresql.org/docs/15/sql-merge.html",
+            "title": "PostgreSQL: Documentation: 15: MERGE",
+            "snippet": "## Synopsis\n\n```\n[ WITH _`with_query`_ [, ...] ]\nMERGE INTO [ ONLY ] _`target_table_name`_ [ * ] [ [ AS ] _`target_alias`_ ]\n    USING _`data_source`_ ON _`join_condition`_ \n    _`when_clause`_ [...]\n\n where  _`data_source`_  is: \n\n    { [ …",
+            "publishedAt": "2026-11-12"
+          },
+          {
+            "url": "https://github.com/postgres/postgres/blob/master/doc/src/sgml/ref/merge.sgml",
+            "title": "postgres/postgres/doc/src/sgml/ref/merge.sgml",
+            "snippet": "```\n    { WHEN MATCHED [ AND <replaceable class=\"parameter\">condition</replaceable> ] THEN { <replaceable class=\"parameter\">merge_update</replaceable> | <replaceable class=\"parameter\">merge_delete</replaceable> | DO NOTHING } |\n      WHEN N…"
+          },
+          {
+            "url": "https://dev.classmethod.jp/articles/postgresql15-suppoerts-merge-syntax-upsert",
+            "title": "PostgreSQL 15にMERGE文UPSERTがやってくる | DevelopersIO",
+            "snippet": "次期リリースの PostgreSQL 15 からは、 `MERGE` 文による `UPSERT` にも対応します。\n\n```\nMERGE INTO target AS t\nUSING (VALUES (123, 10)) AS i(tid, balance)\nON t.tid = i.tid\nWHEN MATCHED THEN\n    UPDATE SET balance = i.balance\nWHEN NOT MATCHED THEN\n    INSERT (tid, b…",
+            "publishedAt": "2022-06-21"
+          },
+          {
+            "url": "https://techreport.ngo/databases/postgresql-15-using-merge-in-sql",
+            "title": "PostgreSQL 15: Using MERGE in SQL | Tech Report",
+            "snippet": "CREATE TABLE\n\ndb15=# INSERT INTO t_test (val)\n\nSELECT x \\* 10 FROM generate_series(1, 10) AS x;\n\nINSERT 0 10\n\ndb15=# SELECT \\* FROM t_test;\n\nid | val\n\n---+-----\n\n1  | 10\n\n2  | 20\n\n3  | 30\n\n4  | 40\n\n5  | 50\n\n6  | 60\n\n7  | 70\n\n8  | 80\n\n9  | 9…",
+            "publishedAt": "2022-05-03"
+          },
+          {
+            "url": "https://aws.amazon.com/blogs/database/impactful-features-in-postgresql-15",
+            "title": "Impactful features in PostgreSQL 15 | AWS Database Blog",
+            "snippet": "### Usage of the `MERGE` command\n\nThe basic syntax for the `MERGE` command is as follows:\n\n```sql\nMERGE INTO target_table USING source_table ON join_condition\nWHEN MATCHED THEN UPDATE SET column1=value1, column2=value2, ...\nWHEN NOT MATCHED…",
+            "publishedAt": "2023-10-30"
+          },
+          {
+            "url": "https://www.cybertec-postgresql.com/en/postgresql-15-using-merge-in-sql",
+            "title": "PostgreSQL 15: Using MERGE in SQL",
+            "snippet": "## Using MERGE in PostgreSQL 15\n\nLet's try to run `MERGE` on our data set and see what happens. Here's an example of a simple query:\n\nPgSQL\n\ndb15=# MERGE INTO t\\_test USING (SELECT x, random() \\* 1000 AS z FROM generate\\_series(1, 16, 2) AS…"
+          },
+          {
+            "url": "https://www.postgresql.org/about/news/postgresql-15-released-2526",
+            "title": "PostgreSQL: PostgreSQL 15 Released!",
+            "snippet": "### Expressive Developer Features\n\nPostgreSQL 15 includes the SQL standard [`MERGE`](https://postgresql.org/docs/15/sql-merge.html) command. `MERGE` lets you write conditional SQL statements that can include `INSERT` , `UPDATE` , and `DELET…",
+            "publishedAt": "2022-10-13"
+          },
+          {
+            "url": "https://wiki.postgresql.org/wiki/MergeTestExamples",
+            "title": "MergeTestExamples - PostgreSQL wiki",
+            "snippet": "# Simple use of MERGE\n\n## The first example\n\nWe can use a MERGE command to add the items we bought today into the Stock table.\n\n```\nBEGIN;\n\nMERGE INTO Stock USING Buy ON Stock.item_id = Buy.item_id\n WHEN MATCHED THEN UPDATE SET balance = ba…"
+          },
+          {
+            "url": "https://www.crunchydata.com/blog/a-look-at-postgres-15-merge-command-with-examples",
+            "title": "A Look at Postgres 15: MERGE Command with Examples | Crunchy Data Blog",
+            "snippet": "## [About MERGE](#about-merge)\n\nLet's look at the synopsis in the documentation:\n\n```\n[[ WITH with_query [, ...] ]\nMERGE INTO target_table_name [ [ AS ] target_alias ]\nUSING data_source ON join_condition\nwhen_clause [...]\n\nwhere data_source…"
+          },
+          {
+            "url": "https://www.baeldung.com/sql/postgresql-upsert-merge-insert",
+            "title": "How to UPSERT (MERGE, INSERT … ON DUPLICATE UPDATE) in PostgreSQL? Baeldung on SQL",
+            "snippet": "So, we can see how the MERGE statement works with the query:\n\n```sql\n> MERGE INTO Student AS s\r\nUSING (VALUES\r\n    (1717, 'Param Mohan', 1023456545, CAST('2002-05-15' AS DATE), CAST('2021-01-15' AS DATE), CAST('2025-06-15' AS DATE), 3.50),\r…",
+            "publishedAt": "2025-02-26"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P3",
+    "query": "Node.js 20 test runner mock timers",
+    "batches": [
+      {
+        "id": "parallel",
+        "sources": [
+          {
+            "url": "https://nodejs.org/en/blog/release/v20.4.0",
+            "title": "Node.js — Node.js 20.4.0 (Current)",
+            "snippet": "\n# Node.js 20.4.0 (Current)\n\n[RG](https://github.com/RafaelGSS)\n\nRafael Gonzaga\n\nNode.js 20.4.0 (Current)\n\n### [Notable Changes](#notable-changes)\n\n#### [Mock Timers](#mock-timers)\n\nThe new feature allows developers to write more reliable a…"
+          },
+          {
+            "url": "http://nodejs.org/docs/latest-iron/api/test.html",
+            "title": "Test runner | Node.js v20.20.2 Documentation",
+            "snippet": "#### Timers [\\#](#timers)\n\nMocking timers is a technique commonly used in software testing to simulate and\ncontrol the behavior of timers, such as `setInterval` and `setTimeout` ,\nwithout actually waiting for the specified time intervals.\n\n…"
+          },
+          {
+            "url": "https://nodejs.org/en/blog/announcements/v20-release-announce",
+            "title": "Node.js — Node.js 20 is now available!",
+            "snippet": "### [Stable Test Runner](#stable-test-runner)\n\nThe recent update to Node.js, version 20, includes an important change to the test_runner module. The module has been marked as stable after a recent update.\nThe stable test runner includes the…"
+          },
+          {
+            "url": "https://codewithhugo.com/node-test-mock-date-and-timers",
+            "title": "Mocking/stubbing the Date and timers (setTimeout) in Node.js tests with built-in `node:test` MockTimers · Code with Hugo",
+            "snippet": "Table of Contents\n\n* [Date mocking](#date-mocking)\n* [Timer mocking setTimeout, setInterval](#timer-mocking-settimeout-setinterval)\n\nThe MockTimers API is available as part the the `node:test` built-in module since Node 20.4.0 (for mocking …",
+            "publishedAt": "2024-02-26"
+          },
+          {
+            "url": "https://beta.docs.nodejs.org/test/MockTimers",
+            "title": "MockTimers | Node.js 26.14.0 Documentation",
+            "snippet": "```\n`timers . enable ( enableOptions ? ) :  void`\n```\n\nEnables timer mocking for the specified timers.\n\n...\n\nAn optional array containing the timers to mock.\nThe currently supported timer values are `'setInterval'` , `'setTimeout'` , `'setI…"
+          },
+          {
+            "url": "https://jestjs.io/docs/timer-mocks",
+            "title": "Timer Mocks · Jest",
+            "snippet": "info\n\nAlso see [Fake Timers API](https://jestjs.io/docs/jest-object#fake-timers) documentation.\n\n## Enable Fake Timers [​](#enable-fake-timers)\n\nIn the following example we enable fake timers by calling `jest.useFakeTimers()` . This is repl…"
+          },
+          {
+            "url": "https://nodejs.org/learn/test-runner/mocking",
+            "title": "Mocking in tests | Node.js Learn",
+            "snippet": "### [Time](#time)\n\nLike Doctor Strange, you too can control time. You would usually do this just for convenience to avoid artificially protracted test runs (do you really want to wait 3 minutes for that `setTimeout()` to trigger?). You may …"
+          },
+          {
+            "url": "https://docs.redhat.com/en/documentation/red_hat_build_of_node.js/20/html/release_notes_for_node.js_20/features-nodejs",
+            "title": "Chapter 2. Features | Release Notes for Node.js 20 | Red Hat build of Node.js | 20 | Red Hat Documentation",
+            "snippet": "### [2\\.3.4. Mock Timers](#mock_timers) Copy link\n\nRed Hat build of Node.js 20 introduces an experimental Mock Timers feature that enables developers to write more predictable and reliable tests for functionality that relies on timers. Time…"
+          },
+          {
+            "url": "https://sanderyaz.com/en/blog/nodejs-built-in-test-runner",
+            "title": "Testing Node.js APIs with the Built-in node:test Runner",
+            "snippet": "## Mocks without a library\n\nThe `mock` object covers functions, methods and timers.\n\n```js\nimport { it } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { notifier } from '../src/notifier.js';\nimport { finishRun } from '..…"
+          },
+          {
+            "url": "https://nodejs.org/en/learn/test-runner/using-test-runner",
+            "title": "Node.js — Using Node.js's test runner",
+            "snippet": "Then for each setup, create a dedicated `setup` file (ensuring the base `setup.mjs` file is imported within each). There are a number of reasons to isolate the setups, but the most obvious reason is [YAGNI](https://en.wikipedia.org/wiki/You…"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P4",
+    "query": "npm 10 npm ci lockfile flags",
+    "batches": [
+      {
+        "id": "parallel",
+        "sources": [
+          {
+            "url": "https://docs.npmjs.com/cli/v10/commands/npm-ci",
+            "title": "npm-ci | npm Docs",
+            "snippet": "## [Description](#description)\n\nThis command is similar to [`npm install`](https://docs.npmjs.com/cli/v10/commands/npm-install) , except it's meant to be used in automated environments such as test platforms, continuous integration, and dep…"
+          },
+          {
+            "url": "https://github.com/npm/cli/blob/latest/lib/commands/ci.js",
+            "title": "npm/cli/lib/commands/ci.js",
+            "snippet": "```javascript\n    // npm ci is always strict about patches; the relax flags are not accepted\n    for (const flag of ['allow-unused-patches', 'ignore-patch-failures']) {\n      if (this.npm.config.find(flag) === 'cli') {\n        throw Object.…"
+          },
+          {
+            "url": "https://www.osbbd.com/explainers/npm-ci-vs-npm-install",
+            "title": "npm ci vs npm install: Differences, Tested on npm 10 - osbbd.com",
+            "snippet": "**Use `npm ci` in CI and deployments and `npm install` on your own machine.** `npm ci` installs exactly what `package-lock.json` records and stops with an error if `package.json` disagrees with it. `npm install` reconciles the two and may r…",
+            "publishedAt": "2026-11-27"
+          },
+          {
+            "url": "https://latchkey.dev/learn/failures/npm-ci-lockfile-out-of-sync",
+            "title": "npm ci: package-lock out of sync in GitHub Actions",
+            "snippet": "## Versions and flags change what a clean install accepts\n\nnpm records a `lockfileVersion` in the file, and the majors do not agree on what a complete tree looks like. A lockfile written by npm 6 carries version 1, npm 7 and 8 write version…",
+            "publishedAt": "2026-09-20"
+          },
+          {
+            "url": "https://github.com/sadermine/obsidian-liftoff/issues/13",
+            "title": "Make package-lock.json always written by npm 10, so npm ci keeps working · Issue #13 · sadermine/obsidian-liftoff · GitHub",
+            "snippet": "On that rewritten lock, `npm ci` with npm 10 fails with `Missing: @types/node@<version> from lock file` , the defect [\\#8](https://github.com/sadermine/obsidian-liftoff/issues/8) fixed. CI and `tests/lockfile.test.ts` both run npm 11, so ne…",
+            "publishedAt": "2026-12-17"
+          },
+          {
+            "url": "https://webtamine.com/articles/npm-ci-vs-npm-install",
+            "title": "npm ci vs npm install: Lockfile Rules for CI and Docker",
+            "snippet": "## Settings that must match\n\n* Flags used to create the lockfile, such as `--legacy-peer-deps` or `--install-links` , must be passed to `npm ci` as well. The documentation suggests committing them in a project `.npmrc` .\n* `--omit=dev` skip…",
+            "publishedAt": "2026-12-18"
+          },
+          {
+            "url": "https://dekinai.dev/npm/ci-lockfile-out-of-sync",
+            "title": "npm ci が package-lock.json と不一致で失敗する | できない.dev",
+            "snippet": "[本文へスキップ](#main-content)\n\n# npm ci が package-lock. json と不一致で失敗する\n\nnpm ci は package.json と package-lock.json が完全に一致していることを前提とし、ズレると EUSAGE エラーで即停止する。  \n手元で npm install を実行して lockfile を更新し commit するのが正攻法。\n\n公開: 2026-06-11 ／ 更新: 2026-10-20\n\n症状…",
+            "publishedAt": "2026-06-11"
+          },
+          {
+            "url": "https://aitamer.news/posts/npm-ci-installs-exactly-what-the-lockfile-says-or-fails",
+            "title": "npm ci installs exactly what the lockfile says, or fails · AI Tamer",
+            "snippet": "## Two configuration traps\n\n**Tree-shaping flags must match.** The docs warn that if you created the lockfile with flags that affect the shape of the dependency tree, such as `--legacy-peer-deps` or `--install-links` , “you must provide the…",
+            "publishedAt": "2026-10-12"
+          },
+          {
+            "url": "https://www.ryuslog.com/blog/npm-ci-package-lock-out-of-sync-fix",
+            "title": "npm ci lock file out of sync: what to fix and where",
+            "snippet": "The fix, applied in the right place:\n\n1. Run `npm install` with the same npm major, registry configuration and OS/CPU family as the CI runner, then commit the regenerated lock.\n2. Never patch the lock by hand, and never run `npm install` in…",
+            "publishedAt": "2026-11-20"
+          },
+          {
+            "url": "https://benjamincrozat.com/npm-ci",
+            "title": "npm ci: what it does and when to use it - Benjamin Crozat",
+            "snippet": "## Keep lockfile creation flags consistent\n\nIf `package-lock.json` was created with a flag that changes dependency resolution, `npm ci` needs the same setting. npm’s current documentation calls out flags such as `--legacy-peer-deps` and `--…",
+            "publishedAt": "2025-07-19"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P5",
+    "query": "Vue 3 计算属性 缓存 官方文档",
+    "batches": [
+      {
+        "id": "parallel",
+        "sources": [
+          {
+            "url": "https://cn.vuejs.org/guide/essentials/computed",
+            "title": "计算属性 | Vue.js",
+            "snippet": "template\n\n```\n< p >Has published books:</ p > < span >{{ author.books.length > 0 ? 'Yes' : 'No' }}</ span >\n```\n\n这里的模板看起来有些复杂。我们必须认真看好一会儿才能明白它的计算依赖于 `author.books` 。更重要的是，如果在模板中需要不止一次这样的计算，我们可不想将这样的代码在模板里重复好多遍。\n\n因此我们推荐使用 **计算属性** 来描述依赖响应式状态…"
+          },
+          {
+            "url": "https://cn.vuejs.org/guide/best-practices/performance",
+            "title": "性能优化 | Vue.js",
+            "snippet": "### `v-memo` [​](#v-memo)\n\n`v-memo` 是一个内置指令，可以用来有条件地跳过某些大型子树或者 `v-for` 列表的更新。查看它的 [API 参考手册](https://cn.vuejs.org/api/built-in-directives.html#v-memo) 可以了解更多细节。\n\n### 计算属性稳定性 [​](#computed-stability)\n\n在 Vue 3.4 及更高版本中，计算属性仅在其计算值较前一个值发生更改时才会触…"
+          },
+          {
+            "url": "https://www.w3cschool.cn/article/97747940.html?headopt=&pf=&tpl=",
+            "title": "vue 计算属性缓存怎么用？附 computed 缓存原理＋3 个使用要点 | w3cschool笔记",
+            "snippet": "[](https://m.w3cschool.cn/) [课程](https://w3cschool.cn/learn) [教程](https://m.w3cschool.cn/tutorial) [VIP](https://w3cschool.cn/vip?fcode=learn)\n\n# vue 计算属性缓存怎么用？附 computed 缓存原理＋3 个使用要点\n\n编程狮（w3cschool.cn） 2026-08-31 18:11:35 浏览数 (1444)\n\n反馈\n\n*…",
+            "publishedAt": "2026-08-31"
+          },
+          {
+            "url": "https://cloud.tencent.com/developer/article/2469496",
+            "title": "深入浅出 Vue3 计算属性：让代码更优雅-腾讯云开发者社区-腾讯云",
+            "snippet": "#### **计算属性缓存和方法**\n\n将同样的函数定义为一个方法而不是计算属性，两种方式在结果上确实是完全相同的，不同之处在于计算属性会基于其响应式依赖进行缓存\n\n一个计算属性仅会在其响应式依赖更新时才会重新计算。而方法调用总是会在重渲染发生时再次执行函数\n\n#### **可写计算属性**\n\n可写计算属性（Writable Computed Properties）是一种特殊的计算属性，它不仅可以计算值，还可以通过设置值来更新相关的响应式状态。这是的可写计算属性非常适合用于处…",
+            "publishedAt": "2024-11-22"
+          },
+          {
+            "url": "https://developer.aliyun.com/article/978995",
+            "title": "Vue3+TS系统学习四 - Vue3开发基础语法（二）-阿里云开发者社区",
+            "snippet": "* 注意：计算属性看起来像是一个函数，但是我们在使用的时候不需要加()，这个后面讲setter和getter时会讲到；\n* 我们会发现无论是直观上，还是效果上计算属性都是更好的选择；\n* 并且计算属性是有缓存的；\n\n...\n\n* 我们会发现methods在多次使用时，会调用多次；\n* 而计算属性虽然使用了三次，但是计算的过程只调用了一次；\n\nimage.png\n\n计算属性和methods对比\n\n这是什么原因呢？\n\n* 这是因为计算属性会基于它们的依赖关系进行缓存；\n* 在数据…",
+            "publishedAt": "2022-06-27"
+          },
+          {
+            "url": "https://juejin.cn/post/7128721189366661150",
+            "title": "【拆解Vue3】计算属性是如何实现的？计算属性 Vue3的官方文档中，对于计算属性有这样的描述： 对于任何包含响应式数据 - 掘金",
+            "snippet": "从上面的描述可以明确计算属性的需求， **计算属性计算的是响应式数据（满足描述1），且计算结果应当被缓存（满足描述2）** 。让我们一个一个来实现，先使用 `computed` 创建一个计算属性。\n\n```\nfunction effect ( fn ) {  // 副作用函数 const effectFn  = ( ) => {\n     cleanup (effectFn)\n    activeEffect = effectFn\n    effectStack. push …",
+            "publishedAt": "2022-08-06"
+          },
+          {
+            "url": "https://vitejs.cn/news/2026-10-01-vue-computed-what-it-caches-and-when-it-reruns",
+            "title": "Vue computed() 缓存与重算机制解析 | Vue 生态圈中文导航站",
+            "snippet": "## 两个独立事件：失效与重算 [​](#两个独立事件-失效与重算)\n\n理解 `computed()` 的关键，是把它拆成两个不同的事件：\n\n* **失效（Invalidation）** ：在被追踪的依赖被写入的瞬间同步发生，代价极低。Vue 只是把该 computed 标记为脏（在 3.5 中，若无人订阅，甚至不会收到通知，而是在下次读取时对比依赖的版本计数器）。此时不会发生任何重算。\n* **重算（Recomputation）** ：惰性发生，仅在脏标记被设置后的下一次 …",
+            "publishedAt": "2026-10-01"
+          },
+          {
+            "url": "https://developer.aliyun.com/article/1477318",
+            "title": "Vue3计算属性computed与监听属性watch用法详解与对比-开发者社区-阿里云",
+            "snippet": "# 「Vue3系列」Vue3 计算属性（computed）、监听属性（watch）\n\n2024-04-08 2229\n\n版权\n\n**简介：** 在 Vue 3 中，计算属性（Computed Properties）是一种强大的功能，它允许你声明一个依赖于其他响应式数据属性的属性，并且这个属性的值会根据其依赖的数据的变化而自动更新。计算属性是基于它们的依赖关系进行缓存的，只有在它的相关依赖发生改变时才会重新求值。\n\n# 一、Vue3 计算属性（computed）\n\n在 Vue …",
+            "publishedAt": "2024-04-08"
+          },
+          {
+            "url": "https://hellogitlab.com/frontend/vue/computed_watch",
+            "title": "计算属性与侦听器",
+            "snippet": "可以看到，多次使用计算属性反转消息时，计算属性只执行了一次函数；而使用方法反转消息时，每次都会重新执行一次方法函数，存在重复计算。\n\n当我们在控制台将消息重新赋值时，也可以看到计算属性只执行了一次，而通过方法反转消息则执行了三次。\n\n两种方式的最终结果确实是完全相同的。然而，不同的是 **计算属性是基于它们的响应式依赖进行缓存的** 。只在相关响应式依赖发生改变时它们才会重新求值。这就意味着只要 `message` 还没有发生改变，多次访问 `reversedMessage`…",
+            "publishedAt": "2024-02-04"
+          },
+          {
+            "url": "https://012-cn.vuejs.org/guide/computed.html",
+            "title": "计算属性 - vue.js",
+            "snippet": "### 计算属性缓存\n\n在 0.12.8 之前，计算属性仅仅体现为一个取值的行为 —— 每次你访问它的时候，getter 都会重新求值。在 0.12.8 中对此做了改进 —— 计算属性的值会被缓存，只有在其某个反应依赖改变才会重新计算。\n\n设想我们有一个开销很大的计算属性 A，它需要循环一个大数组并且完成很多运算。并且我们还有一个依赖 A 的计算属性。如果没有缓存，我们对 A 的 getter 不必要的过度调用就会导致潜在的性能问题。而有了缓存，A 的值会被缓存起来，除非其依…"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P6",
+    "query": "site:developer.mozilla.org AbortSignal.timeout 静态方法",
+    "batches": [
+      {
+        "id": "parallel",
+        "sources": [
+          {
+            "url": "https://developer.mozilla.org/docs/Web/API/AbortSignal/timeout_static",
+            "title": "AbortSignal: timeout() static method - Web APIs | MDN",
+            "snippet": "# AbortSignal: timeout() static method\n\nBaseline\n\nWidely available\n\nThis feature is well established and works across many devices and browser versions. It’s been available across browsers since April 2024.\n\n* [See full compatibility](#brow…"
+          },
+          {
+            "url": "https://developer.mozilla.org/en-US/docs/Web/API/CredentialsContainer/get",
+            "title": "CredentialsContainer: get() method - Web APIs | MDN",
+            "snippet": "Note that if the caller of `abort()` provided a `reason` argument, then `get()` will be rejected with the value of `reason` , instead of an `AbortController` exception. `TimeoutError` [`DOMException`](https://developer.mozilla.org/en-US/doc…"
+          },
+          {
+            "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static",
+            "title": "AbortSignal: any() static method - Web APIs | MDN",
+            "snippet": "## [Examples](#examples)\n\n### [Using `AbortSignal.any()`](#using_abortsignal.any)\n\nThis example demonstrates combining both a signal from an [`AbortController`](https://developer.mozilla.org/en-US/docs/Web/API/AbortController) , and a timeo…"
+          },
+          {
+            "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static",
+            "title": "AbortSignal: timeout() static method - Web APIs | MDN",
+            "snippet": "# AbortSignal: timeout() static method\n\nBaseline 2024\n\nNewly available\n\nSince April 2024, this feature works across the latest devices and browser versions. This feature might not work in older devices or browsers.\n\n* [Learn more](/en-US/do…"
+          },
+          {
+            "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal",
+            "title": "AbortSignal - Web APIs | MDN",
+            "snippet": "[`AbortSignal.abort()`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/abort_static)\n    Returns an `AbortSignal` instance that is already set as aborted.\n[`AbortSignal.any()`](https://developer.mozilla.org/en-US/docs/Web/API/…"
+          },
+          {
+            "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/fetch",
+            "title": "Window: fetch() method - Web APIs | MDN MDN Web Docs https://developer.mozilla.org › ... › Web APIs › Window",
+            "snippet": "`TimeoutError` [`DOMException`](https://developer.mozilla.org/en-US/docs/Web/API/DOMException)\n    The request was aborted because the timeout of a signal created using [`AbortSignal.timeout()`](https://developer.mozilla.org/en-US/docs/Web/…"
+          },
+          {
+            "url": "https://developer.mozilla.org/en-US/docs/Web/API/TaskSignal/any_static",
+            "title": "TaskSignal: any() static method - Web APIs | MDN",
+            "snippet": "## [Examples](#examples)\n\n### [Using `TaskSignal.any()`](#using_tasksignal.any)\n\nThis example demonstrates combining both a signal from a [`TaskController`](https://developer.mozilla.org/en-US/docs/Web/API/TaskController) , and a timeout si…"
+          },
+          {
+            "url": "https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API/Using_WebSocketStream",
+            "title": "Using WebSocketStream to write a client - Web APIs | MDN",
+            "snippet": "js\n\n```\nconst controller = new AbortController();\nconst queueWSS = new WebSocketStream(\"wss://example.com/queue\", {\n  protocols: [\"amqp\", \"mqtt\"],\n  signal: AbortSignal.timeout(5000),\n});\n```"
+          },
+          {
+            "url": "https://developer.mozilla.org/en-US/docs/Web/API/WebSocketStream/WebSocketStream",
+            "title": "WebSocketStream: WebSocketStream() constructor - Web APIs | MDN",
+            "snippet": "js\n\n```\nconst queueWSS = new WebSocketStream(\"wss://example.com/queue\", {\n  signal: AbortSignal.timeout(5000),\n});\n```\n\nNote that if you're connecting to localhost, it's likely to succeed or fail before the connection attempt times out."
+          },
+          {
+            "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/abort_static",
+            "title": "AbortSignal: abort() static method - Web APIs | MDN",
+            "snippet": "* [See full compatibility](#browser_compatibility)\n* [Learn more](https://developer.mozilla.org/en-US/docs/Glossary/Baseline/Compatibility)\n\n**Note:** This feature is available in [Web Workers](https://developer.mozilla.org/en-US/docs/Web/A…"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P7",
+    "query": "site:docs.djangoproject.com Django 5.2 QuerySet iterator chunk_size",
+    "batches": [
+      {
+        "id": "parallel",
+        "sources": [
+          {
+            "url": "https://docs.djangoproject.com/zh-hans/5.2/ref/models/querysets",
+            "title": "QuerySet API 参考 | Django 文档 | Django",
+            "snippet": "虽然 `prefetch_related` 支持预取 `GenericForeignKey` 关系，但查询次数将取决于数据。由于一个 `GenericForeignKey` 可以引用多个表中的数据，所以需要对每个被引用的表进行一次查询，而不是对所有项目进行一次查询。如果还没有获取相关的行，可以对 `ContentType` 表进行额外的查询。\n\n`prefetch_related` 在大多数情况下，将使用使用“IN”操作符的 SQL 查询来实现。这意味着对于一个大的 `Que…"
+          },
+          {
+            "url": "https://docs.djangoproject.com/en/5.2/ref/settings",
+            "title": "Settings | Django documentation | Django",
+            "snippet": "Default: `False`\n\nSet this to `True` if you want to disable the use of server-side cursors with [`QuerySet.iterator()`](http://docs.djangoproject.com/en/5.2/models/querysets/#django.db.models.query.QuerySet.iterator) . [Transaction pooling …"
+          },
+          {
+            "url": "https://docs.djangoproject.com/en/6.1/releases/4.1",
+            "title": "Django 4.1 release notes | Django documentation | Django",
+            "snippet": "* [`QuerySet.bulk_create()`](https://docs.djangoproject.com/en/6.1/ref/models/querysets/#django.db.models.query.QuerySet.bulk_create) now supports updating fields when a row\n  insertion fails uniqueness constraints. This is supported on Mar…"
+          },
+          {
+            "url": "https://docs.djangoproject.com/it/5.2//ref//models/querysets",
+            "title": "QuerySet API reference | Documentazione di Django | Django",
+            "snippet": "`prefetch_related` in most cases will be implemented using an SQL query that\nuses the “IN” operator. This means that for a large `QuerySet` a large “IN” clause\ncould be generated, which, depending on the database, might have performance\npro…"
+          },
+          {
+            "url": "https://docs.djangoproject.com/en/dev/internals/deprecation/",
+            "title": "Django Deprecation Timeline | Django documentation | Django",
+            "snippet": "* The `django.utils.deprecation.MiddlewareMixin` import path will be removed.\n  Use `django.middleware.MiddlewareMixin` instead.\n* The `safe` parameter of [`JsonResponse`](http://docs.djangoproject.com/en/ref/request-response/#django.http.J…"
+          },
+          {
+            "url": "https://docs.djangoproject.com/en/6.1/releases/2.0",
+            "title": "Django 2.0 release notes | Django documentation | Django",
+            "snippet": "* The new `chunk_size` parameter of [`QuerySet.iterator()`](https://docs.djangoproject.com/en/6.1/ref/models/querysets/#django.db.models.query.QuerySet.iterator) controls the\n  number of rows fetched by the Python database client when strea…"
+          },
+          {
+            "url": "https://docs.djangoproject.com/en/6.0/releases/5.0",
+            "title": "Django 5.0 release notes | Django documentation | Django",
+            "snippet": "* The undocumented ability to pass `errors=None` to `SimpleTestCase.assertFormError()` and `assertFormsetError()` is removed.\n* `django.contrib.sessions.serializers.PickleSerializer` is removed.\n* The usage of `QuerySet.iterator()` on a que…",
+            "publishedAt": "2023-12-04"
+          },
+          {
+            "url": "https://docs.djangoproject.com/en/6.1/ref/databases",
+            "title": "Databases | Django documentation | Django",
+            "snippet": "### Server-side cursors [¶](#server-side-cursors)\n\nWhen using [`QuerySet.iterator()`](https://docs.djangoproject.com/en/6.1/models/querysets/#django.db.models.query.QuerySet.iterator) , Django opens a [server-side cursor](https://psycopg.or…"
+          },
+          {
+            "url": "https://docs.djangoproject.com/en/4.2/_modules/django/db/models/query",
+            "title": "django.db.models.query | Django documentation | Django",
+            "snippet": "```\n            other = other . model . _base_manager . filter ( pk__in = other . values ( \"pk\" )) \n        combined . query . combine ( other . query , sql . XOR ) \n        return combined \n\n    #################################### \n    # …"
+          },
+          {
+            "url": "https://docs.djangoproject.com/en/5.1/topics/db/optimization",
+            "title": "Database access optimization | Django documentation | Django",
+            "snippet": "### Understand `QuerySet` evaluation [¶](#understand-queryset-evaluation)\n\nTo avoid performance problems, it is important to understand:\n\n* that [QuerySets are lazy](https://docs.djangoproject.com/en/5.1/topics/db/queries/#querysets-are-laz…"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P8",
+    "query": "Go 1.22 for 循环 变量 发行说明",
+    "batches": [
+      {
+        "id": "parallel",
+        "sources": [
+          {
+            "url": "https://go.dev/doc/go1.22",
+            "title": "Go 1.22 Release Notes - The Go Programming Language",
+            "snippet": "## Changes to the language\n\nGo 1.22 makes two changes to “for” loops.\n\n* Previously, the variables declared by a “for” loop were created once and updated by each iteration. In Go 1.22, each iteration of the loop creates new variables, to av…"
+          },
+          {
+            "url": "https://go.dev/blog/loopvar-preview",
+            "title": "Fixing For Loops in Go 1.22 - The Go Programming Language",
+            "snippet": "# [The Go Blog](https://go.dev/blog/)\n\n# Fixing For Loops in Go 1.22\n\nDavid Chase and Russ Cox  \n19 September 2023\n\nGo 1.21 includes a preview of a change to `for` loop scoping\nthat we plan to ship in Go 1.22,\nremoving one of the most commo…",
+            "publishedAt": "2023-09-19"
+          },
+          {
+            "url": "https://go.dev/wiki/LoopvarExperiment",
+            "title": "Go Wiki: LoopvarExperiment - The Go Programming Language",
+            "snippet": "# Go Wiki: LoopvarExperiment\n\nIn Go 1.22 Go changed the semantics of for loop variables to prevent\nunintended sharing in per-iteration closures and goroutines.\n\nThe new semantics were also available in Go 1.21 in a preliminary\nimplementatio…"
+          },
+          {
+            "url": "https://go.dev/blog/go1.22",
+            "title": "Go 1.22 is released! - The Go Programming Language",
+            "snippet": "# [The Go Blog](https://go.dev/blog/)\n\n# Go 1.22 is released!\n\nEli Bendersky, on behalf of the Go team  \n6 February 2024\n\nToday the Go team is thrilled to release Go 1.22,\nwhich you can get by visiting the [download page](https://go.dev/dl/…",
+            "publishedAt": "2024-02-06"
+          },
+          {
+            "url": "https://go.dev/ref/spec",
+            "title": "The Go Programming Language https://go.dev The Go Programming Language Specification",
+            "snippet": "Each iteration has its own separate declared variable (or variables)\n[ [Go 1.22](#Go_1.22) ].\nThe variable used by the first iteration is declared by the init statement.\nThe variable used by each subsequent iteration is declared implicitly …"
+          },
+          {
+            "url": "https://golang.org/blog/go1.22",
+            "title": "Go 1.22 is released! - The Go Programming Language",
+            "snippet": "For more information about this change and the tooling that helps keep code from\nbreaking accidentally, see the earlier [loop variable blog post](https://golang.org/blog/loopvar-preview) .",
+            "publishedAt": "2024-02-06"
+          },
+          {
+            "url": "https://antonz.org/go-1-22",
+            "title": "Go 1.22 interactive tour - Anton Zhiyanov",
+            "snippet": "## No more sharing of loop variables\n\nPreviously, the variables declared by a \"for\" loop were created once and updated by each iteration. This led to [common mistakes](https://go.dev/wiki/CommonMistakes) such as the loop-goroutine one:\n\n```…",
+            "publishedAt": "2024-01-03"
+          },
+          {
+            "url": "https://go.dev/blog/15years",
+            "title": "Go Turns 15 - The Go Programming Language",
+            "snippet": "And Go is going strong! Go’s user base has more than tripled in the\npast five years, making it one of the fastest growing languages. From\nits beginnings just fifteen years ago, Go has become a top 10 language\nand the language of the modern …",
+            "publishedAt": "2024-11-11"
+          },
+          {
+            "url": "https://go.dev/tour/flowcontrol/1",
+            "title": "For is Go's \"while\"",
+            "snippet": "The init statement will often be a variable declaration, and the\nvariables declared there are visible only in the scope of the `for` statement.\n\nThe loop will stop iterating once the boolean condition evaluates to `false` .\n\n**Note:** Unlik…"
+          },
+          {
+            "url": "https://leileiluoluo.com/posts/golang-makes-two-changes-to-for-loops.html",
+            "title": "Golang 1.22 对 for 循环作了两处更新 - 磊磊落落",
+            "snippet": "# Golang 1.22 对 for 循环作了两处更新\n\n2024年03月15日 [计算机](https://leileiluoluo.com/categories/%e8%ae%a1%e7%ae%97%e6%9c%ba)\n\nGolang 有每半年发布一次版本的惯例，2024 年 2 月 6 号，Golang 在发布 1.21 半年后如期发布了 1.22 版本。其中在语言层面上，1.22 版本对 `for` 循环作了两处更新。\n\n有哪两处更新呢？现在让我们一睹为快：\n\n* …",
+            "publishedAt": "2024-03-15"
+          }
+        ]
+      }
+    ]
+  }
+]
