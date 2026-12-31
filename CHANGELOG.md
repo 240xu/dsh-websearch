@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.47.1 - 2026-12-31
+
+- 彻底档在文档查询中保留匹配的版本和章节，不改变第一名。均衡档和彻底档后移有同页证据的协议或 www 别名；按标题去重时区分版本和应用路由。
+- Exa 摘要支持普通段落和列表。SearXNG 在未指定语言时为含汉字但不含假名或韩文的查询选择中文。
+- 必要查询无成功响应时不缓存；多路因故障、冷却或预算限制只剩至多一路提供有效链接时，最多缓存 60 秒。开启诊断后，部分结果在首次搜索与缓存命中时都带有提示。
+- Thorough mode keeps a matching reference chapter visible without replacing the first result. Balanced and thorough modes defer likely URL aliases. Title deduplication distinguishes versions and app routes.
+- Exa extracts prose and list highlights. SearXNG infers Chinese for Han queries without kana or Hangul unless a language was set.
+- Missing responses for an entire required query prevent caching. Severely degraded results expire within 60 seconds. Diagnostics identify partial coverage on both fresh and cached results.
+
 ## 2.47.0 - 2026-12-29
 
 - 彻底档融合多后端排名，优先覆盖不同来源和问题维度；仅该档更新缓存标记。多查询仍默认关闭，开启后拆分时保留共享条件。
